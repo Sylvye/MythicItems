@@ -1,0 +1,32 @@
+"""Verify the curated release against its manifest and editable sources."""
+from pathlib import Path
+import hashlib
+import json
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+dist = root / 'dist'
+manifest = json.loads((dist / 'manifest.json').read_text(encoding='utf-8'))
+for name, expected in manifest['files'].items():
+    assert hashlib.sha256((dist / name).read_bytes()).hexdigest() == expected, name
+pack = dist / 'MythicItems-ResourcePack-26.2.zip'
+assert hashlib.sha1(pack.read_bytes()).hexdigest() == (dist / 'MythicItems-ResourcePack-26.2.sha1').read_text().strip()
+assert sum(result['tests'] for result in manifest['tests'].values()) == 183
+with zipfile.ZipFile(dist / 'MythicItems-release.zip') as release:
+    jars = sorted(name for name in release.namelist() if name.endswith('.jar'))
+    assert jars == ['ConfigurableCrafts-0.2.0.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.2.0.jar'], jars
+    for name in manifest['files']:
+        assert release.read(name) == (dist / name).read_bytes(), name
+    for sprite in (root / 'sprites').glob('*.png'):
+        assert release.read('sprites/' + sprite.name) == sprite.read_bytes(), sprite
+with zipfile.ZipFile(dist / 'MythicItems-1.2.0.jar') as plugin:
+    names = plugin.namelist()
+    assert 'com/mythicitems/NativePaper.class' in names
+    assert not any('/testing/' in name or name.startswith('net/minecraft/') for name in names)
+with zipfile.ZipFile(dist / 'MythicItems-source.zip') as source:
+    names = source.namelist()
+    assert all('/test-server/' not in name and '/build/' not in name and '/.gradle/' not in name for name in names)
+    assert 'MythicItems/src/main/java/com/mythicitems/NativePaper.java' in names
+    for project in ['ConfigurableCrafts', 'ItemLock']:
+        assert f'BountySMP/{project}/build.gradle.kts' in names
+print('Release hashes, three JARs, pack SHA-1, sprites, bundled adapter, and source archive verified.')

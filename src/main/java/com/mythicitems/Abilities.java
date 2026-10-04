@@ -1,0 +1,1434 @@
+package com.mythicitems;
+
+import com.destroystokyo.paper.event.player.PlayerPickupExperienceEvent;
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.*;
+import io.papermc.paper.datacomponent.item.consumable.ItemUseAnimation;
+import io.papermc.paper.event.entity.EntityEffectTickEvent;
+import io.papermc.paper.event.entity.WardenAngerChangeEvent;
+import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
+import java.util.*;
+import net.kyori.adventure.bossbar.BossBar;
+import net.kyori.adventure.text.Component;
+import org.bukkit.*;
+import org.bukkit.attribute.*;
+import org.bukkit.block.*;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
+import org.bukkit.event.block.*;
+import org.bukkit.event.entity.*;
+import org.bukkit.event.player.*;
+import org.bukkit.event.world.*;
+import org.bukkit.inventory.*;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.*;
+import org.bukkit.util.Transformation;
+import org.bukkit.util.Vector;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+@SuppressWarnings({"UnstableApiUsage", "deprecation"})
+public final class Abilities implements Listener {
+  private final MythicItemsPlugin plugin;
+  private final Settings settings;
+  final Terrain terrain;
+  final Summons summons;
+  private long tick;
+  private final Map<UUID, Charge> charges = new HashMap<>();
+  private final Map<UUID, BossBar> bars = new HashMap<>();
+  private final Map<UUID, Map<String, BossBar>> cooldownBars = new HashMap<>();
+  private final Map<UUID, Stare> stares = new HashMap<>();
+  private final Map<UUID, Freeze> freezes = new HashMap<>();
+  private final Map<UUID, Rage> rages = new HashMap<>();
+  private final Map<UUID, Set<UUID>> retaliations = new HashMap<>();
+  private final Map<UUID, UUID> credit = new HashMap<>();
+  private final Map<UUID, Long> creditTime = new HashMap<>();
+  private final Map<UUID, Long> heartUses = new HashMap<>();
+  private final Set<UUID> cureHits = new HashSet<>();
+  private final Set<UUID> swapped = new HashSet<>();
+  private final Map<UUID, PotionEffectType> instantEffects = new HashMap<>();
+  private static final NamespacedKey ATTACK = new NamespacedKey("mythicitems", "undead_attack"),
+      SPEED = new NamespacedKey("mythicitems", "pale_speed"),
+      SHARD = new NamespacedKey("mythicitems", "edible_shard"),
+      SKULL = new NamespacedKey("mythicitems", "skull"),
+      SKULL_CREATED = new NamespacedKey("mythicitems", "skull_created"),
+      INFECTION = new NamespacedKey("mythicitems", "infection_health"),
+      RAGE_HEALTH = new NamespacedKey("mythicitems", "rage_health");
+
+  private static final class Charge {
+    final UUID id;
+    final MythicType type;
+    final long start;
+    double work, pauseWork;
+    long pauseStart;
+    boolean summoning, suspended;
+    final int bank;
+    boolean firing;
+    long fired;
+    long released = -1;
+    Block block;
+    long blockStart;
+    int sourceId;
+
+    Charge(StateStore.Artifact a, long tick) {
+      id = a.id;
+      type = a.type;
+      start = tick;
+      bank = a.xp;
+    }
+  }
+
+  private record Stare(UUID target, boolean sneak, long start, long last) {}
+
+  private record Freeze(Location anchor, BlockDisplay display, long until) {}
+
+  private record Rage(long healUntil, long end, double perTick, double oldAbsorption) {}
+
+  Abilities(MythicItemsPlugin p) {
+    plugin = p;
+    settings = p.settings;
+    terrain = new Terrain(p);
+    summons = new Summons(p);
+  }
+
+  private double v(MythicType t, String k) {
+    return settings.value(t, k);
+  }
+
+  private boolean passive(Player p, MythicType t) {
+    var a = plugin.protection.held(p);
+    return a != null
+        && a.type == t
+        && settings.passive(t)
+        && (t.heart() || p.hasPermission("mythicitems.use"));
+  }
+
+  private boolean undead(Player p) {
+    var a = plugin.protection.bound(p);
+    return a != null && settings.passive(a.type);
+  }
+
+  boolean eligible(Player owner, LivingEntity target) {
+    if (target.equals(owner) || target.isDead() || target instanceof ArmorStand) return false;
+    UUID summoned = Summons.owner(target);
+    if (summoned != null && summoned.equals(owner.getUniqueId())) return false;
+    if (target instanceof Tameable pet && pet.isTamed()) return false;
+    var allied = owner.getScoreboard().getEntryTeam(owner.getName());
+    if (allied != null && allied.hasEntry(target.getUniqueId().toString())) return false;
+    if (target instanceof Player other) {
+      if (!owner.getWorld().getPVP()
+          || other.getGameMode() != GameMode.SURVIVAL && other.getGameMode() != GameMode.ADVENTURE)
+        return false;
+      var team = owner.getScoreboard().getEntryTeam(owner.getName());
+      return team == null || !team.hasEntry(other.getName());
+    }
+    return target instanceof Enemy;
+  }
+
+  private boolean ready(Player p, StateStore.Artifact a, String key) {
+    long remaining = a.cooldowns.getOrDefault(key, 0L) - System.currentTimeMillis();
+    if (remaining <= 0) return true;
+    p.sendActionBar(Items.text("Ready in " + (remaining + 999) / 1000 + "s", a.type.color));
+    return false;
+  }
+
+  private void cooldown(StateStore.Artifact a, String key, double seconds) {
+    a.cooldowns.put(key, System.currentTimeMillis() + (long) (seconds * 1000));
+    plugin.store.save();
+  }
+
+  @EventHandler(priority = EventPriority.HIGH)
+  public void use(PlayerInteractEvent e) {
+    if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK)
+      return;
+    Player p = e.getPlayer();
+    var a = plugin.items.state(e.getItem());
+    boolean offhand = false;
+    if (a == null && e.getHand() == EquipmentSlot.HAND) {
+      a = plugin.protection.bound(p);
+      offhand = a != null;
+    }
+    // Passive hearts must never suppress the player's ordinary interaction.
+    if (a == null
+        || a.type == MythicType.WITHERED
+        || a.type == MythicType.TOTEM
+        || a.type == MythicType.SPYGLASS) return;
+    if (!settings.active(a.type) || !p.hasPermission("mythicitems.use")) return;
+    if ((a.type == MythicType.GUARDIAN || a.type == MythicType.DIAL) && !p.isSneaking()) return;
+    e.setUseInteractedBlock(Event.Result.DENY);
+    Charge existing = charges.get(p.getUniqueId());
+    if (existing != null) {
+      if (!existing.id.equals(a.id)
+          || existing.summoning != (a.type == MythicType.BLAZING && p.isSneaking())) return;
+      existing.suspended = false;
+      existing.released = -1;
+      if (offhand) {
+        e.setUseItemInHand(Event.Result.DENY);
+        p.startUsingItem(EquipmentSlot.OFF_HAND);
+      } else e.setUseItemInHand(Event.Result.ALLOW);
+      return;
+    }
+    String key = a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
+    if (!ready(p, a, key)) {
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
+    if (a.type == MythicType.SCULK
+        && a.xp < StateStore.xpAtLevel(settings.integer(a.type, "minimum"))) {
+      p.sendActionBar(
+          Items.text(
+              "Bank at least " + settings.integer(a.type, "minimum") + " levels", a.type.color));
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
+    if (a.type == MythicType.DIAL && !dialReady(p, a)) {
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
+    Charge c = new Charge(a, tick);
+    c.summoning = a.type == MythicType.BLAZING && p.isSneaking();
+    charges.put(p.getUniqueId(), c);
+    if (a.type == MythicType.GUARDIAN)
+      p.getWorld().playSound(p.getLocation(), "minecraft:block.beacon.activate", 1, 1);
+    if (offhand) {
+      e.setUseItemInHand(Event.Result.DENY);
+      p.startUsingItem(EquipmentSlot.OFF_HAND);
+    } else e.setUseItemInHand(Event.Result.ALLOW);
+  }
+
+  private boolean dialReady(Player p, StateStore.Artifact a) {
+    World w = p.getWorld();
+    if (w.getEnvironment() != World.Environment.NORMAL
+        || w.getTime() < 13000
+        || w.getTime() >= 23000) {
+      p.sendActionBar(Items.text("The Dial awakens only at night", a.type.color));
+      return false;
+    }
+    if (a.nights.getOrDefault(w.getUID().toString(), Long.MIN_VALUE) == w.getFullTime() / 24000) {
+      p.sendActionBar(Items.text("Already used this night", a.type.color));
+      return false;
+    }
+    return true;
+  }
+
+  private double chargeSeconds(Charge c) {
+    return c.summoning ? v(c.type, "summon-charge") : v(c.type, "charge");
+  }
+
+  @EventHandler
+  public void stop(PlayerStopUsingItemEvent e) {
+    Charge c = charges.get(e.getPlayer().getUniqueId());
+    if (c == null || c.suspended || c.released >= 0) return;
+    if (c.type == MythicType.GUARDIAN) {
+      cancelCharge(e.getPlayer());
+      return;
+    }
+    c.released = tick;
+    plugin
+        .getServer()
+        .getScheduler()
+        .runTask(
+            plugin,
+            () -> {
+              Player p = e.getPlayer();
+              if (charges.get(p.getUniqueId()) != c || c.suspended) return;
+              var held = plugin.protection.held(p);
+              if (held == null || !held.id.equals(c.id)) {
+                suspend(p);
+                return;
+              }
+              if (p.isOnline() && !p.isDead()) {
+                if (c.type == MythicType.SCULK) blast(p, c);
+                else if (c.type == MythicType.BLAZING
+                    && !c.summoning
+                    && c.work >= v(c.type, "charge-min") * 20) fireSkulls(p, c, held);
+              }
+              cancelCharge(p);
+            });
+  }
+
+  private void suspend(Player p) {
+    Charge c = charges.get(p.getUniqueId());
+    if (c == null) return;
+    if (c.type == MythicType.GUARDIAN) {
+      cancelCharge(p);
+      return;
+    }
+    if (!c.suspended) {
+      c.suspended = true;
+      c.pauseStart = tick;
+      c.pauseWork = c.work;
+      c.released = -1;
+    }
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void switched(PlayerItemHeldEvent e) {
+    suspend(e.getPlayer());
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void swappedHands(PlayerSwapHandItemsEvent e) {
+    suspend(e.getPlayer());
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void inventory(org.bukkit.event.inventory.InventoryClickEvent e) {
+    if (e.getWhoClicked() instanceof Player p)
+      plugin
+          .getServer()
+          .getScheduler()
+          .runTask(
+              plugin,
+              () -> {
+                Charge c = charges.get(p.getUniqueId());
+                var held = plugin.protection.held(p);
+                if (c != null && (held == null || !held.id.equals(c.id))) suspend(p);
+              });
+  }
+
+  private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
+    if (c.type == MythicType.DIAL) {
+      if (!dialReady(p, a)) return;
+      long night = p.getWorld().getFullTime() / 24000;
+      a.night = night;
+      a.nights.put(p.getWorld().getUID().toString(), night);
+      plugin.store.save();
+      summons.spawn(p, true, settings.integer(a.type, "count"), 0);
+      if (settings.on(a.type, "conversion"))
+        terrain.garden(p.getLocation(), settings.integer(a.type, "radius"));
+    } else if (c.summoning) {
+      cooldown(a, "summons", v(a.type, "summon-cooldown"));
+      summons.spawn(p, false, settings.integer(a.type, "count"), v(a.type, "summon-time"));
+    } else fireSkulls(p, c, a);
+    cancelCharge(p);
+    p.clearActiveItem();
+  }
+
+  private void fireSkulls(Player p, Charge c, StateStore.Artifact a) {
+    double fraction =
+        Math.max(
+            0,
+            Math.min(
+                1,
+                (c.work / 20 - v(a.type, "charge-min"))
+                    / Math.max(.01, v(a.type, "charge") - v(a.type, "charge-min"))));
+    int minimum = settings.integer(a.type, "skulls"),
+        maximum = Math.max(minimum, settings.integer(a.type, "skulls-max"));
+    int count = minimum + (int) Math.round((maximum - minimum) * fraction);
+    boolean blue = c.work >= v(a.type, "charge") * 20;
+    cooldown(a, "active", v(a.type, "cooldown"));
+    Vector forward = p.getEyeLocation().getDirection().normalize();
+    Vector right = forward.clone().crossProduct(new Vector(0, 1, 0));
+    if (right.lengthSquared() < .001) right = new Vector(1, 0, 0);
+    right.normalize();
+    Vector up = right.clone().crossProduct(forward).normalize();
+    double spread = Math.tan(Math.toRadians(v(a.type, "cone")));
+    for (int i = 0; i < count; i++) {
+      double radius = count <= 1 ? 0 : Math.sqrt(i / (double) (count - 1)) * spread;
+      double angle = i * 2.399963229728653;
+      Vector direction =
+          forward
+              .clone()
+              .add(right.clone().multiply(Math.cos(angle) * radius))
+              .add(up.clone().multiply(Math.sin(angle) * radius))
+              .normalize();
+      var skull = p.launchProjectile(WitherSkull.class, direction.clone().multiply(1.4));
+      skull.setDirection(direction);
+      skull.setCharged(blue);
+      skull
+          .getPersistentDataContainer()
+          .set(SKULL, PersistentDataType.STRING, p.getUniqueId().toString());
+      skull
+          .getPersistentDataContainer()
+          .set(SKULL_CREATED, PersistentDataType.LONG, System.currentTimeMillis());
+    }
+  }
+
+  private void blast(Player p, Charge c) {
+    var a = plugin.store.artifacts.get(c.id);
+    if (a == null || plugin.protection.held(p) != a || !settings.active(c.type)) return;
+    int selected = StateStore.selectedXp(c.bank, (long) c.work, v(c.type, "charge"));
+    selected = Math.min(selected, a.xp);
+    if (selected < StateStore.xpAtLevel(settings.integer(c.type, "minimum"))) return;
+    double cap = settings.integer(c.type, "cap"),
+        power = Math.min(1, StateStore.levelAtXp(selected) / cap);
+    a.xp -= selected;
+    cooldown(a, "active", v(c.type, "cooldown"));
+    double radius = scale(c.type, "radius", power), damage = scale(c.type, "damage", power);
+    for (var target : p.getWorld().getNearbyLivingEntities(p.getLocation(), radius))
+      if (eligible(p, target) && p.hasLineOfSight(target))
+        hit(p, target, damage, scale(c.type, "knockback", power));
+    p.getWorld()
+        .spawnParticle(
+            Particle.SCULK_CHARGE_POP,
+            p.getLocation().add(0, 1, 0),
+            100,
+            radius / 2,
+            1,
+            radius / 2,
+            .1);
+    p.getWorld().playSound(p.getLocation(), Sound.ENTITY_WARDEN_SONIC_BOOM, 1, 1);
+    if (settings.on(c.type, "spread")) terrain.sculk(p.getLocation(), radius, power);
+  }
+
+  private double scale(MythicType t, String key, double fraction) {
+    return v(t, key + "-min") + (v(t, key + "-max") - v(t, key + "-min")) * fraction;
+  }
+
+  private void hit(Player p, LivingEntity target, double damage, double knockback) {
+    target.damage(damage, p);
+    var last = target.getLastDamageCause();
+    if (last != null && !last.isCancelled()) {
+      Vector dir = target.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
+      if (dir.lengthSquared() > .001)
+        target.setVelocity(dir.normalize().multiply(knockback).setY(.35));
+    }
+  }
+
+  void tick() {
+    tick++;
+    terrain.tick();
+    if (tick % 10 == 0) summons.tick();
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      if (p.isDead()) {
+        cancelCharge(p);
+        hideBar(p);
+        hideCooldowns(p);
+        continue;
+      }
+      Charge c = charges.get(p.getUniqueId());
+      if (c != null) {
+        var a = plugin.store.artifacts.get(c.id);
+        var held = plugin.protection.held(p);
+        if (a == null || !p.getUniqueId().equals(a.holder) || !settings.active(c.type))
+          cancelCharge(p);
+        else {
+          boolean same = held != null && held.id.equals(c.id);
+          if (!same || c.type == MythicType.GUARDIAN && !p.isSneaking()) suspend(p);
+          if (same && !c.suspended && (c.type == MythicType.DIAL || c.summoning) && !p.isSneaking())
+            cancelCharge(p);
+          if (charges.get(p.getUniqueId()) == c) {
+            if (c.suspended) {
+              c.work =
+                  c.pauseWork * Math.max(0, 1 - (tick - c.pauseStart) / (v(c.type, "decay") * 20));
+              bar(p, "Charge fading", c.work / (chargeSeconds(c) * 20), BossBar.Color.PURPLE);
+              if (c.work <= 0) cancelCharge(p);
+            } else if (c.released < 0) {
+              c.work++;
+              if (c.type == MythicType.SCULK) c.work = Math.min(c.work, chargeSeconds(c) * 20);
+              if (tick - c.start > 2 && !p.hasActiveItem()) {
+                // Native stop-use events handle release; the fallback also covers foreign inventory
+                // edits.
+                if (c.type == MythicType.SCULK) {
+                  blast(p, c);
+                  cancelCharge(p);
+                } else if (c.type == MythicType.BLAZING
+                    && !c.summoning
+                    && c.work >= v(c.type, "charge-min") * 20) {
+                  fireSkulls(p, c, a);
+                  cancelCharge(p);
+                } else cancelCharge(p);
+              } else if (c.type == MythicType.GUARDIAN) beam(p, c, a);
+              else {
+                double fraction = c.work / (chargeSeconds(c) * 20);
+                String title =
+                    c.type == MythicType.SCULK
+                        ? "Spend "
+                            + Items.format(
+                                StateStore.levelAtXp(
+                                    Math.min(
+                                        a.xp,
+                                        StateStore.selectedXp(
+                                            c.bank, (long) c.work, chargeSeconds(c)))))
+                            + " levels"
+                        : c.type == MythicType.DIAL
+                            ? "Awakening creakings"
+                            : c.summoning ? "Raising undead" : "Wither skull charge";
+                bar(
+                    p,
+                    title,
+                    fraction,
+                    c.type == MythicType.SCULK ? BossBar.Color.BLUE : BossBar.Color.PURPLE);
+                if (fraction >= 1 && c.type != MythicType.SCULK) finishFixedCharge(p, c, a);
+              }
+            }
+          }
+        }
+      }
+      if (tick % 10 == 0) passives(p);
+      spyglass(p);
+      Rage rage = rages.get(p.getUniqueId());
+      if (rage != null) {
+        if (tick < rage.healUntil) {
+          swapped.add(p.getUniqueId());
+          p.setHealth(Math.min(maxHealth(p), p.getHealth() + rage.perTick));
+          swapped.remove(p.getUniqueId());
+        }
+        if (tick >= rage.end) {
+          clearRage(p);
+        }
+      }
+      updateCooldowns(p);
+      if (!charges.containsKey(p.getUniqueId())) {
+        var a = plugin.protection.held(p);
+        if (a != null && a.type == MythicType.SCULK && settings.passive(a.type))
+          bar(
+              p,
+              "Sculk bank: "
+                  + Items.format(StateStore.levelAtXp(a.xp))
+                  + " / "
+                  + settings.integer(a.type, "cap")
+                  + " levels",
+              a.xp / (double) StateStore.xpAtLevel(settings.integer(a.type, "cap")),
+              BossBar.Color.BLUE);
+        else hideBar(p);
+      }
+    }
+    for (var it = freezes.entrySet().iterator(); it.hasNext(); ) {
+      var entry = it.next();
+      Player p = plugin.getServer().getPlayer(entry.getKey());
+      if (tick >= entry.getValue().until
+          || p == null
+          || p.isDead()
+          || p.getWorld() != entry.getValue().anchor.getWorld()) {
+        entry.getValue().display.remove();
+        it.remove();
+      }
+    }
+  }
+
+  private void beam(Player p, Charge c, StateStore.Artifact a) {
+    if (!c.firing) {
+      double progress = (tick - c.start) / (v(c.type, "charge") * 20);
+      bar(p, "Abyssal charge", progress, BossBar.Color.GREEN);
+      if (progress < 1) return;
+      c.firing = true;
+      c.fired = tick;
+      cooldown(a, "active", v(c.type, "cooldown"));
+      p.getWorld().playSound(p.getLocation(), Sound.ENTITY_GUARDIAN_ATTACK, 1, .6f);
+    }
+    if (tick - c.fired >= v(c.type, "duration") * 20) {
+      cancelCharge(p);
+      p.clearActiveItem();
+      return;
+    }
+    bar(
+        p,
+        "Abyssal beam",
+        1 - (tick - c.fired) / (v(c.type, "duration") * 20),
+        BossBar.Color.GREEN);
+    c.sourceId = p.getEntityId();
+    Location eye = p.getEyeLocation();
+    Vector dir = eye.getDirection();
+    double distance = v(c.type, "range");
+    var trace = p.getWorld().rayTraceBlocks(eye, dir, distance, FluidCollisionMode.NEVER, true);
+    Block block = trace == null ? null : trace.getHitBlock();
+    if (trace != null) distance = trace.getHitPosition().distance(eye.toVector());
+    plugin.nativeBridge.beam(p, eye.clone().add(dir.clone().multiply(distance)));
+    if ((tick - c.fired) % Math.max(1, Math.round(v(c.type, "pulse") * 20)) == 0)
+      for (var entity : p.getWorld().getNearbyLivingEntities(eye, v(c.type, "range")))
+        if (eligibleWild(p, entity)
+            && entity.getBoundingBox().expand(.2).rayTrace(eye.toVector(), dir, distance) != null) {
+          hit(p, entity, v(c.type, "damage"), v(c.type, "knockback"));
+          var event = entity.getLastDamageCause();
+          if (event != null && !event.isCancelled())
+            entity.getWorld().playSound(entity.getLocation(), "minecraft:enchant.thorns.hit", 1, 1);
+        }
+    if (block == null || !settings.on(c.type, "mining") || !Terrain.mineable(block)) {
+      clearCrack(c);
+      return;
+    }
+    if (!block.equals(c.block)) {
+      clearCrack(c);
+      c.block = block;
+      c.blockStart = tick;
+    }
+    double seconds =
+        Math.max(
+            v(c.type, "mine-min"),
+            Math.min(
+                v(c.type, "mine-max"),
+                Math.max(0, block.getType().getHardness()) * v(c.type, "hardness")));
+    float progress = (float) Math.min(1, (tick - c.blockStart) / (seconds * 20));
+    for (var viewer : p.getWorld().getPlayers())
+      if (viewer.getLocation().distanceSquared(block.getLocation()) < 4096)
+        viewer.sendBlockDamage(block.getLocation(), progress, p.getEntityId());
+    if (progress >= 1) {
+      terrain.mine(p, block);
+      clearCrack(c);
+    }
+  }
+
+  private void clearCrack(Charge c) {
+    if (c.block == null) return;
+    for (Player p : c.block.getWorld().getPlayers())
+      p.sendBlockDamage(c.block.getLocation(), 0, c.sourceId);
+    c.block = null;
+  }
+
+  private void cancelCharge(Player p) {
+    var c = charges.remove(p.getUniqueId());
+    if (c != null) clearCrack(c);
+    plugin.nativeBridge.endBeam(p);
+  }
+
+  private void passives(Player p) {
+    var a = plugin.protection.held(p);
+    boolean speed = false;
+    if (a != null && settings.passive(a.type) && p.hasPermission("mythicitems.use"))
+      switch (a.type) {
+        case GUARDIAN -> {
+          if (p.isInWater()) {
+            if (settings.on(a.type, "grace")) effect(p, PotionEffectType.DOLPHINS_GRACE, 1, 1);
+            if (settings.on(a.type, "breathing")) effect(p, PotionEffectType.WATER_BREATHING, 1, 1);
+            effect(p, PotionEffectType.STRENGTH, settings.integer(a.type, "strength"), 1);
+          }
+        }
+        case SCULK -> {
+          if (settings.on(a.type, "darkness")) p.removePotionEffect(PotionEffectType.DARKNESS);
+          for (Warden w : p.getWorld().getNearbyEntitiesByType(Warden.class, p.getLocation(), 64)) {
+            w.clearAnger(p);
+            if (p.equals(w.getTarget())) w.setTarget(null);
+          }
+        }
+        case DIAL -> {
+          if (p.getLocation().getBlock().getBiome() == Biome.PALE_GARDEN)
+            effect(p, PotionEffectType.RESISTANCE, settings.integer(a.type, "resistance"), 1);
+          for (Creaking creaking :
+              p.getWorld().getNearbyEntitiesByType(Creaking.class, p.getLocation(), 32))
+            if (p.equals(creaking.getTarget())) {
+              creaking.setTarget(null);
+              creaking.deactivate();
+            }
+          Player target = look(p, v(a.type, "range"), false);
+          speed =
+              target != null
+                  && target
+                          .getEyeLocation()
+                          .getDirection()
+                          .dot(
+                              p.getEyeLocation()
+                                  .toVector()
+                                  .subtract(target.getEyeLocation().toVector())
+                                  .normalize())
+                      < .35;
+        }
+        case TOTEM -> {}
+        default -> {}
+      }
+    modifier(
+        p,
+        Attribute.MOVEMENT_SPEED,
+        SPEED,
+        speed ? v(MythicType.DIAL, "speed") : 0,
+        AttributeModifier.Operation.ADD_SCALAR);
+    var curse = plugin.protection.bound(p);
+    infectionHealth(p);
+    modifier(
+        p,
+        Attribute.ATTACK_DAMAGE,
+        ATTACK,
+        undead(p) ? v(curse.type, "base-bonus") : 0,
+        AttributeModifier.Operation.ADD_NUMBER);
+    if (undead(p)) {
+      if (settings.on(curse.type, "ignore"))
+        for (Mob mob : p.getWorld().getNearbyEntitiesByType(Mob.class, p.getLocation(), 32))
+          if (Tag.ENTITY_TYPES_UNDEAD.isTagged(mob.getType())
+              && p.equals(mob.getTarget())
+              && !retaliations.getOrDefault(mob.getUniqueId(), Set.of()).contains(p.getUniqueId()))
+            mob.setTarget(null);
+      if (settings.on(curse.type, "potions")) {
+        p.removePotionEffect(PotionEffectType.POISON);
+        p.removePotionEffect(PotionEffectType.REGENERATION);
+      }
+      var w = p.getWorld();
+      if (settings.on(curse.type, "sunburn")
+          && w.getEnvironment() == World.Environment.NORMAL
+          && w.getTime() < 12000
+          && !w.hasStorm()
+          && Items.empty(p.getInventory().getHelmet())
+          && !p.isInWater()
+          && w.getHighestBlockYAt(p.getLocation()) <= p.getLocation().getBlockY()
+          && p.getLocation().getBlock().getLightFromSky() >= 15)
+        p.setFireTicks(Math.max(p.getFireTicks(), 40));
+    }
+    edibleShard(p);
+  }
+
+  private void modifier(
+      Player p,
+      Attribute attr,
+      NamespacedKey key,
+      double amount,
+      AttributeModifier.Operation operation) {
+    var instance = p.getAttribute(attr);
+    if (instance == null) return;
+    var old = instance.getModifier(key);
+    if (old != null && old.getAmount() == amount) return;
+    if (old != null) instance.removeModifier(old);
+    if (amount != 0) instance.addTransientModifier(new AttributeModifier(key, amount, operation));
+  }
+
+  void clearUndead(Player p) {
+    modifier(p, Attribute.ATTACK_DAMAGE, ATTACK, 0, AttributeModifier.Operation.ADD_NUMBER);
+    modifier(p, Attribute.MAX_HEALTH, INFECTION, 0, AttributeModifier.Operation.ADD_NUMBER);
+    if (!p.isDead() && p.getHealth() > maxHealth(p)) p.setHealth(maxHealth(p));
+  }
+
+  private double maxHealth(Player p) {
+    return Objects.requireNonNull(p.getAttribute(Attribute.MAX_HEALTH)).getValue();
+  }
+
+  private void effect(Player p, PotionEffectType type, int level, double seconds) {
+    if (level > 0)
+      p.addPotionEffect(
+          new PotionEffect(type, (int) Math.ceil(seconds * 20), level - 1, true, false, true));
+  }
+
+  private Player look(Player p, double range) {
+    return look(p, range, true);
+  }
+
+  private Player look(Player p, double range, boolean offensive) {
+    var hit =
+        p.getWorld()
+            .rayTrace(
+                p.getEyeLocation(),
+                p.getEyeLocation().getDirection(),
+                range,
+                FluidCollisionMode.NEVER,
+                true,
+                .15,
+                e ->
+                    e instanceof Player other
+                        && (offensive
+                            ? eligible(p, other)
+                            : !other.equals(p)
+                                && !other.isDead()
+                                && other.getGameMode() != GameMode.SPECTATOR));
+    return hit != null && hit.getHitEntity() instanceof Player other ? other : null;
+  }
+
+  private void spyglass(Player p) {
+    if (!p.hasActiveItem()
+        || Items.type(p.getActiveItem()) != MythicType.SPYGLASS
+        || !settings.active(MythicType.SPYGLASS)) {
+      stares.remove(p.getUniqueId());
+      return;
+    }
+    Player target = look(p, v(MythicType.SPYGLASS, "range"));
+    if (target == null) {
+      stares.remove(p.getUniqueId());
+      return;
+    }
+    boolean sneak = p.isSneaking();
+    Stare old = stares.get(p.getUniqueId());
+    if (old == null || !old.target.equals(target.getUniqueId()) || old.sneak != sneak) {
+      stares.put(p.getUniqueId(), new Stare(target.getUniqueId(), sneak, tick, Long.MIN_VALUE));
+      return;
+    }
+    if (tick - old.start < v(MythicType.SPYGLASS, "stare") * 20) return;
+    var a = plugin.protection.held(p);
+    if (a == null || a.type != MythicType.SPYGLASS) return;
+    if (sneak) {
+      if (old.last != Long.MIN_VALUE || !readyQuiet(a, "freeze")) return;
+      cooldown(a, "freeze", v(a.type, "cooldown"));
+      freeze(target);
+      stares.put(p.getUniqueId(), new Stare(old.target, true, old.start, tick));
+      ray(p, target, Color.fromRGB(175, 85, 240));
+    } else {
+      for (var effect : target.getActivePotionEffects())
+        if (effect.getType().getEffectCategory() == PotionEffectType.Category.BENEFICIAL)
+          target.removePotionEffect(effect.getType());
+      stares.put(p.getUniqueId(), new Stare(old.target, false, old.start, tick));
+    }
+  }
+
+  private boolean readyQuiet(StateStore.Artifact a, String key) {
+    return a.cooldowns.getOrDefault(key, 0L) <= System.currentTimeMillis();
+  }
+
+  private void ray(Player p, Player target, Color color) {
+    Vector vector =
+        target.getLocation().add(0, .6, 0).toVector().subtract(p.getEyeLocation().toVector());
+    double length = vector.length();
+    vector.normalize();
+    for (double d = 0; d < length; d += .4)
+      p.getWorld()
+          .spawnParticle(
+              Particle.DUST,
+              p.getEyeLocation().add(vector.clone().multiply(d)),
+              1,
+              0,
+              0,
+              0,
+              0,
+              new Particle.DustOptions(color, 1));
+  }
+
+  private void freeze(Player p) {
+    var old = freezes.remove(p.getUniqueId());
+    if (old != null) old.display.remove();
+    Location anchor = p.getLocation();
+    BlockDisplay display =
+        p.getWorld()
+            .spawn(
+                anchor.clone().add(-.65, 0, -.65),
+                BlockDisplay.class,
+                e -> {
+                  e.setBlock(Material.AMETHYST_BLOCK.createBlockData());
+                  e.setPersistent(false);
+                  e.setTransformation(
+                      new Transformation(
+                          new Vector3f(),
+                          new Quaternionf(),
+                          new Vector3f(1.3f, 1.2f, 1.3f),
+                          new Quaternionf()));
+                });
+    freezes.put(
+        p.getUniqueId(),
+        new Freeze(anchor, display, tick + (long) (v(MythicType.SPYGLASS, "freeze") * 20)));
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void move(PlayerMoveEvent e) {
+    var frozen = freezes.get(e.getPlayer().getUniqueId());
+    if (frozen == null || e instanceof PlayerTeleportEvent) return;
+    Location to = e.getTo();
+    if (to == null) return;
+    Location anchor = frozen.anchor.clone();
+    anchor.setYaw(to.getYaw());
+    anchor.setPitch(to.getPitch());
+    e.setTo(anchor);
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void frozenTeleport(PlayerTeleportEvent e) {
+    if (freezes.containsKey(e.getPlayer().getUniqueId())
+        && e.getCause() != PlayerTeleportEvent.TeleportCause.COMMAND
+        && e.getCause() != PlayerTeleportEvent.TeleportCause.PLUGIN) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void teleport(PlayerTeleportEvent e) {
+    var frozen = freezes.remove(e.getPlayer().getUniqueId());
+    if (frozen != null) frozen.display.remove();
+    cancelCharge(e.getPlayer());
+  }
+
+  private void edibleShard(Player p) {
+    boolean enabled = passive(p, MythicType.SPYGLASS) && settings.on(MythicType.SPYGLASS, "shards");
+    for (int slot = 0; slot < p.getInventory().getSize(); slot++) {
+      var s = p.getInventory().getItem(slot);
+      if (s == null) continue;
+      boolean hand =
+          s == p.getInventory().getItemInMainHand() || s == p.getInventory().getItemInOffHand();
+      boolean edible =
+          enabled
+              && s.getType() == Material.AMETHYST_SHARD
+              && (slot == p.getInventory().getHeldItemSlot() || slot == 40);
+      if (edible && !s.getPersistentDataContainer().has(SHARD)) {
+        s.editPersistentDataContainer(c -> c.set(SHARD, PersistentDataType.BYTE, (byte) 1));
+        s.setData(
+            DataComponentTypes.FOOD,
+            FoodProperties.food().nutrition(4).saturation(9.6f).canAlwaysEat(true).build());
+        s.setData(
+            DataComponentTypes.CONSUMABLE,
+            Consumable.consumable().consumeSeconds(1.6f).animation(ItemUseAnimation.EAT).build());
+      } else if (!edible) stripShard(s);
+    }
+  }
+
+  private void stripShard(ItemStack s) {
+    if (s != null && s.getPersistentDataContainer().has(SHARD)) {
+      s.editPersistentDataContainer(c -> c.remove(SHARD));
+      s.unsetData(DataComponentTypes.CONSUMABLE);
+      s.unsetData(DataComponentTypes.FOOD);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void eat(PlayerItemConsumeEvent e) {
+    if (e.getItem().getType() != Material.AMETHYST_SHARD
+        || !e.getItem().getPersistentDataContainer().has(SHARD)) return;
+    Player p = e.getPlayer();
+    if (!passive(p, MythicType.SPYGLASS) || !settings.on(MythicType.SPYGLASS, "shards")) {
+      e.setCancelled(true);
+      return;
+    }
+    effect(p, PotionEffectType.REGENERATION, 2, 5);
+    effect(p, PotionEffectType.ABSORPTION, 1, 120);
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void shardDrop(PlayerDropItemEvent e) {
+    stripShard(e.getItemDrop().getItemStack());
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void orb(PlayerPickupExperienceEvent e) {
+    Player p = e.getPlayer();
+    if (!passive(p, MythicType.SCULK)) return;
+    var a = plugin.protection.held(p);
+    int available = e.getExperienceOrb().getExperience();
+    int deposit =
+        Math.min(
+            available, Math.max(0, StateStore.xpAtLevel(settings.integer(a.type, "cap")) - a.xp));
+    if (deposit <= 0) return;
+    a.xp += deposit;
+    plugin.store.save();
+    if (deposit == available) {
+      e.setCancelled(true);
+      e.getExperienceOrb().remove();
+    } else e.getExperienceOrb().setExperience(available - deposit);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void xp(PlayerExpChangeEvent e) {
+    if (!passive(e.getPlayer(), MythicType.SCULK) || e.getAmount() <= 0) return;
+    var a = plugin.protection.held(e.getPlayer());
+    int n =
+        Math.min(
+            e.getAmount(),
+            Math.max(0, StateStore.xpAtLevel(settings.integer(a.type, "cap")) - a.xp));
+    a.xp += n;
+    e.setAmount(e.getAmount() - n);
+    if (n > 0) plugin.store.save();
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void game(GenericGameEvent e) {
+    if (e.getEntity() instanceof Player p && passive(p, MythicType.SCULK)) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void vibration(BlockReceiveGameEvent e) {
+    if (e.getEntity() instanceof Player p && passive(p, MythicType.SCULK)) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void anger(WardenAngerChangeEvent e) {
+    if (e.getTarget() instanceof Player p
+        && passive(p, MythicType.SCULK)
+        && e.getNewAnger() > e.getOldAnger()) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void target(EntityTargetLivingEntityEvent e) {
+    UUID owner = Summons.owner(e.getEntity());
+    if (owner != null && e.getEntity() instanceof Mob mob) {
+      Player p = plugin.getServer().getPlayer(owner);
+      if (e.getTarget() != null && (p == null || !summons.canAttack(mob, p, e.getTarget()))) {
+        e.setCancelled(true);
+        e.setTarget(null);
+      }
+      return;
+    }
+    if (!(e.getTarget() instanceof Player p)) return;
+    boolean protect =
+        e.getEntity() instanceof Warden && passive(p, MythicType.SCULK)
+            || e.getEntity() instanceof Creaking && passive(p, MythicType.DIAL);
+    if (e.getEntity() instanceof LivingEntity mob
+        && Tag.ENTITY_TYPES_UNDEAD.isTagged(mob.getType())
+        && undead(p)
+        && settings.on(plugin.protection.bound(p).type, "ignore"))
+      protect |= !retaliations.getOrDefault(mob.getUniqueId(), Set.of()).contains(p.getUniqueId());
+    if (protect) {
+      e.setCancelled(true);
+      e.setTarget(null);
+      if (e.getEntity() instanceof Warden w) w.clearAnger(p);
+    }
+  }
+
+  private Player attacker(EntityDamageByEntityEvent e) {
+    Entity direct = e.getDamager();
+    if (direct instanceof Player p) return p;
+    if (direct instanceof Projectile projectile && projectile.getShooter() instanceof Player p)
+      return p;
+    UUID owner = Summons.owner(damageOrigin(direct));
+    return owner == null ? null : plugin.getServer().getPlayer(owner);
+  }
+
+  private Entity damageOrigin(Entity direct) {
+    return direct instanceof Projectile projectile
+            && projectile.getShooter() instanceof Entity shooter
+        ? shooter
+        : direct;
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void attack(EntityDamageByEntityEvent e) {
+    Player source = attacker(e);
+    Entity origin = damageOrigin(e.getDamager());
+    UUID owner = Summons.owner(origin);
+    if (owner != null
+        && e.getEntity() instanceof LivingEntity target
+        && (source == null
+            || !eligible(source, target)
+            || origin instanceof Mob m && !summons.canAttack(m, source, target))) {
+      e.setCancelled(true);
+      return;
+    }
+    if (e.getDamager() instanceof WitherSkull skull
+        && skull.getPersistentDataContainer().has(SKULL)) {
+      if (e.getEntity() instanceof LivingEntity living
+          && source != null
+          && !eligible(source, living)) {
+        e.setCancelled(true);
+        return;
+      }
+      e.setDamage(v(MythicType.BLAZING, "damage"));
+    }
+    if (e.getEntity() instanceof Player victim
+        && undead(victim)
+        && source != null
+        && e.getDamager() instanceof Player
+        && (e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
+            || e.getCause() == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK)
+        && settings.on(plugin.protection.bound(victim).type, "smite")) {
+      int smite = source.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.SMITE);
+      e.setDamage(e.getDamage() + smite * 2.5);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void attacked(EntityDamageByEntityEvent e) {
+    Player source = attacker(e);
+    if (source != null && e.getEntity() instanceof LivingEntity target && e.getFinalDamage() > 0) {
+      credit.put(target.getUniqueId(), source.getUniqueId());
+      creditTime.put(target.getUniqueId(), tick);
+      summons.assist(source, target);
+      if (Tag.ENTITY_TYPES_UNDEAD.isTagged(target.getType()) && Summons.owner(target) == null)
+        retaliations
+            .computeIfAbsent(target.getUniqueId(), k -> new HashSet<>())
+            .add(source.getUniqueId());
+      if (e.getDamager() instanceof Player
+          && passive(source, MythicType.BLAZING)
+          && settings.on(MythicType.BLAZING, "wither-level"))
+        target.addPotionEffect(
+            new PotionEffect(
+                PotionEffectType.WITHER,
+                (int) (v(MythicType.BLAZING, "wither-time") * 20),
+                settings.integer(MythicType.BLAZING, "wither-level") - 1));
+      if (target instanceof Player victim) {
+        cureHits.remove(victim.getUniqueId());
+        if (plugin.protection.bound(victim) != null
+            && e.getDamager() instanceof Player
+            && source.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.SMITE) > 0
+            && victim.hasPotionEffect(PotionEffectType.WEAKNESS)
+            && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
+      }
+    }
+    if (e.getEntity() instanceof Player victim && e.getDamager() instanceof LivingEntity target)
+      summons.assist(victim, target);
+    if (Summons.owner(e.getDamager()) != null
+        && e.getDamager() instanceof Creaking
+        && e.getEntity() instanceof LivingEntity target
+        && settings.integer(MythicType.DIAL, "poison-level") > 0)
+      target.addPotionEffect(
+          new PotionEffect(
+              PotionEffectType.POISON,
+              (int) (v(MythicType.DIAL, "poison-time") * 20),
+              settings.integer(MythicType.DIAL, "poison-level") - 1));
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void damage(EntityDamageEvent e) {
+    if (!(e.getEntity() instanceof Player p) || swapped.contains(p.getUniqueId())) return;
+    if (undead(p)
+        && settings.on(plugin.protection.bound(p).type, "potions")
+        && e.getCause() == EntityDamageEvent.DamageCause.MAGIC
+        && instantEffects.remove(p.getUniqueId()) == PotionEffectType.INSTANT_DAMAGE) {
+      e.setCancelled(true);
+      p.setHealth(Math.min(maxHealth(p), p.getHealth() + e.getDamage() * 2 / 3));
+    }
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void instantEffect(EntityEffectTickEvent e) {
+    if (!(e.getEntity() instanceof Player p)
+        || !undead(p)
+        || !settings.on(plugin.protection.bound(p).type, "potions")) return;
+    if (e.getType() != PotionEffectType.INSTANT_HEALTH
+        && e.getType() != PotionEffectType.INSTANT_DAMAGE) return;
+    instantEffects.put(p.getUniqueId(), e.getType());
+    plugin
+        .getServer()
+        .getScheduler()
+        .runTask(plugin, () -> instantEffects.remove(p.getUniqueId(), e.getType()));
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void damaged(EntityDamageEvent e) {
+    if (e.getEntity() instanceof Player p) {
+      Charge c = charges.get(p.getUniqueId());
+      if (e.getFinalDamage() > 0 && c != null && c.type == MythicType.GUARDIAN) cancelCharge(p);
+      if (!(e instanceof EntityDamageByEntityEvent)
+          && e.getCause() != EntityDamageEvent.DamageCause.WITHER) cureHits.remove(p.getUniqueId());
+    }
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void regain(EntityRegainHealthEvent e) {
+    if (!(e.getEntity() instanceof Player p)
+        || !undead(p)
+        || !settings.on(plugin.protection.bound(p).type, "potions")
+        || swapped.contains(p.getUniqueId())) return;
+    if (e.getRegainReason() == EntityRegainHealthEvent.RegainReason.MAGIC_REGEN) {
+      e.setCancelled(true);
+      return;
+    }
+    if (e.getRegainReason() == EntityRegainHealthEvent.RegainReason.MAGIC
+        && instantEffects.remove(p.getUniqueId()) == PotionEffectType.INSTANT_HEALTH) {
+      e.setCancelled(true);
+      swapped.add(p.getUniqueId());
+      p.damage(e.getAmount() * 1.5);
+      swapped.remove(p.getUniqueId());
+    }
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void potion(EntityPotionEffectEvent e) {
+    if (e.getEntity() instanceof Player p
+        && passive(p, MythicType.SCULK)
+        && settings.on(MythicType.SCULK, "darkness")
+        && e.getNewEffect() != null
+        && e.getModifiedType() == PotionEffectType.DARKNESS) {
+      e.setCancelled(true);
+      return;
+    }
+    if (e.getEntity() instanceof Player p
+        && undead(p)
+        && settings.on(plugin.protection.bound(p).type, "potions")
+        && e.getNewEffect() != null
+        && (e.getModifiedType() == PotionEffectType.POISON
+            || e.getModifiedType() == PotionEffectType.REGENERATION)) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST)
+  public void resurrect(EntityResurrectEvent e) {
+    if (!(e.getEntity() instanceof Player p)) return;
+    if (e.getHand() != null) return;
+    var a = plugin.protection.held(p);
+    if (a == null || a.type != MythicType.TOTEM || !settings.passive(a.type)) return;
+    if (a.charges <= 0) return;
+    a.charges--;
+    plugin.store.save();
+    double previousAbsorption = p.getAbsorptionAmount();
+    PotionEffect previousAbsorptionEffect = p.getPotionEffect(PotionEffectType.ABSORPTION);
+    e.setCancelled(false);
+    plugin
+        .getServer()
+        .getScheduler()
+        .runTask(
+            plugin,
+            () -> {
+              if (p.isDead() || !p.isOnline()) return;
+              plugin.items.refresh(p.getInventory().getItemInMainHand());
+              plugin.items.refresh(p.getInventory().getItemInOffHand());
+              if (!settings.active(a.type)) return;
+              double old = previousAbsorption;
+              p.removePotionEffect(PotionEffectType.ABSORPTION);
+              if (previousAbsorptionEffect != null) p.addPotionEffect(previousAbsorptionEffect);
+              p.setAbsorptionAmount(previousAbsorption);
+              rageHearts(p, v(a.type, "rage"));
+              effect(
+                  p,
+                  PotionEffectType.STRENGTH,
+                  settings.integer(a.type, "strength"),
+                  v(a.type, "rage"));
+              effect(
+                  p, PotionEffectType.SPEED, settings.integer(a.type, "speed"), v(a.type, "rage"));
+              rages.put(
+                  p.getUniqueId(),
+                  new Rage(
+                      tick + (long) (v(a.type, "healing") * 20),
+                      tick + (long) (v(a.type, "rage") * 20),
+                      maxHealth(p) / (v(a.type, "healing") * 20),
+                      old));
+              plugin.items.refresh(p.getInventory().getItemInMainHand());
+              plugin.items.refresh(p.getInventory().getItemInOffHand());
+            });
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void resurrected(EntityResurrectEvent e) {
+    if (e.getEntity() instanceof Player p) cureHits.remove(p.getUniqueId());
+  }
+
+  @EventHandler(priority = EventPriority.HIGH)
+  public void death(PlayerDeathEvent e) {
+    Player victim = e.getEntity();
+    cancelCharge(victim);
+    clearRage(victim);
+    var heart = plugin.protection.bound(victim);
+    if (cureHits.remove(victim.getUniqueId()) && heart != null) {
+      e.getDrops().removeIf(s -> heart.id.equals(Items.id(s)));
+      plugin.protection.cure(victim);
+
+      return;
+    }
+    UUID owner = credit.remove(victim.getUniqueId());
+    long last = creditTime.getOrDefault(victim.getUniqueId(), Long.MIN_VALUE);
+    creditTime.remove(victim.getUniqueId());
+    Player killer = victim.getKiller();
+    if (killer == null && owner != null && tick - last <= 200)
+      killer = plugin.getServer().getPlayer(owner);
+    if (heart == null
+        && killer != null
+        && passive(killer, MythicType.BLAZING)
+        && settings.on(MythicType.BLAZING, "cursing")) {
+      var old = plugin.protection.carried(victim);
+      if (old != null) e.getDrops().removeIf(s -> old.id.equals(Items.id(s)));
+      plugin.protection.curse(victim, plugin.protection.held(killer));
+    }
+  }
+
+  @EventHandler
+  public void mobDeath(EntityDeathEvent e) {
+    if (Summons.owner(e.getEntity()) != null) {
+      e.getDrops().clear();
+      e.setDroppedExp(0);
+    }
+    retaliations.remove(e.getEntity().getUniqueId());
+    if (!(e.getEntity() instanceof Player)) credit.remove(e.getEntity().getUniqueId());
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void explode(EntityExplodeEvent e) {
+    if (e.getEntity() instanceof WitherSkull skull
+        && skull.getPersistentDataContainer().has(SKULL)
+        && !settings.on(MythicType.BLAZING, "terrain")) e.blockList().clear();
+  }
+
+  @EventHandler
+  public void load(EntitiesLoadEvent e) {
+    e.getEntities()
+        .forEach(
+            entity -> {
+              summons.adopt(entity);
+              if (entity instanceof WitherSkull skull
+                  && skull.getPersistentDataContainer().has(SKULL)
+                  && skull
+                          .getPersistentDataContainer()
+                          .getOrDefault(SKULL_CREATED, PersistentDataType.LONG, 0L)
+                      <= plugin.getConfig().getLong("skull-purge", -1L)) skull.remove();
+            });
+  }
+
+  private void bar(Player p, String title, double progress, BossBar.Color color) {
+    BossBar bar =
+        bars.computeIfAbsent(
+            p.getUniqueId(),
+            key -> {
+              var b = BossBar.bossBar(Component.empty(), 0, color, BossBar.Overlay.PROGRESS);
+              p.showBossBar(b);
+              return b;
+            });
+    Charge charge = charges.get(p.getUniqueId());
+    var held = plugin.protection.held(p);
+    MythicType type = charge != null ? charge.type : held != null ? held.type : MythicType.GUARDIAN;
+    bar.name(Items.text(title, type.color));
+    bar.progress((float) Math.max(0, Math.min(1, progress)));
+    bar.color(barColor(type));
+  }
+
+  private void hideBar(Player p) {
+    var b = bars.remove(p.getUniqueId());
+    if (b != null) p.hideBossBar(b);
+  }
+
+  @EventHandler
+  public void quit(PlayerQuitEvent e) {
+    Player p = e.getPlayer();
+    cancelCharge(p);
+    hideBar(p);
+    hideCooldowns(p);
+    stares.remove(p.getUniqueId());
+    var f = freezes.remove(p.getUniqueId());
+    if (f != null) f.display.remove();
+    for (var s : p.getInventory().getContents()) stripShard(s);
+    clearUndead(p);
+    clearRage(p);
+    modifier(p, Attribute.MOVEMENT_SPEED, SPEED, 0, AttributeModifier.Operation.ADD_SCALAR);
+    plugin.store.save();
+  }
+
+  void refresh() {
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      passives(p);
+      Rage rage = rages.get(p.getUniqueId());
+      if (rage != null) rageHearts(p, Math.max(.05, (rage.end - tick) / 20.0));
+    }
+  }
+
+  private void rageHearts(Player p, double seconds) {
+    double health = p.getHealth();
+    int hearts = settings.integer(MythicType.TOTEM, "absorption");
+    p.removePotionEffect(PotionEffectType.HEALTH_BOOST);
+    if (hearts > 0) effect(p, PotionEffectType.HEALTH_BOOST, Math.max(1, hearts / 2), seconds);
+    modifier(
+        p,
+        Attribute.MAX_HEALTH,
+        RAGE_HEALTH,
+        hearts > 0 ? hearts * 2 - Math.max(1, hearts / 2) * 4 : 0,
+        AttributeModifier.Operation.ADD_NUMBER);
+    if (!p.isDead()) p.setHealth(Math.min(health, maxHealth(p)));
+  }
+
+  private boolean eligibleWild(Player owner, LivingEntity target) {
+    if (target instanceof Player || target instanceof Enemy) return eligible(owner, target);
+    if (target.equals(owner)
+        || target.isDead()
+        || target instanceof ArmorStand
+        || target instanceof Tameable t && t.isTamed()) return false;
+    UUID summon = Summons.owner(target);
+    var team = owner.getScoreboard().getEntryTeam(owner.getName());
+    return (summon == null || !summon.equals(owner.getUniqueId()))
+        && (team == null || !team.hasEntry(target.getUniqueId().toString()));
+  }
+
+  void refreshInfections() {
+    for (Player p : plugin.getServer().getOnlinePlayers()) infectionHealth(p);
+  }
+
+  private void infectionHealth(Player p) {
+    var parent = plugin.protection.bound(p);
+    double hearts =
+        parent != null && parent.type == MythicType.BLAZING && settings.passive(parent.type)
+            ? Math.min(
+                v(parent.type, "infection-cap"),
+                plugin.store.infected(parent.id) * v(parent.type, "infection-hearts"))
+            : 0;
+    modifier(
+        p, Attribute.MAX_HEALTH, INFECTION, hearts * 2, AttributeModifier.Operation.ADD_NUMBER);
+    if (!p.isDead() && p.getHealth() > maxHealth(p)) p.setHealth(maxHealth(p));
+  }
+
+  void purge(MythicType type) {
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      Charge c = charges.get(p.getUniqueId());
+      if (c != null
+          && (c.type == type || type == MythicType.BLAZING && c.type == MythicType.WITHERED))
+        cancelCharge(p);
+      hideCooldowns(p);
+      if (type == MythicType.TOTEM) clearRage(p);
+    }
+    summons.purge(type);
+    terrain.purge(type);
+    if (type == MythicType.BLAZING) {
+      plugin.getConfig().set("skull-purge", System.currentTimeMillis());
+      plugin.saveConfig();
+      for (World w : plugin.getServer().getWorlds())
+        for (WitherSkull skull : w.getEntitiesByClass(WitherSkull.class))
+          if (skull.getPersistentDataContainer().has(SKULL)) skull.remove();
+    }
+  }
+
+  private void hideCooldowns(Player p) {
+    var previous = cooldownBars.remove(p.getUniqueId());
+    if (previous != null) previous.values().forEach(p::hideBossBar);
+  }
+
+  private void updateCooldowns(Player p) {
+    var a = plugin.protection.held(p);
+    Map<String, Double> remaining = new LinkedHashMap<>();
+    Map<String, Double> total = new HashMap<>();
+    if (a != null) {
+      for (var entry : a.cooldowns.entrySet()) {
+        double seconds = (entry.getValue() - System.currentTimeMillis()) / 1000.0;
+        if (seconds <= 0) continue;
+        String title =
+            entry.getKey().equals("summons")
+                ? "Undead legion"
+                : entry.getKey().equals("freeze") ? "Crystallization" : a.type.title;
+        remaining.put(title, seconds);
+        total.put(
+            title, v(a.type, entry.getKey().equals("summons") ? "summon-cooldown" : "cooldown"));
+      }
+      if (a.type == MythicType.DIAL && p.getWorld().getEnvironment() == World.Environment.NORMAL) {
+        long time = p.getWorld().getTime();
+        boolean used =
+            a.nights.getOrDefault(p.getWorld().getUID().toString(), Long.MIN_VALUE)
+                == p.getWorld().getFullTime() / 24000;
+        if (used || time < 13000 || time >= 23000) {
+          remaining.put("Next night", ((time < 13000 && !used ? 13000 : 37000) - time) / 20.0);
+          total.put("Next night", 1200.0);
+        }
+      }
+      if (a.type == MythicType.TOTEM && a.charges < settings.integer(a.type, "cap")) {
+        World w =
+            plugin.store.clockWorld == null
+                ? p.getWorld()
+                : plugin.getServer().getWorld(UUID.fromString(plugin.store.clockWorld));
+        if (w != null) {
+          remaining.put("Next charge at dawn", (24000 - w.getTime()) / 20.0);
+          total.put("Next charge at dawn", 1200.0);
+        }
+      }
+    }
+    var visible = cooldownBars.computeIfAbsent(p.getUniqueId(), id -> new HashMap<>());
+    for (var it = visible.entrySet().iterator(); it.hasNext(); ) {
+      var entry = it.next();
+      if (!remaining.containsKey(entry.getKey())) {
+        p.hideBossBar(entry.getValue());
+        it.remove();
+      }
+    }
+    for (var entry : remaining.entrySet()) {
+      BossBar bar =
+          visible.computeIfAbsent(
+              entry.getKey(),
+              key -> {
+                BossBar created =
+                    BossBar.bossBar(
+                        Component.empty(), 0, BossBar.Color.PURPLE, BossBar.Overlay.PROGRESS);
+                p.showBossBar(created);
+                return created;
+              });
+      bar.name(
+          Items.text(
+              entry.getKey() + " · " + (long) Math.ceil(entry.getValue()) + "s", a.type.color));
+      bar.color(barColor(a.type));
+      bar.progress(
+          (float)
+              Math.max(
+                  0, Math.min(1, entry.getValue() / Math.max(.01, total.get(entry.getKey())))));
+    }
+    if (visible.isEmpty()) cooldownBars.remove(p.getUniqueId());
+  }
+
+  private static BossBar.Color barColor(MythicType type) {
+    return switch (type) {
+      case GUARDIAN -> BossBar.Color.GREEN;
+      case SCULK -> BossBar.Color.BLUE;
+      case DIAL -> BossBar.Color.WHITE;
+      case SPYGLASS -> BossBar.Color.PINK;
+      case TOTEM -> BossBar.Color.YELLOW;
+      case BLAZING -> BossBar.Color.RED;
+      case WITHERED -> BossBar.Color.PURPLE;
+    };
+  }
+
+  private void clearRage(Player p) {
+    if (rages.remove(p.getUniqueId()) == null) return;
+    p.removePotionEffect(PotionEffectType.HEALTH_BOOST);
+    modifier(p, Attribute.MAX_HEALTH, RAGE_HEALTH, 0, AttributeModifier.Operation.ADD_NUMBER);
+    if (!p.isDead() && p.getHealth() > maxHealth(p)) p.setHealth(maxHealth(p));
+  }
+
+  void shutdown() {
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      cancelCharge(p);
+      hideBar(p);
+      hideCooldowns(p);
+      clearUndead(p);
+      clearRage(p);
+      modifier(p, Attribute.MOVEMENT_SPEED, SPEED, 0, AttributeModifier.Operation.ADD_SCALAR);
+      for (var s : p.getInventory().getContents()) stripShard(s);
+    }
+    for (var f : freezes.values()) f.display.remove();
+  }
+}

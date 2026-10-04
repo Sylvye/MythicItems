@@ -1,0 +1,11 @@
+# Normalize text in Git and use LF by default on checkout.
+* text=auto eol=lf
+
+# Windows command scripts need CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Keep binary assets byte-for-byte intact.
+*.png binary
+*.jar binary
+*.zip binary

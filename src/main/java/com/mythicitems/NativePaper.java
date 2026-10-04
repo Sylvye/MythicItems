@@ -1,0 +1,753 @@
+package com.mythicitems;
+
+import io.netty.channel.*;
+import java.lang.reflect.*;
+import java.util.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.PositionMoveRotation;
+import net.minecraft.world.entity.ai.Brain;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.sensing.PlayerSensor;
+import net.minecraft.world.entity.ai.sensing.SensorType;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.monster.Guardian;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
+import net.minecraft.world.scores.TeamColor;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.craftbukkit.CraftWorld;
+import org.bukkit.craftbukkit.block.data.CraftBlockData;
+import org.bukkit.craftbukkit.entity.CraftCreaking;
+import org.bukkit.craftbukkit.entity.CraftPlayer;
+import org.bukkit.entity.Creaking;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.Player;
+
+/** Native presentation and bounded world generation for the pinned Paper baseline. */
+@SuppressWarnings({"unchecked", "rawtypes"})
+final class NativePaper implements NativeBridge {
+  private static final String HANDLER = "mythicitems_sounds";
+  private final MythicItemsPlugin plugin;
+  private final Field sensorsField, eventEntityId;
+  private final Map<UUID, Beam> beams = new HashMap<>();
+  private final Map<UUID, InstalledSensor> sensors = new HashMap<>();
+  private final Map<UUID, Channel> channels = new HashMap<>();
+  private final Map<UUID, EnumMap<MythicType, Set<String>>> viewerTeams = new HashMap<>();
+  private final Map<UUID, MythicType> glowing = new HashMap<>();
+  private final Map<UUID, Long> ambience = new HashMap<>();
+  private volatile Map<Integer, Subject> cursed = Map.of();
+  private volatile Map<UUID, UUID> viewerWorlds = Map.of();
+  private volatile Set<UUID> dialHolders = Set.of();
+  private long ticks;
+
+  private record Subject(
+      int id, UUID world, Vec3 position, ClientboundEntityEventPacket hurtFlash) {}
+
+  private record InstalledSensor(
+      net.minecraft.world.entity.monster.creaking.Creaking entity,
+      Map map,
+      Object original,
+      Object replacement) {}
+
+  private static final class Beam {
+    final Guardian guardian;
+    final ArmorStand endpoint;
+    final UUID world;
+    final Set<UUID> viewers = new HashSet<>();
+
+    Beam(ServerLevel level, UUID world) {
+      this.world = world;
+      guardian = new Guardian(EntityTypes.GUARDIAN, level);
+      endpoint = new ArmorStand(EntityTypes.ARMOR_STAND, level);
+      guardian.setInvisible(true);
+      guardian.setSilent(true);
+      guardian.setNoAi(true);
+      endpoint.setInvisible(true);
+      endpoint.setSilent(true);
+      endpoint.setMarker(true);
+      guardian.setActiveAttackTarget(endpoint.getId());
+    }
+  }
+
+  NativePaper(MythicItemsPlugin plugin) throws ReflectiveOperationException {
+    this.plugin = plugin;
+    sensorsField = Brain.class.getDeclaredField("sensors");
+    sensorsField.setAccessible(true);
+    eventEntityId = ClientboundEntityEventPacket.class.getDeclaredField("entityId");
+    eventEntityId.setAccessible(true);
+    for (World w : plugin.getServer().getWorlds()) {
+      var registry =
+          ((CraftWorld) w)
+              .getHandle()
+              .registryAccess()
+              .lookupOrThrow(Registries.CONFIGURED_FEATURE);
+      for (String key :
+          List.of("sculk_patch_deep_dark", "pale_moss_patch", "pale_garden_vegetation"))
+        registry.getOrThrow(
+            ResourceKey.create(
+                Registries.CONFIGURED_FEATURE, Identifier.withDefaultNamespace(key)));
+    }
+  }
+
+  private void send(Player player, Packet<?> packet) {
+    ((CraftPlayer) player).getHandle().connection.send(packet);
+  }
+
+  private static ClientboundAddEntityPacket add(net.minecraft.world.entity.Entity entity) {
+    return new ClientboundAddEntityPacket(
+        entity.getId(),
+        entity.getUUID(),
+        entity.getX(),
+        entity.getY(),
+        entity.getZ(),
+        entity.getXRot(),
+        entity.getYRot(),
+        entity.getType(),
+        0,
+        Vec3.ZERO,
+        entity.getYRot());
+  }
+
+  private void metadata(Player viewer, net.minecraft.world.entity.Entity entity) {
+    var values = entity.getEntityData().getNonDefaultValues();
+    if (values != null && !values.isEmpty())
+      send(viewer, new ClientboundSetEntityDataPacket(entity.getId(), values));
+  }
+
+  @Override
+  public void beam(Player owner, Location endpoint) {
+    Beam beam = beams.get(owner.getUniqueId());
+    if (beam != null && !beam.world.equals(owner.getWorld().getUID())) {
+      endBeam(owner);
+      beam = null;
+    }
+    if (beam == null) {
+      beam = new Beam(((CraftWorld) owner.getWorld()).getHandle(), owner.getWorld().getUID());
+      beams.put(owner.getUniqueId(), beam);
+    }
+    Location eye = owner.getEyeLocation();
+    beam.guardian.setPos(eye.getX(), eye.getY() - beam.guardian.getEyeHeight(), eye.getZ());
+    beam.endpoint.setPos(endpoint.getX(), endpoint.getY(), endpoint.getZ());
+    Set<UUID> visible = new HashSet<>();
+    for (Player viewer : owner.getWorld().getPlayers()) {
+      if (!viewer.canSee(owner) || viewer.getLocation().distanceSquared(eye) > 4096) continue;
+      visible.add(viewer.getUniqueId());
+      if (beam.viewers.add(viewer.getUniqueId())) {
+        send(viewer, add(beam.endpoint));
+        metadata(viewer, beam.endpoint);
+        send(viewer, add(beam.guardian));
+        metadata(viewer, beam.guardian);
+      } else {
+        send(
+            viewer,
+            ClientboundTeleportEntityPacket.teleport(
+                beam.endpoint.getId(), PositionMoveRotation.of(beam.endpoint), Set.of(), false));
+        send(
+            viewer,
+            ClientboundTeleportEntityPacket.teleport(
+                beam.guardian.getId(), PositionMoveRotation.of(beam.guardian), Set.of(), false));
+      }
+    }
+    for (var it = beam.viewers.iterator(); it.hasNext(); ) {
+      UUID id = it.next();
+      if (!visible.contains(id)) {
+        Player viewer = plugin.getServer().getPlayer(id);
+        if (viewer != null)
+          send(
+              viewer,
+              new ClientboundRemoveEntitiesPacket(beam.guardian.getId(), beam.endpoint.getId()));
+        it.remove();
+      }
+    }
+  }
+
+  @Override
+  public void endBeam(Player owner) {
+    Beam beam = beams.remove(owner.getUniqueId());
+    if (beam == null) return;
+    for (UUID id : beam.viewers) {
+      Player viewer = plugin.getServer().getPlayer(id);
+      if (viewer != null)
+        send(
+            viewer,
+            new ClientboundRemoveEntitiesPacket(beam.guardian.getId(), beam.endpoint.getId()));
+    }
+  }
+
+  private static PlayerTeam team(MythicType type) {
+    var team = new PlayerTeam(new Scoreboard(), "mi_glow_" + type.key);
+    TeamColor nearest =
+        Arrays.stream(TeamColor.values())
+            .min(
+                Comparator.comparingLong(
+                    color -> {
+                      int rgb = color.rgb(), source = type.color.value();
+                      long r = (rgb >> 16 & 255) - (source >> 16 & 255),
+                          g = (rgb >> 8 & 255) - (source >> 8 & 255),
+                          b = (rgb & 255) - (source & 255);
+                      return r * r + g * g + b * b;
+                    }))
+            .orElse(TeamColor.WHITE);
+    team.setColor(Optional.of(nearest));
+    return team;
+  }
+
+  @Override
+  public void glow(Item item, MythicType type) {
+    item.setGlowing(true);
+    glowing.put(item.getUniqueId(), type);
+    for (Player viewer : item.getWorld().getPlayers()) glowFor(viewer, item.getUniqueId(), type);
+  }
+
+  private void glowFor(Player viewer, UUID id, MythicType type) {
+    var groups =
+        viewerTeams.computeIfAbsent(viewer.getUniqueId(), key -> new EnumMap<>(MythicType.class));
+    Set<String> entries = groups.get(type);
+    PlayerTeam team = team(type);
+    if (entries == null) {
+      entries = new HashSet<>();
+      groups.put(type, entries);
+      send(viewer, ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, true));
+    }
+    if (entries.add(id.toString()))
+      send(
+          viewer,
+          ClientboundSetPlayerTeamPacket.createPlayerPacket(
+              team, id.toString(), ClientboundSetPlayerTeamPacket.Action.ADD));
+  }
+
+  @Override
+  public void tick() {
+    ticks++;
+    Map<Integer, Subject> snapshot = new HashMap<>();
+    Map<UUID, UUID> worlds = new HashMap<>();
+    Set<UUID> holders = new HashSet<>();
+    Set<UUID> online = new HashSet<>();
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      online.add(p.getUniqueId());
+      worlds.put(p.getUniqueId(), p.getWorld().getUID());
+      var held = plugin.protection.held(p);
+      if (held != null && held.type == MythicType.DIAL && plugin.settings.passive(held.type))
+        holders.add(p.getUniqueId());
+      var bound = plugin.protection.bound(p);
+      if (bound != null && plugin.settings.passive(bound.type)) {
+        Location l = p.getLocation();
+        snapshot.put(
+            p.getEntityId(),
+            new Subject(
+                p.getEntityId(),
+                p.getWorld().getUID(),
+                new Vec3(l.getX(), l.getY(), l.getZ()),
+                new ClientboundEntityEventPacket(((CraftPlayer) p).getHandle(), (byte) 2)));
+        if (!p.isDead() && ticks >= ambience.getOrDefault(p.getUniqueId(), 0L)) {
+          p.getWorld()
+              .playSound(
+                  l, "minecraft:entity.zombie.ambient", org.bukkit.SoundCategory.PLAYERS, .8f, 1);
+          double interval = plugin.settings.value(bound.type, "ambient");
+          ambience.put(
+              p.getUniqueId(),
+              ticks + Math.max(40, (long) (interval * 20 * (.75 + Math.random() * .5))));
+        }
+      }
+      if (!channels.containsKey(p.getUniqueId())) installSounds(p);
+    }
+    cursed = Map.copyOf(snapshot);
+    viewerWorlds = Map.copyOf(worlds);
+    dialHolders = Set.copyOf(holders);
+    for (var installed : sensors.values())
+      if (!installed.entity.isRemoved())
+        filterGaze((ServerLevel) installed.entity.level(), installed.entity);
+    for (var it = channels.entrySet().iterator(); it.hasNext(); ) {
+      var entry = it.next();
+      if (!online.contains(entry.getKey())) {
+        removeHandler(entry.getValue());
+        it.remove();
+        viewerTeams.remove(entry.getKey());
+      }
+    }
+    ambience.keySet().retainAll(online);
+    if (ticks % 10 != 0) return;
+    for (World world : plugin.getServer().getWorlds())
+      for (Creaking creaking : world.getEntitiesByClass(Creaking.class)) installGaze(creaking);
+    sensors.entrySet().removeIf(e -> e.getValue().entity.isRemoved());
+    for (var it = glowing.entrySet().iterator(); it.hasNext(); ) {
+      var entry = it.next();
+      var entity = plugin.getServer().getEntity(entry.getKey());
+      if (!(entity instanceof Item item) || !item.isValid()) {
+        for (Player viewer : plugin.getServer().getOnlinePlayers()) {
+          var groups = viewerTeams.get(viewer.getUniqueId());
+          if (groups != null
+              && groups.containsKey(entry.getValue())
+              && groups.get(entry.getValue()).remove(entry.getKey().toString()))
+            send(
+                viewer,
+                ClientboundSetPlayerTeamPacket.createPlayerPacket(
+                    team(entry.getValue()),
+                    entry.getKey().toString(),
+                    ClientboundSetPlayerTeamPacket.Action.REMOVE));
+        }
+        it.remove();
+      } else
+        for (Player viewer : item.getWorld().getPlayers())
+          glowFor(viewer, item.getUniqueId(), entry.getValue());
+    }
+  }
+
+  private void installGaze(Creaking creaking) {
+    if (sensors.containsKey(creaking.getUniqueId())) return;
+    var entity = ((CraftCreaking) creaking).getHandle();
+    try {
+      Map map = (Map) sensorsField.get(entity.getBrain());
+      Object original = map.get(SensorType.NEAREST_PLAYERS);
+      if (original == null) throw new IllegalStateException("Creaking player sensor missing");
+      PlayerSensor replacement =
+          new PlayerSensor() {
+            @Override
+            protected void doTick(
+                ServerLevel level, net.minecraft.world.entity.LivingEntity living) {
+              super.doTick(level, living);
+              filterGaze(level, living);
+            }
+          };
+      map.put(SensorType.NEAREST_PLAYERS, replacement);
+      sensors.put(creaking.getUniqueId(), new InstalledSensor(entity, map, original, replacement));
+      filterGaze((ServerLevel) entity.level(), entity);
+    } catch (IllegalAccessException ex) {
+      throw new IllegalStateException("Cannot install creaking gaze filter", ex);
+    }
+  }
+
+  private void filterGaze(ServerLevel level, net.minecraft.world.entity.LivingEntity entity) {
+    var brain = entity.getBrain();
+    var nearest =
+        brain.getMemory(MemoryModuleType.NEAREST_PLAYERS).orElse(List.of()).stream()
+            .filter(p -> !dialHolders.contains(p.getUUID()))
+            .toList();
+    brain.setMemory(MemoryModuleType.NEAREST_PLAYERS, nearest);
+    var visible =
+        nearest.stream().filter(p -> PlayerSensor.isEntityTargetable(level, entity, p)).toList();
+    brain.setMemory(MemoryModuleType.NEAREST_VISIBLE_PLAYER, visible.stream().findFirst());
+    var attackable =
+        visible.stream().filter(p -> PlayerSensor.isEntityAttackable(level, entity, p)).toList();
+    brain.setMemory(MemoryModuleType.NEAREST_VISIBLE_ATTACKABLE_PLAYERS, attackable);
+    brain.setMemory(
+        MemoryModuleType.NEAREST_VISIBLE_ATTACKABLE_PLAYER, attackable.stream().findFirst());
+  }
+
+  private void installSounds(Player viewer) {
+    UUID viewerId = viewer.getUniqueId();
+    Channel channel = ((CraftPlayer) viewer).getHandle().connection.connection.channel;
+    if (channel == null) return;
+    channels.put(viewerId, channel);
+    channel
+        .eventLoop()
+        .execute(
+            () -> {
+              if (channel.pipeline().get(HANDLER) != null || !channel.isActive()) return;
+              channel
+                  .pipeline()
+                  .addBefore(
+                      "packet_handler",
+                      HANDLER,
+                      new ChannelOutboundHandlerAdapter() {
+                        private final Map<Integer, Long> deathSounds = new HashMap<>();
+
+                        @Override
+                        public void write(
+                            ChannelHandlerContext context, Object message, ChannelPromise promise)
+                            throws Exception {
+                          List<Object> packets = transform(message, viewerId, deathSounds);
+                          if (packets.isEmpty()) {
+                            promise.trySuccess();
+                            return;
+                          }
+                          for (int i = 0; i < packets.size(); i++)
+                            context.write(
+                                packets.get(i),
+                                i == packets.size() - 1 ? promise : context.voidPromise());
+                        }
+                      });
+            });
+  }
+
+  private List<Object> transform(Object message, UUID viewer, Map<Integer, Long> deaths)
+      throws IllegalAccessException {
+    if (message instanceof ClientboundBundlePacket bundle) {
+      List<Packet<? super ClientGamePacketListener>> children = new ArrayList<>();
+      for (var child : bundle.subPackets())
+        for (Object value : transform(child, viewer, deaths)) children.add((Packet) value);
+      return children.isEmpty() ? List.of() : List.of(new ClientboundBundlePacket(children));
+    }
+    if (message instanceof ClientboundDamageEventPacket damage) {
+      Subject subject = cursed.get(damage.entityId());
+      if (subject != null) {
+        // Event 2 performs the hurt flash without playing the client's player damage sound.
+        return List.of(subject.hurtFlash, sound(subject, false));
+      }
+    }
+    if (message instanceof ClientboundEntityEventPacket event && event.getEventId() == 3) {
+      Subject subject = cursed.get(eventEntityId.getInt(event));
+      if (subject != null) return deathSound(subject, deaths);
+    }
+    if (message instanceof ClientboundSoundEntityPacket audio) {
+      Subject subject = cursed.get(audio.getId());
+      if (subject != null && playerSound(audio.getSound(), false)) return List.of();
+      if (subject != null && playerSound(audio.getSound(), true))
+        return deathSound(subject, deaths);
+    }
+    if (message instanceof ClientboundSoundPacket audio
+        && (playerSound(audio.getSound(), false) || playerSound(audio.getSound(), true))) {
+      for (Subject subject : cursed.values()) {
+        if (!subject.world.equals(viewerWorlds.get(viewer))) continue;
+        Vec3 point = new Vec3(audio.getX(), audio.getY(), audio.getZ());
+        if (point.distanceToSqr(subject.position) < 1.0) {
+          if (playerSound(audio.getSound(), true)) return deathSound(subject, deaths);
+          return List.of();
+        }
+      }
+    }
+    return List.of(message);
+  }
+
+  private static boolean playerSound(Holder<net.minecraft.sounds.SoundEvent> sound, boolean death) {
+    String key = sound.value().location().toString();
+    return death
+        ? key.equals("minecraft:entity.player.death")
+        : key.startsWith("minecraft:entity.player.hurt");
+  }
+
+  private static Object sound(Subject subject, boolean death) {
+    return new ClientboundSoundPacket(
+        Holder.direct(death ? SoundEvents.ZOMBIE_DEATH : SoundEvents.ZOMBIE_HURT),
+        SoundSource.PLAYERS,
+        subject.position.x,
+        subject.position.y,
+        subject.position.z,
+        1,
+        1,
+        java.util.concurrent.ThreadLocalRandom.current().nextLong());
+  }
+
+  private static List<Object> deathSound(Subject subject, Map<Integer, Long> deaths) {
+    long now = System.nanoTime();
+    Long previous = deaths.put(subject.id, now);
+    deaths.entrySet().removeIf(e -> now - e.getValue() > 10_000_000_000L);
+    return previous != null && now - previous < 100_000_000L
+        ? List.of()
+        : List.of(sound(subject, true));
+  }
+
+  @Override
+  public OfflineCleanup removeOfflineItems(Set<MythicType> types) {
+    int removed = 0, changed = 0, failures = 0;
+    Set<java.nio.file.Path> folders = new HashSet<>();
+    for (World world : plugin.getServer().getWorlds())
+      folders.add(world.getWorldFolder().toPath().resolve("playerdata"));
+    for (var folder : folders) {
+      if (!java.nio.file.Files.isDirectory(folder)) continue;
+      try (var paths = java.nio.file.Files.list(folder)) {
+        for (var file :
+            paths
+                .filter(
+                    p ->
+                        p.getFileName()
+                            .toString()
+                            .matches(
+                                "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\\.dat(_old)?"))
+                .toList()) {
+          String name = file.getFileName().toString();
+          UUID id = UUID.fromString(name.substring(0, 36));
+          // Online inventories are authoritative; never race a live player's next save.
+          if (plugin.getServer().getPlayer(id) != null) continue;
+          java.nio.file.Path temporary = null;
+          try {
+            var root =
+                net.minecraft.nbt.NbtIo.readCompressed(
+                    file, net.minecraft.nbt.NbtAccounter.create(16 * 1024 * 1024L));
+            int count =
+                removeItems(root.getListOrEmpty("Inventory"), types)
+                    + removeItems(root.getListOrEmpty("EnderItems"), types);
+            if (count == 0) continue;
+            temporary = java.nio.file.Files.createTempFile(folder, "mythics-recover-", ".tmp");
+            net.minecraft.nbt.NbtIo.writeCompressed(root, temporary);
+            try {
+              java.nio.file.Files.move(
+                  temporary,
+                  file,
+                  java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                  java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException ex) {
+              java.nio.file.Files.move(
+                  temporary, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            removed += count;
+            changed++;
+          } catch (Exception ex) {
+            failures++;
+            plugin
+                .getLogger()
+                .log(
+                    java.util.logging.Level.SEVERE,
+                    "Cannot remove recovered mythics from " + file,
+                    ex);
+          } finally {
+            if (temporary != null)
+              try {
+                java.nio.file.Files.deleteIfExists(temporary);
+              } catch (java.io.IOException ignored) {
+              }
+          }
+        }
+      } catch (java.io.IOException ex) {
+        failures++;
+        plugin
+            .getLogger()
+            .log(
+                java.util.logging.Level.SEVERE,
+                "Cannot inspect offline inventories in " + folder,
+                ex);
+      }
+    }
+    return new OfflineCleanup(removed, changed, failures);
+  }
+
+  private static int removeItems(net.minecraft.nbt.Tag tag, Set<MythicType> types) {
+    int count = 0;
+    if (tag instanceof net.minecraft.nbt.ListTag list) {
+      for (int i = list.size() - 1; i >= 0; i--) {
+        var entry = list.get(i);
+        if (entry instanceof net.minecraft.nbt.CompoundTag item
+            && (recoveredItem(item, types)
+                || recoveredItem(item.getCompoundOrEmpty("item"), types))) {
+          list.remove(i);
+          count++;
+        } else count += removeItems(entry, types);
+      }
+    } else if (tag instanceof net.minecraft.nbt.CompoundTag compound) {
+      // Only item-bearing components: leave books, hover text and other player data intact.
+      if (!compound.getCompoundOrEmpty("item").getString("id").isEmpty())
+        count += removeItems(compound.get("item"), types);
+      var components = compound.getCompoundOrEmpty("components");
+      count += removeItems(components.get("minecraft:container"), types);
+      count += removeItems(components.get("minecraft:bundle_contents"), types);
+      count +=
+          removeItems(
+              compound.getCompoundOrEmpty("tag").getCompoundOrEmpty("BlockEntityTag").get("Items"),
+              types);
+    }
+    return count;
+  }
+
+  private static boolean recoveredItem(net.minecraft.nbt.CompoundTag item, Set<MythicType> types) {
+    if (item.getString("id").isEmpty()) return false;
+    var components = item.getCompoundOrEmpty("components");
+    var data =
+        components
+            .getCompoundOrEmpty("minecraft:custom_data")
+            .getCompoundOrEmpty("PublicBukkitValues");
+    // Also recognize pre-component saved stacks.
+    if (data.isEmpty())
+      data = item.getCompoundOrEmpty("tag").getCompoundOrEmpty("PublicBukkitValues");
+    MythicType type = MythicType.parse(data.getStringOr("mythicitems:type", ""));
+    return type != null && types.contains(type);
+  }
+
+  @Override
+  public Map<Location, BlockData> feature(String key, Location origin, double radius, long seed) {
+    ServerLevel level = ((CraftWorld) origin.getWorld()).getHandle();
+    ConfiguredFeature<?, ?> feature =
+        level
+            .registryAccess()
+            .lookupOrThrow(Registries.CONFIGURED_FEATURE)
+            .getOrThrow(ResourceKey.create(Registries.CONFIGURED_FEATURE, Identifier.parse(key)))
+            .value();
+    Map<BlockPos, BlockState> staged = new LinkedHashMap<>();
+    class Stage implements InvocationHandler {
+      final Map<net.minecraft.world.level.ChunkPos, net.minecraft.world.level.chunk.ProtoChunk>
+          chunks = new HashMap<>();
+
+      net.minecraft.world.level.chunk.ProtoChunk chunk(int x, int z) {
+        if (level.getChunkIfLoaded(x, z) == null) return null;
+        var pos = new net.minecraft.world.level.ChunkPos(x, z);
+        return chunks.computeIfAbsent(
+            pos,
+            key ->
+                new net.minecraft.world.level.chunk.ProtoChunk(
+                    key,
+                    net.minecraft.world.level.chunk.UpgradeData.EMPTY,
+                    level,
+                    level.palettedContainerFactory(),
+                    null) {
+                  @Override
+                  public BlockState getBlockState(BlockPos position) {
+                    return read(position);
+                  }
+
+                  @Override
+                  public net.minecraft.world.level.material.FluidState getFluidState(
+                      BlockPos position) {
+                    return read(position).getFluidState();
+                  }
+
+                  @Override
+                  public BlockState setBlockState(BlockPos position, BlockState state, int flags) {
+                    BlockState previous = read(position);
+                    return write(position, state) ? previous : null;
+                  }
+
+                  @Override
+                  public void markPosForPostProcessing(BlockPos position) {}
+                });
+      }
+
+      boolean inside(BlockPos pos) {
+        return pos.getY() >= level.getMinY()
+            && pos.getY() <= level.getMaxY()
+            && Math.abs(pos.getY() - origin.getBlockY()) <= 16
+            && Terrain.inside(
+                pos.getX() - origin.getBlockX(), pos.getZ() - origin.getBlockZ(), radius, seed)
+            && level.getChunkIfLoaded(pos.getX() >> 4, pos.getZ() >> 4) != null;
+      }
+
+      BlockState read(BlockPos pos) {
+        if (!inside(pos)) return Blocks.BEDROCK.defaultBlockState();
+        BlockState state = staged.get(pos);
+        if (state != null) return state;
+        BlockState original = level.getBlockState(pos);
+        return original.hasBlockEntity() ? Blocks.BEDROCK.defaultBlockState() : original;
+      }
+
+      boolean write(BlockPos pos, BlockState state) {
+        if (!inside(pos) || staged.size() >= 4096) return false;
+        if (state.equals(read(pos))) return false;
+        var block = origin.getWorld().getBlockAt(pos.getX(), pos.getY(), pos.getZ());
+        if (!Terrain.convertible(block)) return false;
+        staged.put(pos.immutable(), state);
+        return true;
+      }
+
+      public Object invoke(Object proxy, Method method, Object[] raw) throws Throwable {
+        Object[] args = raw == null ? new Object[0] : raw;
+        return switch (method.getName()) {
+          case "toString" -> "MythicItems bounded feature stage";
+          case "hashCode" -> System.identityHashCode(proxy);
+          case "equals" -> proxy == args[0];
+          case "getBlockState" -> read((BlockPos) args[0]);
+          case "getFluidState" -> read((BlockPos) args[0]).getFluidState();
+          case "getBlockEntity" -> null;
+          case "isEmptyBlock" -> read((BlockPos) args[0]).isAir();
+          case "setBlock" -> write((BlockPos) args[0], (BlockState) args[1]);
+          case "removeBlock", "destroyBlock" ->
+              write((BlockPos) args[0], Blocks.AIR.defaultBlockState());
+          case "ensureCanWrite" -> inside((BlockPos) args[0]);
+          case "hasChunk" -> level.getChunkIfLoaded((int) args[0], (int) args[1]) != null;
+          case "getChunk" -> {
+            if (args[0] instanceof BlockPos pos) yield chunk(pos.getX() >> 4, pos.getZ() >> 4);
+            yield chunk((int) args[0], (int) args[1]);
+          }
+          case "getHeight" -> {
+            if (args.length == 0) yield level.getHeight();
+            int x = (int) args[1], z = (int) args[2];
+            var chunk = level.getChunkIfLoaded(x >> 4, z >> 4);
+            yield chunk == null
+                ? level.getMinY()
+                : chunk.getHeight(
+                    (net.minecraft.world.level.levelgen.Heightmap.Types) args[0], x & 15, z & 15);
+          }
+          case "getLevel", "getMinecraftWorld" -> level;
+          case "addFreshEntity", "addFreshEntityWithPassengers" ->
+              method.getReturnType() == boolean.class ? false : null;
+          case "scheduleTick",
+              "playSound",
+              "addParticle",
+              "levelEvent",
+              "gameEvent",
+              "updateNeighborsAt",
+              "neighborShapeChanged",
+              "setCurrentlyGenerating" ->
+              null;
+          default -> {
+            if (method.isDefault()) yield InvocationHandler.invokeDefault(proxy, method, args);
+            try {
+              yield method.invoke(level, args);
+            } catch (InvocationTargetException ex) {
+              throw ex.getCause();
+            }
+          }
+        };
+      }
+    }
+    WorldGenLevel stage =
+        (WorldGenLevel)
+            Proxy.newProxyInstance(
+                WorldGenLevel.class.getClassLoader(),
+                new Class<?>[] {WorldGenLevel.class},
+                new Stage());
+    try {
+      feature.place(
+          stage,
+          level.getChunkSource().getGenerator(),
+          RandomSource.create(seed),
+          new BlockPos(origin.getBlockX(), origin.getBlockY(), origin.getBlockZ()));
+    } catch (RuntimeException ex) {
+      plugin
+          .getLogger()
+          .warning("Feature " + key + " could not place at this substrate: " + ex.getMessage());
+    }
+    Map<Location, BlockData> result = new LinkedHashMap<>();
+    staged.forEach(
+        (pos, state) ->
+            result.put(
+                new Location(origin.getWorld(), pos.getX(), pos.getY(), pos.getZ()),
+                CraftBlockData.createData(state)));
+    return result;
+  }
+
+  private static void removeHandler(Channel channel) {
+    channel
+        .eventLoop()
+        .execute(
+            () -> {
+              if (channel.pipeline().get(HANDLER) != null) channel.pipeline().remove(HANDLER);
+            });
+  }
+
+  @Override
+  public void close() {
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      endBeam(p);
+      var groups = viewerTeams.get(p.getUniqueId());
+      if (groups != null)
+        groups
+            .keySet()
+            .forEach(t -> send(p, ClientboundSetPlayerTeamPacket.createRemovePacket(team(t))));
+    }
+    channels.values().forEach(NativePaper::removeHandler);
+    for (var sensor : sensors.values())
+      if (sensor.map.get(SensorType.NEAREST_PLAYERS) == sensor.replacement)
+        sensor.map.put(SensorType.NEAREST_PLAYERS, sensor.original);
+    beams.clear();
+    sensors.clear();
+    channels.clear();
+    viewerTeams.clear();
+    glowing.clear();
+  }
+}

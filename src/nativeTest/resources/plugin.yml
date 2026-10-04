@@ -1,0 +1,11 @@
+name: MythicNativeChecks
+version: '1.1.0'
+main: com.mythicitems.testing.NativeChecks
+api-version: '26.2'
+depend: [MythicItems]
+commands:
+  nativechecks:
+    permission: mythicnativechecks.admin
+permissions:
+  mythicnativechecks.admin:
+    default: op

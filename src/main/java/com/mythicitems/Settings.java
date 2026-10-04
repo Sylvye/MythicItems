@@ -1,0 +1,270 @@
+package com.mythicitems;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+import org.bukkit.configuration.file.YamlConfiguration;
+
+public final class Settings {
+  public record Spec(
+      String key,
+      String label,
+      double initial,
+      double min,
+      double max,
+      double step,
+      boolean integer) {
+    public double validate(double n) {
+      if (!Double.isFinite(n) || n < min || n > max || (integer && n != Math.rint(n)))
+        throw new IllegalArgumentException(
+            "Allowed: " + min + "–" + max + (integer ? " (whole numbers)" : ""));
+      return n;
+    }
+  }
+
+  private final Path file;
+  private final Map<MythicType, List<Spec>> specs = new EnumMap<>(MythicType.class);
+  private YamlConfiguration yaml;
+  private final java.util.concurrent.ScheduledExecutorService writer =
+      java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+          r -> {
+            Thread thread = new Thread(r, "MythicItems-settings");
+            thread.setDaemon(true);
+            return thread;
+          });
+  private java.util.concurrent.ScheduledFuture<?> pending;
+  private volatile RuntimeException writeFailure;
+  private java.util.function.Consumer<RuntimeException> errors =
+      e -> System.err.println(e.getMessage());
+
+  public Settings(Path folder) {
+    file = folder.resolve("settings.yml");
+    for (var t : MythicType.values()) {
+      specs.put(t, new ArrayList<>());
+      add(t, "enabled", "Enabled", 1, 0, 1, 1, true);
+      add(t, "passives", "Passives enabled", 1, 0, 1, 1, true);
+      add(t, "active", "Actives enabled", 1, 0, 1, 1, true);
+      if (t == MythicType.SCULK || t == MythicType.DIAL || t == MythicType.BLAZING)
+        add(t, "decay", "Switched charge decay seconds", 2, .1, 10, .1, false);
+    }
+    n(MythicType.GUARDIAN, "strength", "Water strength level", 3, 0, 10, 1, true);
+    n(MythicType.GUARDIAN, "grace", "Dolphin's Grace", 1, 0, 1, 1, true);
+    n(MythicType.GUARDIAN, "breathing", "Water breathing", 1, 0, 1, 1, true);
+    n(MythicType.GUARDIAN, "charge", "Charge seconds", 3, .1, 60, .5, false);
+    n(MythicType.GUARDIAN, "duration", "Beam seconds", 5, .1, 60, .5, false);
+    n(MythicType.GUARDIAN, "range", "Beam range", 24, 1, 128, 1, false);
+    n(MythicType.GUARDIAN, "damage", "Damage per pulse", 4, 0, 100, 1, false);
+    n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", .5, .1, 5, .1, false);
+    n(MythicType.GUARDIAN, "knockback", "Knockback", 1, 0, 4, .1, false);
+    n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.GUARDIAN, "mining", "Block mining enabled", 1, 0, 1, 1, true);
+    n(MythicType.GUARDIAN, "hardness", "Mining hardness multiplier", .75, .05, 10, .05, false);
+    n(MythicType.GUARDIAN, "mine-min", "Minimum mining seconds", .5, .1, 60, .1, false);
+    n(MythicType.GUARDIAN, "mine-max", "Maximum mining seconds", 4, .1, 60, .5, false);
+    n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
+    n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
+    n(MythicType.SCULK, "charge", "Full charge seconds", 5, .1, 60, .5, false);
+    n(MythicType.SCULK, "cooldown", "Cooldown seconds", 30, 0, 600, 5, false);
+    for (String k : List.of("damage", "radius", "knockback")) {
+      double low = k.equals("damage") ? 10 : k.equals("radius") ? 5 : 1,
+          high = k.equals("damage") ? 40 : k.equals("radius") ? 12 : 3;
+      n(
+          MythicType.SCULK,
+          k + "-min",
+          "Minimum " + k,
+          low,
+          0,
+          k.equals("knockback") ? 4 : 100,
+          .5,
+          false);
+      n(
+          MythicType.SCULK,
+          k + "-max",
+          "Maximum " + k,
+          high,
+          0,
+          k.equals("knockback") ? 4 : 100,
+          .5,
+          false);
+    }
+    n(MythicType.SCULK, "spread", "Sculk spread enabled", 1, 0, 1, 1, true);
+    n(MythicType.SCULK, "darkness", "Darkness immunity", 1, 0, 1, 1, true);
+    n(MythicType.DIAL, "speed", "Speed bonus fraction", .3, 0, 2, .05, false);
+    n(MythicType.DIAL, "range", "Stare range", 24, 1, 128, 1, false);
+    n(MythicType.DIAL, "resistance", "Pale garden resistance level", 1, 0, 10, 1, true);
+    n(MythicType.DIAL, "count", "Creaking count", 8, 1, 32, 1, true);
+    n(MythicType.DIAL, "poison-level", "Summon poison level", 1, 0, 10, 1, true);
+    n(MythicType.DIAL, "poison-time", "Summon poison seconds", 8, 0, 120, 1, false);
+    n(MythicType.DIAL, "radius", "Conversion radius", 16, 1, 32, 1, true);
+    n(MythicType.DIAL, "conversion", "Garden conversion enabled", 1, 0, 1, 1, true);
+    n(MythicType.DIAL, "charge", "Summon charge seconds", 2, .1, 30, .1, false);
+    n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);
+    n(MythicType.DIAL, "decorations", "Decoration chance", .3, 0, 1, .05, false);
+    n(MythicType.SPYGLASS, "stare", "Stare seconds", 3, .1, 60, .5, false);
+    n(MythicType.SPYGLASS, "range", "Stare range", 64, 1, 128, 1, false);
+    n(MythicType.SPYGLASS, "freeze", "Crystallization seconds", 5, .1, 60, .5, false);
+    n(MythicType.SPYGLASS, "cooldown", "Crystallization cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.SPYGLASS, "shards", "Edible amethyst enabled", 1, 0, 1, 1, true);
+    n(MythicType.TOTEM, "cap", "Maximum charges", 3, 1, 3, 1, true);
+    n(MythicType.TOTEM, "recharge", "Charges per overworld dawn", 1, 1, 3, 1, true);
+    n(MythicType.TOTEM, "healing", "Full healing seconds", 3, .1, 60, .5, false);
+    n(MythicType.TOTEM, "rage", "Rage seconds", 60, 1, 600, 5, false);
+    n(MythicType.TOTEM, "absorption", "Health Boost bonus hearts", 10, 0, 40, 2, true);
+    n(MythicType.TOTEM, "strength", "Rage strength level", 2, 0, 10, 1, true);
+    n(MythicType.TOTEM, "speed", "Rage speed level", 2, 0, 10, 1, true);
+    n(MythicType.BLAZING, "skulls", "Minimum skull count", 5, 1, 40, 1, true);
+    n(MythicType.BLAZING, "skulls-max", "Maximum skull count", 15, 1, 40, 1, true);
+    n(MythicType.BLAZING, "charge-min", "Minimum skull charge seconds", 1, .1, 10, .1, false);
+    n(MythicType.BLAZING, "charge", "Maximum skull charge seconds", 3, .1, 30, .1, false);
+    n(MythicType.BLAZING, "cone", "Skull cone half-angle degrees", 18, 0, 60, 1, false);
+    n(MythicType.BLAZING, "summon-charge", "Undead charge seconds", 2, .1, 30, .1, false);
+    n(MythicType.BLAZING, "infection-cap", "Maximum infection bonus hearts", 10, 0, 40, 1, true);
+    n(MythicType.BLAZING, "infection-hearts", "Hearts per infected player", 1, 0, 10, .5, false);
+    n(MythicType.BLAZING, "armor", "Additional armor chance", .65, 0, 1, .05, false);
+    n(MythicType.BLAZING, "damage", "Skull direct damage", 25, 0, 100, 1, false);
+    n(MythicType.BLAZING, "cooldown", "Skull cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.BLAZING, "summon-cooldown", "Summon cooldown seconds", 300, 0, 3600, 30, false);
+    n(MythicType.BLAZING, "count", "Undead summon count", 8, 1, 32, 1, true);
+    n(MythicType.BLAZING, "summon-time", "Undead lifetime seconds", 120, 1, 600, 10, false);
+    n(MythicType.BLAZING, "wither-level", "On-hit Wither level", 2, 0, 10, 1, true);
+    n(MythicType.BLAZING, "wither-time", "On-hit Wither seconds", 10, 0, 120, 1, false);
+    n(MythicType.BLAZING, "terrain", "Skulls damage terrain", 0, 0, 1, 1, true);
+    n(MythicType.BLAZING, "cursing", "Spread child curses", 1, 0, 1, 1, true);
+    for (var t : List.of(MythicType.BLAZING, MythicType.WITHERED)) {
+      n(t, "base-bonus", "Base attack damage bonus", 3.5, 0, 30, .5, false);
+      n(t, "sunburn", "Daylight burning", 1, 0, 1, 1, true);
+      n(t, "smite", "Smite vulnerability", 1, 0, 1, 1, true);
+      n(t, "potions", "Undead potion properties", 1, 0, 1, 1, true);
+      n(t, "ignore", "Undead ignore holder", 1, 0, 1, 1, true);
+      n(t, "ambient", "Zombie ambience interval seconds", 15, 2, 120, 1, false);
+    }
+    yaml = YamlConfiguration.loadConfiguration(file.toFile());
+    if (yaml.getInt("revision", 1) < 2) {
+      yaml.set("totem.recharge", 1);
+      if (yaml.isSet("totem.absorption"))
+        yaml.set("totem.absorption", Math.round(yaml.getDouble("totem.absorption") / 2));
+      if (yaml.getDouble("blazing.damage", 6) == 6) yaml.set("blazing.damage", 25);
+      yaml.set("revision", 2);
+    }
+    for (var t : MythicType.values())
+      for (var s : specs(t)) {
+        try {
+          s.validate(value(t, s.key));
+        } catch (IllegalArgumentException e) {
+          yaml.set(path(t, s.key), s.initial);
+        }
+      }
+    save();
+  }
+
+  private void n(
+      MythicType t, String k, String l, double d, double min, double max, double step, boolean i) {
+    add(t, k, l, d, min, max, step, i);
+  }
+
+  private void add(
+      MythicType t, String k, String l, double d, double min, double max, double step, boolean i) {
+    specs.get(t).add(new Spec(k, l, d, min, max, step, i));
+  }
+
+  private String path(MythicType t, String key) {
+    return t.key + "." + key;
+  }
+
+  public List<Spec> specs(MythicType t) {
+    return Collections.unmodifiableList(specs.get(t));
+  }
+
+  public double value(MythicType t, String key) {
+    var s = specs(t).stream().filter(x -> x.key.equals(key)).findFirst().orElseThrow();
+    return yaml.getDouble(path(t, key), s.initial);
+  }
+
+  public int integer(MythicType t, String key) {
+    return (int) Math.round(value(t, key));
+  }
+
+  public boolean on(MythicType t, String key) {
+    return value(t, key) > 0;
+  }
+
+  public boolean passive(MythicType t) {
+    return on(t, "enabled") && on(t, "passives");
+  }
+
+  public boolean active(MythicType t) {
+    return on(t, "enabled") && on(t, "active");
+  }
+
+  public void set(MythicType t, Spec s, double n) {
+    yaml.set(path(t, s.key), s.validate(n));
+    queueSave();
+  }
+
+  public void reset(MythicType t) {
+    for (var s : specs(t)) yaml.set(path(t, s.key), s.initial);
+    queueSave();
+  }
+
+  public void onError(java.util.function.Consumer<RuntimeException> handler) {
+    errors = handler;
+  }
+
+  public boolean persistenceFailed() {
+    return writeFailure != null;
+  }
+
+  private synchronized void queueSave() {
+    if (pending != null) pending.cancel(false);
+    String snapshot = yaml.saveToString();
+    pending =
+        writer.schedule(
+            () -> writeSnapshot(snapshot), 200, java.util.concurrent.TimeUnit.MILLISECONDS);
+  }
+
+  private void writeSnapshot(String snapshot) {
+    try {
+      var copy = new YamlConfiguration();
+      copy.loadFromString(snapshot);
+      atomic(copy, file);
+      writeFailure = null;
+    } catch (Exception ex) {
+      writeFailure = new IllegalStateException("Cannot persist mythic settings", ex);
+      errors.accept(writeFailure);
+    }
+  }
+
+  public synchronized void save() {
+    if (pending != null) pending.cancel(false);
+    String snapshot = yaml.saveToString();
+    try {
+      writer.submit(() -> writeSnapshot(snapshot)).get();
+    } catch (Exception ex) {
+      throw new IllegalStateException("Cannot flush settings", ex);
+    }
+    if (writeFailure != null) throw writeFailure;
+  }
+
+  public void close() {
+    try {
+      save();
+    } finally {
+      writer.shutdown();
+    }
+  }
+
+  static void atomic(YamlConfiguration yaml, Path file) {
+    try {
+      Files.createDirectories(file.getParent());
+      Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+      yaml.save(temp.toFile());
+      try {
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException e) {
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } catch (IOException e) {
+      throw new IllegalStateException("Cannot save " + file, e);
+    }
+  }
+}

@@ -1,0 +1,55 @@
+# Verification record — MythicItems 1.2.0
+
+Checked on 2026-10-04 with Java 25 and Paper 26.2 build 129. Existing server worlds were not opened or changed.
+
+## Automated tests
+
+`gradlew.bat build` compiles/tests all three projects.
+
+| Project | Tests | Failures | Skipped |
+|---|---:|---:|---:|
+| MythicItems | 62 | 0 | 0 |
+| ConfigurableCrafts | 104 | 0 | 0 |
+| ItemLock | 17 | 0 | 0 |
+| Total | 183 | 0 | 0 |
+
+Revision checks prove sculk applies only native feature output, removal recovery resets both saved craft history and ConfigurableCrafts' permanent counter, old ground copies cannot return after a new identity is created, and completion accepts item types only. The removed online-delivery syntax is rejected without changing inventory.
+
+Retained checks cover rapid clicks, two concurrent editors, unchanged recipe registration during preview updates, custom-setting migration, charge preservation during editing, guardian-only damage interruption, two-second decay/resumption, original-bank retention and spend clamping, Darkness rejection, child right-click routing, primary-overworld daily recharge and restart persistence, offline infection counts/lineage migration, Health Boost and logout cleanup, removal invalidation/reset/cascade, creative ground-copy rejection, confirmed drops, failed pickup delivery, and ItemLock recovery validation immediately before spawning.
+
+Existing checks retain global craft competition, permanent limits across restart/recipe recreation, shift-click consumption, cancelled craft gates, full inventories, ingredient remainders, discovery behavior, XP accounting/overflow, forced offhand/clearing/swaps, both cure outcomes, lethal Smite cure precedence, instant-potion swaps, poison/regeneration suppression, summon ownership and curse exclusions. ItemLock material/exact matching and presentation-independent protection tests remain.
+
+These are unit and MockBukkit integration tests. They do not establish graphical rendering or full vanilla multiplayer input behavior.
+
+## Native Paper acceptance checks
+
+All three production plugins load together and shut down cleanly in the isolated `mythic-test` server at `127.0.0.1:25576`. A separate test-only helper uses real server player/entity objects and captures outgoing packets. It is excluded from release JARs and restricted to this isolated server.
+
+Passed checks:
+
+- All three installed configured features produce staged changes: `minecraft:sculk_patch_deep_dark`, `minecraft:pale_moss_patch`, and `minecraft:pale_garden_vegetation`. Vegetation output includes pale oak logs, and the full Dial pipeline creates new trees after converting the surface. Staging leaves actual blocks untouched, preserves chest/bedrock fixtures, and does not load chunks. Feature-only batched sculk conversion produces decorations; generated shriekers cannot summon Wardens.
+- Held duplicate item entities are rejected. Native cancelled drops retain inventory/custody; successful drops commit after the entity exists. Dropped items glow and send color-team packets while the player's existing scoreboard team remains intact.
+- `/mythics recover <item>` removes held online copies. Real compressed offline player-data fixtures are cleaned in both `.dat` and `.dat_old`: inventory, ender chest, bundle, and shulker contents lose only the selected mythic. XP and unrelated metadata/items are preserved. Online bundle/shulker copies and a loaded chest copy are also removed.
+- Guardian helpers send two entity-add packets, remain absent from the physical world, and send removal packets on cleanup. The charged attack hits a wild cow, mines an oak-plank fixture, and stops on damage.
+- Maximum charge fires fifteen distinct simultaneous blue-skull cone directions. The damage handler applies 25 direct damage. The two-second undead charge fires automatically.
+- Infection adds a maximum-health heart; cure removes it. Summoned undead have helmets with zero drop chance. Eight creakings are invulnerable and spawn apart. Native gaze memory excludes the active holder while preserving another observer.
+- Cursed damage packets are replaced by zombie-hurt sound plus hurt-animation feedback; the ordinary player damage trigger is absent. Death triggers are replaced by zombie-death packets.
+- Totem revival applies Health Boost V, maximum health 40, and no new absorption effect; removal recovery cleans it up.
+
+These checks exercise the actual adapter, native feature placement, saved player data, entity behavior, and packet paths. Capturing replacement sound/render packets is distinct from hearing or viewing them in a graphical client. Native acceptance logs are retained in `test-server/revision-1.2-native-check.log`.
+
+Reproduce with `gradlew.bat nativeChecksJar`, installing its test-only JAR alongside the production JARs in the isolated server, then running `nativechecks selftest` with no connected players. This helper creates fixture terrain and deliberately removes test artifacts; it must never be installed on the live server.
+
+## Resource pack
+
+`tools/build_pack.py` verifies supplied pixels after cropping/transposition and checks every custom model/texture reference. The pack contains 64 time-selected Dial frames, four Totem charge states, static item textures, and the parent animation at two ticks per frame. The replacement child sprite is unchanged, including its 18 × 18 dimensions. Checked-in `sprites/` files are authoritative. Metadata remains format 88.0; the SHA-1 describes the standalone ZIP.
+
+## Graphical-client checks still unverified
+
+A graphical Minecraft 26.2 client was unavailable. The available headless client library does not support the 26.2 protocol. These checks remain separate from the passed automated/native checks:
+
+- Pack loading/rendering, glint, animation, all clock/totem states, replacement child texture, native zoom, beam appearance, visible colored outlines, and audible sound replacement without overlapping player sounds.
+- Real mouse/key release and switching, multiplayer charge/cooldown presentation, rapid menu interaction over the network, repeated skull hits, summon navigation/gaze behavior, and dawn cleanup during actual sleep.
+- End-to-end crafting/pickup/death/respawn and creative inventory actions, chunk-boundary recovery and old-copy removal after removal/recraft, potion delivery routes, protection-plugin compatibility, and terrain appearance around varied terrain/structures.
+
+The release manifest records hashes and test counts from the actual reports. Automated/native results support the implementation; the remaining client checks are not claimed as completed.

@@ -1,0 +1,723 @@
+package com.mythicitems;
+
+import java.util.*;
+import org.bukkit.*;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
+import org.bukkit.event.entity.*;
+import org.bukkit.event.inventory.*;
+import org.bukkit.event.player.*;
+import org.bukkit.event.world.*;
+import org.bukkit.inventory.*;
+
+public final class Protection implements Listener {
+  private final MythicItemsPlugin plugin;
+  private final Map<UUID, Item> dropped = new HashMap<>();
+  private final Map<UUID, Item> pendingDrops = new HashMap<>();
+  private long ticks;
+
+  Protection(MythicItemsPlugin plugin) {
+    this.plugin = plugin;
+  }
+
+  public StateStore.Artifact carried(Player p) {
+    for (var stack : p.getInventory().getContents()) {
+      var a = plugin.items.state(stack);
+      if (a != null) return a;
+    }
+    return plugin.items.state(p.getItemOnCursor());
+  }
+
+  public StateStore.Artifact held(Player p) {
+    var a = plugin.items.state(p.getInventory().getItemInMainHand());
+    if (a == null) a = plugin.items.state(p.getInventory().getItemInOffHand());
+    return a;
+  }
+
+  public StateStore.Artifact bound(Player p) {
+    return plugin.store.artifacts.get(plugin.store.bindings.get(p.getUniqueId()));
+  }
+
+  boolean hasMythic(Player p) {
+    return bound(p) != null
+        || carried(p) != null
+        || plugin.store.artifacts.values().stream().anyMatch(a -> p.getUniqueId().equals(a.holder));
+  }
+
+  public void bind(Player p, StateStore.Artifact a) {
+    if (a == null || !a.type.heart()) return;
+    boolean newlyBound = !a.id.equals(plugin.store.bindings.get(p.getUniqueId()));
+    plugin.store.bindings.put(p.getUniqueId(), a.id);
+    a.holder = p.getUniqueId();
+    plugin.store.save();
+    reconcile(p);
+    if (newlyBound && a.type == MythicType.BLAZING)
+      p.sendMessage(
+          Items.text(
+              "You are cursed. Infect as many players as possible; each infected soul makes you"
+                  + " stronger.",
+              a.type.color));
+  }
+
+  public void curse(Player p) {
+    curse(p, null);
+  }
+
+  public void curse(Player p, StateStore.Artifact parent) {
+    if (bound(p) != null) return;
+    StateStore.Artifact old = carried(p);
+    if (old != null) {
+      remove(p, old.id);
+      drop(p.getLocation(), old);
+    }
+    var child = plugin.store.create(MythicType.WITHERED);
+    child.parent = parent == null ? null : parent.id;
+    child.holder = p.getUniqueId();
+    plugin.store.bindings.put(p.getUniqueId(), child.id);
+    plugin.store.save();
+    p.getWorld().playSound(p.getLocation(), "minecraft:entity.zombie.infect", 1, 1);
+    String master =
+        parent == null || parent.holder == null
+            ? "the Blazing Wither Heart holder"
+            : Optional.ofNullable(plugin.getServer().getOfflinePlayer(parent.holder).getName())
+                .orElse("the Blazing Wither Heart holder");
+    p.sendMessage(
+        Items.text(
+            "You are cursed. You must serve " + master + " at all costs.", child.type.color));
+    plugin.abilities.refreshInfections();
+  }
+
+  public void cure(Player p) {
+    var a = bound(p);
+    if (a == null) return;
+    plugin.store.bindings.remove(p.getUniqueId());
+    remove(p, a.id);
+    if (a.type == MythicType.WITHERED) plugin.store.artifacts.remove(a.id);
+    else drop(p.getLocation(), a);
+    plugin.store.save();
+    plugin.abilities.clearUndead(p);
+    p.getWorld().playSound(p.getLocation(), "minecraft:entity.zombie_villager.cure", 1, 1);
+    p.sendMessage(Items.text("You are free of the withered curse.", MythicType.WITHERED.color));
+    plugin.abilities.refreshInfections();
+  }
+
+  void remove(Player p, UUID id) {
+    for (int slot = 0; slot < p.getInventory().getSize(); slot++)
+      if (id.equals(Items.id(p.getInventory().getItem(slot)))) p.getInventory().setItem(slot, null);
+    if (id.equals(Items.id(p.getItemOnCursor()))) p.setItemOnCursor(null);
+  }
+
+  void drop(Location location, StateStore.Artifact a) {
+    a.holder = null;
+    remember(a, location);
+    plugin.store.save();
+    var item = location.getWorld().dropItemNaturally(location, plugin.items.make(a));
+    dropped.put(a.id, item);
+  }
+
+  private void remember(StateStore.Artifact a, Location l) {
+    a.world = l.getWorld().getName();
+    a.x = l.getX();
+    a.y = l.getY();
+    a.z = l.getZ();
+  }
+
+  void tick() {
+    ticks++;
+    for (Player p : plugin.getServer().getOnlinePlayers()) if (!p.isDead()) reconcile(p);
+    if (ticks % 20 == 0) auditGround();
+  }
+
+  boolean mayRecover(ItemStack stack) {
+    if (!plugin.isEnabled()) return false;
+    var a = plugin.items.state(stack);
+    if (a == null
+        || a.holder != null
+        || pendingDrops.containsKey(a.id)
+        || plugin.store.bindings.containsValue(a.id)) return false;
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      for (ItemStack carried : p.getInventory().getContents())
+        if (plugin.items.state(carried) == a) return false;
+      if (plugin.items.state(p.getItemOnCursor()) == a) return false;
+    }
+    var existing = dropped.get(a.id);
+    return existing == null
+        || !existing.isValid()
+        || plugin.items.state(existing.getItemStack()) != a;
+  }
+
+  void auditGround() {
+    dropped.entrySet().removeIf(e -> !e.getValue().isValid());
+    for (World world : plugin.getServer().getWorlds())
+      for (Item item : world.getEntitiesByClass(Item.class)) {
+        if (Items.type(item.getItemStack()) == null) continue;
+        var a = plugin.items.state(item.getItemStack());
+        if (a != null && pendingDrops.get(a.id) == item) continue;
+        if (a == null || a.holder != null || plugin.store.bindings.containsValue(a.id)) {
+          discard(item);
+          continue;
+        }
+        Item canonical = dropped.get(a.id);
+        if (canonical != null
+            && canonical.isValid()
+            && plugin.items.state(canonical.getItemStack()) == a
+            && canonical != item) {
+          discard(item);
+          continue;
+        }
+        dropped.put(a.id, item);
+        plugin.nativeBridge.glow(item, a.type);
+      }
+  }
+
+  String recover(MythicType type) {
+    Set<MythicType> types =
+        type == MythicType.BLAZING ? EnumSet.of(type, MythicType.WITHERED) : EnumSet.of(type);
+    Set<UUID> ids = new HashSet<>();
+    for (var a : plugin.store.artifacts.values())
+      if (a.type == type || type == MythicType.BLAZING && a.type == MythicType.WITHERED)
+        ids.add(a.id);
+    Map<UUID, StateStore.Artifact> previous = new LinkedHashMap<>(plugin.store.artifacts);
+    Map<UUID, UUID> bindings = new HashMap<>(plugin.store.bindings);
+    plugin.store.artifacts.keySet().removeAll(ids);
+    plugin.store.bindings.values().removeIf(ids::contains);
+    if (type != MythicType.WITHERED) plugin.store.pendingAllowanceResets.add(type);
+    try {
+      plugin.store.save();
+    } catch (RuntimeException ex) {
+      plugin.store.artifacts.putAll(previous);
+      plugin.store.bindings.clear();
+      plugin.store.bindings.putAll(bindings);
+      plugin.store.pendingAllowanceResets.remove(type);
+      throw ex;
+    }
+    // Persist invalidation and the allowance reset before optional physical cleanup.
+    plugin.resetAllowance(type);
+    pendingDrops.keySet().removeAll(ids);
+    plugin.abilities.purge(type);
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      removeTypes(p.getInventory(), types);
+      removeTypes(p.getEnderChest(), types);
+      Inventory top = p.getOpenInventory().getTopInventory();
+      if (top != null
+          && (top.getHolder() instanceof org.bukkit.block.BlockState
+              || top.getType() == InventoryType.CRAFTING)) removeTypes(top, types);
+      p.setItemOnCursor(scrub(p.getItemOnCursor(), stack -> types.contains(Items.type(stack))));
+      if (bindings.containsKey(p.getUniqueId()) && ids.contains(bindings.get(p.getUniqueId()))) {
+        plugin.abilities.clearUndead(p);
+        p.sendMessage(Items.text("You are free of the withered curse.", MythicType.WITHERED.color));
+        p.getWorld().playSound(p.getLocation(), "minecraft:entity.zombie_villager.cure", 1, 1);
+      }
+    }
+    for (World w : plugin.getServer().getWorlds()) {
+      for (Chunk chunk : w.getLoadedChunks())
+        for (var block : chunk.getTileEntities())
+          if (block instanceof InventoryHolder holder) {
+            removeTypes(holder.getInventory(), types);
+          }
+      for (Entity entity : w.getEntities()) {
+        if (entity instanceof Item item && types.contains(Items.type(item.getItemStack())))
+          discard(item);
+        else if (entity instanceof ItemDisplay display
+            && types.contains(Items.type(display.getItemStack()))) display.remove();
+        else if (entity instanceof ItemFrame frame && types.contains(Items.type(frame.getItem())))
+          frame.setItem(null);
+        else cleanEntity(entity);
+      }
+    }
+    auditGround();
+    plugin.abilities.refreshInfections();
+    var offline = plugin.nativeBridge.removeOfflineItems(types);
+    plugin.menus.refreshViews();
+    return "Removed "
+        + type.title
+        + " from circulation: "
+        + ids.size()
+        + " identities invalidated. "
+        + "Online copies and loaded item entities removed; "
+        + offline.items()
+        + " offline saved copies removed. "
+        + (type == MythicType.WITHERED
+            ? "Children cleared; parent retained. "
+            : "This mythic can be crafted again. ")
+        + "Unloaded copies are invalid and will be deleted on load."
+        + (offline.failures() == 0
+            ? ""
+            : " Offline cleanup failed for " + offline.failures() + " files; see the server log.");
+  }
+
+  private int removeTypes(Inventory inventory, Set<MythicType> types) {
+    if (inventory == null) return 0;
+    int removed = 0;
+    for (int i = 0; i < inventory.getSize(); i++) {
+      var stack = inventory.getItem(i);
+      var cleaned = scrub(stack, item -> types.contains(Items.type(item)));
+      if (!Objects.equals(stack, cleaned)) {
+        inventory.setItem(i, cleaned);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /** Also removes copies hidden in bundles or container items by creative actions. */
+  private ItemStack scrub(ItemStack stack, java.util.function.Predicate<ItemStack> remove) {
+    return scrub(stack, remove, 0);
+  }
+
+  private ItemStack scrub(
+      ItemStack stack, java.util.function.Predicate<ItemStack> remove, int depth) {
+    if (Items.empty(stack)) return stack;
+    if (remove.test(stack)) return null;
+    if (depth >= 64) return stack;
+    var meta = stack.getItemMeta();
+    if (!(meta instanceof org.bukkit.inventory.meta.BundleMeta)
+        && !(meta instanceof org.bukkit.inventory.meta.BlockStateMeta)) return stack;
+    var result = stack.clone();
+    if (meta instanceof org.bukkit.inventory.meta.BundleMeta bundle) {
+      List<ItemStack> contents = new ArrayList<>();
+      for (var item : bundle.getItems()) {
+        var cleaned = scrub(item, remove, depth + 1);
+        if (!Items.empty(cleaned)) contents.add(cleaned);
+      }
+      bundle.setItems(contents);
+      result.setItemMeta(bundle);
+    } else if (meta instanceof org.bukkit.inventory.meta.BlockStateMeta container
+        && container.hasBlockState()
+        && container.getBlockState() instanceof InventoryHolder) {
+      var state = container.getBlockState();
+      var inventory = ((InventoryHolder) state).getInventory();
+      for (int slot = 0; slot < inventory.getSize(); slot++)
+        inventory.setItem(slot, scrub(inventory.getItem(slot), remove, depth + 1));
+      container.setBlockState(state);
+      result.setItemMeta(container);
+    }
+    return result;
+  }
+
+  private void cleanInventory(Inventory inventory) {
+    if (inventory == null) return;
+    for (int i = 0; i < inventory.getSize(); i++) {
+      ItemStack stack = inventory.getItem(i);
+      var cleaned = scrub(stack, this::invalid);
+      if (!Objects.equals(stack, cleaned)) inventory.setItem(i, cleaned);
+    }
+  }
+
+  private void cleanChunk(Chunk chunk) {
+    for (var state : chunk.getTileEntities())
+      if (state instanceof InventoryHolder holder) cleanInventory(holder.getInventory());
+  }
+
+  private boolean invalid(ItemStack stack) {
+    return Items.type(stack) != null && plugin.items.state(stack) == null;
+  }
+
+  private void cleanEntity(Entity entity) {
+    if (entity instanceof InventoryHolder holder && !(entity instanceof Player))
+      cleanInventory(holder.getInventory());
+    if (entity instanceof Item item) {
+      var cleaned = scrub(item.getItemStack(), this::invalid);
+      if (Items.empty(cleaned)) discard(item);
+      else if (!item.getItemStack().equals(cleaned)) item.setItemStack(cleaned);
+    }
+    if (entity instanceof ItemDisplay display) {
+      var original = display.getItemStack();
+      var cleaned = scrub(original, this::invalid);
+      if (!Objects.equals(original, cleaned)) {
+        if (Items.empty(cleaned)) display.remove();
+        else display.setItemStack(cleaned);
+      }
+    }
+    if (entity instanceof ItemFrame frame) {
+      var cleaned = scrub(frame.getItem(), this::invalid);
+      if (!Objects.equals(frame.getItem(), cleaned)) frame.setItem(cleaned);
+    }
+    if (entity instanceof LivingEntity living
+        && !(entity instanceof Player)
+        && living.getEquipment() != null) {
+      var equipment = living.getEquipment();
+      for (var slot :
+          List.of(
+              EquipmentSlot.HAND,
+              EquipmentSlot.OFF_HAND,
+              EquipmentSlot.HEAD,
+              EquipmentSlot.CHEST,
+              EquipmentSlot.LEGS,
+              EquipmentSlot.FEET)) {
+        var cleaned = scrub(equipment.getItem(slot), this::invalid);
+        if (!Objects.equals(equipment.getItem(slot), cleaned)) equipment.setItem(slot, cleaned);
+      }
+    }
+  }
+
+  @EventHandler
+  public void chunkLoad(ChunkLoadEvent event) {
+    cleanChunk(event.getChunk());
+  }
+
+  @EventHandler
+  public void inventoryOpened(InventoryOpenEvent event) {
+    if (event.getInventory().getHolder() instanceof org.bukkit.block.BlockState
+        || event.getInventory().getType() == InventoryType.ENDER_CHEST)
+      cleanInventory(event.getInventory());
+  }
+
+  private void reconcile(Player p) {
+    var bound = bound(p);
+    Set<UUID> seen = new HashSet<>();
+    boolean ordinary = false;
+    for (int slot = 0; slot < p.getInventory().getSize(); slot++) {
+      ItemStack stack = p.getInventory().getItem(slot);
+      if (Items.type(stack) == null) continue;
+      var a = plugin.items.state(stack);
+      if (a == null || (a.holder != null && !a.holder.equals(p.getUniqueId())) || !seen.add(a.id)) {
+        p.getInventory().setItem(slot, null);
+        continue;
+      }
+      if (bound != null && !a.id.equals(bound.id)) {
+        p.getInventory().setItem(slot, null);
+        drop(p.getLocation(), a);
+        continue;
+      }
+      if (ordinary) {
+        p.getInventory().setItem(slot, null);
+        drop(p.getLocation(), a);
+        continue;
+      }
+      ordinary = true;
+      stack.setAmount(1);
+      a.holder = p.getUniqueId();
+      remember(a, p.getLocation());
+      if (a.type.heart() && bound == null) {
+        plugin.store.bindings.put(p.getUniqueId(), a.id);
+        bound = a;
+        plugin.store.save();
+      }
+      if (ticks % 20 == 0) plugin.items.refresh(stack);
+    }
+    ItemStack cursor = p.getItemOnCursor();
+    var cur = plugin.items.state(cursor);
+    if (Items.type(cursor) != null) {
+      if (cur == null
+          || seen.contains(cur.id)
+          || (cur.holder != null && !cur.holder.equals(p.getUniqueId()))) p.setItemOnCursor(null);
+      else if (bound != null && !cur.id.equals(bound.id) || ordinary) {
+        p.setItemOnCursor(null);
+        drop(p.getLocation(), cur);
+      } else {
+        cur.holder = p.getUniqueId();
+        if (cur.type.heart()) {
+          bound = cur;
+          plugin.store.bindings.put(p.getUniqueId(), cur.id);
+          plugin.store.save();
+        }
+      }
+    }
+    if (bound != null) {
+      UUID id = bound.id;
+      ItemStack off = p.getInventory().getItemInOffHand();
+      if (!id.equals(Items.id(off))) {
+        if (!Items.empty(off) && Items.type(off) == null) {
+          p.getInventory().setItemInOffHand(null);
+          p.getInventory()
+              .addItem(off)
+              .values()
+              .forEach(s -> p.getWorld().dropItemNaturally(p.getLocation(), s));
+        }
+        remove(p, id);
+        p.getInventory().setItemInOffHand(plugin.items.make(bound));
+      }
+    }
+    // Commands and foreign inventory edits have no general cancellable event. Restore an
+    // authoritative held artifact if it vanished without a drop.
+    for (var a : plugin.store.artifacts.values())
+      if (p.getUniqueId().equals(a.holder)
+          && !pendingDrops.containsKey(a.id)
+          && !seen.contains(a.id)
+          && (cur == null || !cur.id.equals(a.id))
+          && (bound == null || !bound.id.equals(a.id))) {
+        if (carried(p) == null) {
+          var leftovers = p.getInventory().addItem(plugin.items.make(a));
+          if (!leftovers.isEmpty()) drop(p.getLocation(), a);
+        }
+      }
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void pickup(EntityPickupItemEvent e) {
+    ItemStack stack = e.getItem().getItemStack();
+    if (Items.type(stack) == null) return;
+    if (!(e.getEntity() instanceof Player p)) {
+      e.setCancelled(true);
+      return;
+    }
+    var a = plugin.items.state(stack);
+    if (a == null || a.holder != null || hasMythic(p)) {
+      e.setCancelled(true);
+      return;
+    }
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void pickedUp(EntityPickupItemEvent e) {
+    var a = plugin.items.state(e.getItem().getItemStack());
+    if (a == null || !(e.getEntity() instanceof Player p)) return;
+    plugin
+        .getServer()
+        .getScheduler()
+        .runTask(
+            plugin,
+            () -> {
+              if (e.isCancelled() || plugin.store.artifacts.get(a.id) != a || !p.isOnline()) return;
+              boolean delivered =
+                  Arrays.stream(p.getInventory().getContents())
+                      .anyMatch(stack -> plugin.items.state(stack) == a);
+              if (!delivered) return;
+              a.holder = p.getUniqueId();
+              dropped.remove(a.id);
+              plugin.store.save();
+              if (a.type.heart()) bind(p, a);
+            });
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void spawn(ItemSpawnEvent e) {
+    var a = plugin.items.state(e.getEntity().getItemStack());
+    if (a == null) {
+      if (Items.type(e.getEntity().getItemStack()) != null) {
+        e.setCancelled(true);
+        discard(e.getEntity());
+      }
+      return;
+    }
+    var old = dropped.get(a.id);
+    if (old != null
+        && old.isValid()
+        && plugin.items.state(old.getItemStack()) != null
+        && !old.getUniqueId().equals(e.getEntity().getUniqueId())) {
+      e.setCancelled(true);
+      discard(e.getEntity());
+      return;
+    }
+    if (a.holder != null) {
+      Player p = plugin.getServer().getPlayer(a.holder);
+      if (plugin.store.bindings.containsValue(a.id)
+          || p == null
+          || !p.isDead() && carried(p) != null) {
+        e.setCancelled(true);
+        discard(e.getEntity());
+        return;
+      }
+    }
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void spawned(ItemSpawnEvent e) {
+    var a = plugin.items.state(e.getEntity().getItemStack());
+    if (a == null) return;
+    stageDrop(a, e.getEntity());
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void drop(PlayerDropItemEvent e) {
+    var a = plugin.items.state(e.getItemDrop().getItemStack());
+    if (a == null) return;
+    if (a.type.heart()) {
+      e.setCancelled(true);
+      return;
+    }
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void dropped(PlayerDropItemEvent e) {
+    var a = plugin.items.state(e.getItemDrop().getItemStack());
+    if (a == null) return;
+    stageDrop(a, e.getItemDrop());
+  }
+
+  private void stageDrop(StateStore.Artifact a, Item item) {
+    Item previous = pendingDrops.putIfAbsent(a.id, item);
+    if (previous == item) return;
+    if (previous != null) {
+      if (previous.isValid()) {
+        discard(item);
+        return;
+      }
+      pendingDrops.put(a.id, item);
+    }
+    plugin.getServer().getScheduler().runTask(plugin, () -> confirmDrop(a, item));
+  }
+
+  private void confirmDrop(StateStore.Artifact a, Item item) {
+    if (!pendingDrops.remove(a.id, item)) return;
+    if (!item.isValid() || plugin.items.state(item.getItemStack()) != a) return;
+    if (plugin.store.bindings.containsValue(a.id)) {
+      discard(item);
+      return;
+    }
+    for (Player p : plugin.getServer().getOnlinePlayers())
+      if (Arrays.stream(p.getInventory().getContents())
+              .anyMatch(stack -> plugin.items.state(stack) == a)
+          || plugin.items.state(p.getItemOnCursor()) == a) {
+        discard(item);
+        return;
+      }
+    a.holder = null;
+    remember(a, item.getLocation());
+    dropped.put(a.id, item);
+    plugin.nativeBridge.glow(item, a.type);
+    plugin.store.save();
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void swap(PlayerSwapHandItemsEvent e) {
+    if (bound(e.getPlayer()) != null) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void click(InventoryClickEvent e) {
+    if (!(e.getWhoClicked() instanceof Player p)) return;
+    boolean heart = bound(p) != null;
+    if (heart
+        && (e.getSlot() == 40 && e.getClickedInventory() == p.getInventory()
+            || e.getClick() == ClickType.SWAP_OFFHAND
+            || Items.type(e.getCurrentItem()) != null && Items.type(e.getCurrentItem()).heart()
+            || Items.type(e.getCursor()) != null && Items.type(e.getCursor()).heart())) {
+      e.setCancelled(true);
+      return;
+    }
+    if (e instanceof InventoryCreativeEvent
+        && (Items.type(e.getCursor()) != null || Items.type(e.getCurrentItem()) != null)) {
+      e.setCancelled(true);
+      return;
+    }
+    if (e.getClickedInventory() != p.getInventory()
+        && Items.type(e.getCurrentItem()) != null
+        && Items.type(e.getCurrentItem()).heart()
+        && e.getSlotType() != InventoryType.SlotType.RESULT) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void drag(InventoryDragEvent e) {
+    if (e.getWhoClicked() instanceof Player p
+        && bound(p) != null
+        && (Items.type(e.getOldCursor()) != null || e.getInventorySlots().contains(40)))
+      e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST)
+  public void prepare(PrepareItemCraftEvent e) {
+    for (var s : e.getInventory().getMatrix())
+      if (Items.type(s) != null) {
+        e.getInventory().setResult(null);
+        return;
+      }
+    var t = Items.type(e.getInventory().getResult());
+    if (t != null
+        && (!(e.getRecipe() instanceof Keyed key)
+            || !key.getKey()
+                .equals(new NamespacedKey("configurablecrafts", "recipe/mythic_" + t.key))))
+      e.getInventory().setResult(null);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void craft(CraftItemEvent e) {
+    var t = Items.type(e.getCurrentItem());
+    if (t != null
+        && (!(e.getRecipe() instanceof Keyed key)
+            || !key.getKey()
+                .equals(new NamespacedKey("configurablecrafts", "recipe/mythic_" + t.key))))
+      e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void automated(org.bukkit.event.block.CrafterCraftEvent e) {
+    if (Items.type(e.getResult()) != null) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void consume(PlayerItemConsumeEvent e) {
+    if (Items.type(e.getItem()) != null) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST)
+  public void death(PlayerDeathEvent e) {
+    Player p = e.getEntity();
+    var b = bound(p);
+    e.getDrops().removeIf(s -> b != null && b.id.equals(Items.id(s)));
+    if (!e.getKeepInventory())
+      for (var s : e.getDrops()) {
+        var a = plugin.items.state(s);
+        if (a != null) {
+          a.holder = null;
+          remember(a, p.getLocation());
+        }
+      }
+    plugin.store.save();
+  }
+
+  @EventHandler
+  public void respawn(PlayerRespawnEvent e) {
+    plugin.getServer().getScheduler().runTask(plugin, () -> reconcile(e.getPlayer()));
+  }
+
+  @EventHandler
+  public void join(PlayerJoinEvent e) {
+    plugin
+        .getServer()
+        .getScheduler()
+        .runTask(
+            plugin,
+            () -> {
+              cleanInventory(e.getPlayer().getInventory());
+              cleanInventory(e.getPlayer().getEnderChest());
+              reconcile(e.getPlayer());
+              auditGround();
+            });
+  }
+
+  private void discard(Item item) {
+    item.getPersistentDataContainer()
+        .set(
+            new NamespacedKey("itemlock", "authorized_removal"),
+            org.bukkit.persistence.PersistentDataType.BYTE,
+            (byte) 1);
+    item.remove();
+  }
+
+  @EventHandler
+  public void load(EntitiesLoadEvent e) {
+    e.getEntities().forEach(this::cleanEntity);
+    for (Entity entity : e.getEntities())
+      if (entity instanceof Item item) {
+        var a = plugin.items.state(item.getItemStack());
+        if (Items.type(item.getItemStack()) != null
+            && (a == null || a.holder != null || plugin.store.bindings.containsValue(a.id))) {
+          discard(item);
+          continue;
+        }
+        if (a != null) {
+          var old = dropped.get(a.id);
+          if (old != null
+              && old.isValid()
+              && plugin.items.state(old.getItemStack()) != null
+              && !old.getUniqueId().equals(item.getUniqueId())) discard(item);
+          else dropped.put(a.id, item);
+        }
+      }
+  }
+
+  @EventHandler
+  public void unload(EntitiesUnloadEvent e) {
+    for (Entity entity : e.getEntities())
+      if (entity instanceof Item item) {
+        var a = plugin.items.state(item.getItemStack());
+        if (a != null) {
+          remember(a, item.getLocation());
+          dropped.remove(a.id, item);
+        }
+      }
+    plugin.store.save();
+  }
+}

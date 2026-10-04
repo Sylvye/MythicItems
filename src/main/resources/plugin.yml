@@ -1,0 +1,16 @@
+name: MythicItems
+version: '${version}'
+main: com.mythicitems.MythicItemsPlugin
+api-version: '26.2'
+depend: [ConfigurableCrafts, ItemLock]
+description: Unique mythical artifacts, curses, and configurable abilities.
+commands:
+  mythics:
+    description: Browse mythical artifacts and settings.
+    aliases: [mythicitems]
+    usage: /mythics [settings|status|recover <item>]
+permissions:
+  mythicitems.use:
+    default: true
+  mythicitems.admin:
+    default: op

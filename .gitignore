@@ -1,0 +1,28 @@
+# Build outputs and dependency caches
+.gradle/
+build/
+/dist/
+node_modules/
+__pycache__/
+*.py[cod]
+/tools/google-java-format.jar
+
+# Local server data and logs
+/test-server/
+logs/
+*.log
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+/local.properties
+
+# Editor and operating-system files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+Desktop.ini

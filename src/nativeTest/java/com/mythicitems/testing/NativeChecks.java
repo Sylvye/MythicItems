@@ -1,0 +1,961 @@
+package com.mythicitems.testing;
+
+import com.mythicitems.*;
+import java.lang.reflect.*;
+import java.util.*;
+import org.bukkit.*;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.block.data.BlockData;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.*;
+import org.bukkit.inventory.*;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+
+/** Installed only in the isolated acceptance server, never in the release archive. */
+public final class NativeChecks extends JavaPlugin {
+  MythicItemsPlugin mythics;
+
+  @Override
+  public void onEnable() {
+    if (!getServer().getWorlds().getFirst().getName().equals("mythic-test")
+        || !getServer().getIp().equals("127.0.0.1")
+        || getServer().getPort() != 25576) {
+      getLogger()
+          .severe(
+              "NativeChecks is restricted to the isolated mythic-test server at 127.0.0.1:25576.");
+      getServer().getPluginManager().disablePlugin(this);
+      return;
+    }
+    mythics = (MythicItemsPlugin) getServer().getPluginManager().getPlugin("MythicItems");
+    getCommand("nativechecks")
+        .setExecutor(
+            (sender, command, label, args) -> {
+              try {
+                if (args.length == 1 && args[0].equals("selftest")) {
+                  selftest(sender);
+                  return true;
+                }
+                if (args.length < 2)
+                  throw new IllegalArgumentException(
+                      "nativechecks <grant|features|summons|gaze|dupe|infect|cure|pop|skulls>"
+                          + " <player> [item]");
+                Player p = getServer().getPlayerExact(args[1]);
+                require(p != null, "online player");
+                switch (args[0]) {
+                  case "grant" -> grant(p, MythicType.parse(args[2]));
+                  case "features" -> features(p);
+                  case "summons" -> summons(p);
+                  case "gaze" -> gaze(p);
+                  case "dupe" -> dupe(p);
+                  case "infect" -> infect(p);
+                  case "cure" ->
+                      call(field(mythics, "protection"), "cure", new Class[] {Player.class}, p);
+                  case "pop" -> pop(p);
+                  case "skulls" -> skulls(p);
+                  default -> throw new IllegalArgumentException("Unknown check");
+                }
+                sender.sendMessage("NATIVE PASS " + args[0]);
+              } catch (Throwable ex) {
+                sender.sendMessage(
+                    "NATIVE FAIL " + (args.length == 0 ? "command" : args[0]) + ": " + ex);
+                getLogger().log(java.util.logging.Level.SEVERE, "Native check failed", ex);
+              }
+              return true;
+            });
+  }
+
+  private final List<net.minecraft.server.level.ServerPlayer> fakes = new ArrayList<>();
+
+  private net.minecraft.server.level.ServerPlayer fake(
+      String name, World world, double x, double y, double z) throws Exception {
+    var server = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer();
+    var level = ((org.bukkit.craftbukkit.CraftWorld) world).getHandle();
+    var profile = new com.mojang.authlib.GameProfile(UUID.randomUUID(), name);
+    var player =
+        new net.minecraft.server.level.ServerPlayer(
+            server, level, profile, net.minecraft.server.level.ClientInformation.createDefault());
+    var connection =
+        new net.minecraft.network.Connection(
+            net.minecraft.network.protocol.PacketFlow.SERVERBOUND) {
+          @Override
+          public void send(
+              net.minecraft.network.protocol.Packet<?> packet,
+              io.netty.channel.ChannelFutureListener listener,
+              boolean flush) {
+            if (flush) channel.writeAndFlush(packet);
+            else channel.write(packet);
+          }
+
+          @Override
+          public void send(net.minecraft.network.protocol.Packet<?> packet) {
+            channel.writeAndFlush(packet);
+          }
+
+          @Override
+          public void send(
+              net.minecraft.network.protocol.Packet<?> packet,
+              io.netty.channel.ChannelFutureListener listener) {
+            channel.writeAndFlush(packet);
+          }
+        };
+    var channel = new io.netty.channel.embedded.EmbeddedChannel();
+    channel.pipeline().addLast("packet_handler", new io.netty.channel.ChannelDuplexHandler());
+    connection.channel = channel;
+    player.connection =
+        new net.minecraft.server.network.ServerGamePacketListenerImpl(
+            server,
+            connection,
+            player,
+            net.minecraft.server.network.CommonListenerCookie.createInitial(profile, false));
+    connection.savedPlayerForLegacyEvents = player;
+    player.setPos(x, y, z);
+    player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+    var list = server.getPlayerList();
+    ((List) field(list, "players")).add(player);
+    ((Map) field(list, "playersByUUID")).put(player.getUUID(), player);
+    ((Map) field(list, "playersByName")).put(name.toLowerCase(Locale.ROOT), player);
+    fakes.add(player);
+    level.addNewPlayer(player);
+    player.getBukkitEntity().getInventory().setHelmet(new ItemStack(Material.IRON_HELMET));
+    return player;
+  }
+
+  private static List<Object> packets(net.minecraft.server.level.ServerPlayer player) {
+    var channel = (io.netty.channel.embedded.EmbeddedChannel) player.connection.connection.channel;
+    channel.runPendingTasks();
+    channel.flushOutbound();
+    List<Object> result = new ArrayList<>();
+    Object packet;
+    while ((packet = channel.readOutbound()) != null) result.add(packet);
+    return result;
+  }
+
+  private void clearFakes() throws Exception {
+    var server = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer();
+    var list = server.getPlayerList();
+    for (var player : fakes) {
+      ((List) field(list, "players")).remove(player);
+      ((Map) field(list, "playersByUUID")).remove(player.getUUID());
+      ((Map) field(list, "playersByName"))
+          .remove(player.getGameProfile().name().toLowerCase(Locale.ROOT));
+      player.discard();
+      ((io.netty.channel.embedded.EmbeddedChannel) player.connection.connection.channel)
+          .finishAndReleaseAll();
+    }
+    fakes.clear();
+  }
+
+  private void selftest(CommandSender sender) throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "selftest requires an empty isolated server");
+    World world = getServer().getWorlds().getFirst();
+    for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) world.loadChunk(x, z);
+    for (int x = -24; x <= 24; x++)
+      for (int z = -24; z <= 24; z++) {
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y <= 124; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    for (var type : MythicType.values()) purge(type);
+    try {
+      var first = fake("NativeHolder", world, 0, 99, 0);
+      var second = fake("NativeVictim", world, 4, 99, 0);
+      Player p = first.getBukkitEntity(), victim = second.getBukkitEntity();
+      offlineRemoval();
+      features(p);
+      getLogger().info("NATIVE PASS feature-staging-and-decorations");
+      grant(p, MythicType.GUARDIAN);
+      dupe(p);
+      getLogger().info("NATIVE PASS ground-duplicate-rejection");
+      Object bridge = field(mythics, "nativeBridge");
+      packets(first);
+      int realEntities = world.getEntities().size();
+      call(
+          bridge,
+          "beam",
+          new Class[] {Player.class, Location.class},
+          p,
+          p.getEyeLocation().add(0, 0, 8));
+      var beamPackets = packets(first);
+      require(
+          beamPackets.stream()
+                  .filter(
+                      packet ->
+                          packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundAddEntityPacket)
+                  .count()
+              == 2,
+          "native beam helper packets");
+      require(realEntities == world.getEntities().size(), "beam added physical helper entities");
+      call(bridge, "endBeam", new Class[] {Player.class}, p);
+      require(
+          packets(first).stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                          instanceof
+                          net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket),
+          "beam cleanup packet");
+      getLogger().info("NATIVE PASS guardian-beam-packets-and-cleanup");
+      guardian(p);
+      transfers(first);
+      recover(MythicType.GUARDIAN);
+      require(
+          call(field(mythics, "protection"), "carried", new Class[] {Player.class}, p) == null,
+          "recover kept online item");
+      purge(MythicType.GUARDIAN);
+      grant(p, MythicType.BLAZING);
+      infect(victim);
+      chargeSkulls(p);
+      call(bridge, "tick", new Class[] {});
+      packets(first);
+      first.connection.send(
+          new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(
+              first, first.damageSources().generic()));
+      var audio = packets(first);
+      require(
+          audio.stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                          && sound
+                              .getSound()
+                              .value()
+                              .location()
+                              .toString()
+                              .equals("minecraft:entity.zombie.hurt")),
+          "zombie hurt packet");
+      require(
+          audio.stream()
+              .noneMatch(
+                  packet ->
+                      packet
+                          instanceof
+                          net.minecraft.network.protocol.game.ClientboundDamageEventPacket),
+          "native player hurt sound still triggered");
+      require(
+          audio.stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundEntityEventPacket event
+                          && event.getEventId() == 2),
+          "hurt flash missing");
+      getLogger().info("NATIVE PASS zombie-hurt-replacement-and-animation");
+      packets(first);
+      first.connection.send(
+          new net.minecraft.network.protocol.game.ClientboundEntityEventPacket(first, (byte) 3));
+      audio = packets(first);
+      require(
+          audio.stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                          && sound
+                              .getSound()
+                              .value()
+                              .location()
+                              .toString()
+                              .equals("minecraft:entity.zombie.death")),
+          "zombie death packet");
+      require(
+          audio.stream()
+              .noneMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundEntityEventPacket event
+                          && event.getEventId() == 3),
+          "native player death sound still triggered");
+      call(field(mythics, "protection"), "cure", new Class[] {Player.class}, victim);
+      require(
+          p.getAttribute(Attribute.MAX_HEALTH).getValue() == 20,
+          "cure did not subtract bonus heart");
+      summons(p);
+      getLogger().info("NATIVE PASS infection-health-cure-and-armored-summons");
+      purge(MythicType.BLAZING);
+      grant(p, MythicType.DIAL);
+      gaze(p);
+      getLogger().info("NATIVE PASS creaking-owner-gaze-filter");
+      call(
+          field(field(mythics, "abilities"), "summons"),
+          "spawn",
+          new Class[] {Player.class, boolean.class, int.class, double.class},
+          p,
+          true,
+          8,
+          0.0);
+      int invulnerable = 0;
+      for (Creaking c : world.getEntitiesByClass(Creaking.class))
+        if (c.getPersistentDataContainer().has(new NamespacedKey("mythicitems", "summoner"))) {
+          require(c.isInvulnerable(), "creaking vulnerability");
+          require(c.getLocation().distanceSquared(p.getLocation()) >= 36, "creaking crowding");
+          invulnerable++;
+        }
+      require(invulnerable == 8, "creaking count");
+      getLogger().info("NATIVE PASS invulnerable-spread-creakings");
+      purge(MythicType.DIAL);
+      grant(p, MythicType.TOTEM);
+      pop(p);
+      sender.sendMessage("NATIVE checks pending Health Boost completion");
+      getServer()
+          .getScheduler()
+          .runTaskLater(
+              this,
+              () -> {
+                try {
+                  require(
+                      p.hasPotionEffect(org.bukkit.potion.PotionEffectType.HEALTH_BOOST),
+                      "Health Boost missing");
+                  require(
+                      p.getAttribute(Attribute.MAX_HEALTH).getValue() == 40,
+                      "native Health Boost maximum");
+                  purge(MythicType.TOTEM);
+                  getLogger().info("NATIVE PASS ALL SERVER CHECKS");
+                } catch (Throwable ex) {
+                  getLogger().log(java.util.logging.Level.SEVERE, "NATIVE SELFTEST FAIL", ex);
+                } finally {
+                  try {
+                    clearFakes();
+                  } catch (Exception ex) {
+                    getLogger().log(java.util.logging.Level.SEVERE, "Fake player cleanup", ex);
+                  }
+                }
+              },
+              4);
+    } catch (Throwable ex) {
+      clearFakes();
+      throw new IllegalStateException(ex);
+    }
+  }
+
+  static Object field(Object target, String name) throws Exception {
+    for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+      try {
+        Field f = type.getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(target);
+      } catch (NoSuchFieldException ignored) {
+      }
+    }
+    throw new NoSuchFieldException(name);
+  }
+
+  static Object call(Object target, String name, Class<?>[] types, Object... args)
+      throws Exception {
+    Method m = target.getClass().getDeclaredMethod(name, types);
+    m.setAccessible(true);
+    try {
+      return m.invoke(target, args);
+    } catch (InvocationTargetException ex) {
+      throw new IllegalStateException(ex.getCause());
+    }
+  }
+
+  static void require(boolean value, String detail) {
+    if (!value) throw new AssertionError(detail);
+  }
+
+  void purge(MythicType type) throws Exception {
+    call(field(mythics, "protection"), "recover", new Class[] {MythicType.class}, type);
+  }
+
+  void recover(MythicType type) throws Exception {
+    call(
+        field(mythics, "menus"),
+        "onCommand",
+        new Class[] {
+          CommandSender.class, org.bukkit.command.Command.class, String.class, String[].class
+        },
+        getServer().getConsoleSender(),
+        mythics.getCommand("mythics"),
+        "mythics",
+        new String[] {"recover", type.key});
+    require(
+        mythics.states().artifacts.values().stream().noneMatch(a -> a.type == type),
+        "recovery retained identity");
+    require(!mythics.states().crafted.contains(type), "recovery did not reset craft allowance");
+  }
+
+  void begin(Player p, boolean sneak) throws Exception {
+    p.setSneaking(sneak);
+    Object abilities = field(mythics, "abilities");
+    var event =
+        new org.bukkit.event.player.PlayerInteractEvent(
+            p,
+            org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
+            p.getInventory().getItemInMainHand(),
+            null,
+            org.bukkit.block.BlockFace.SELF,
+            EquipmentSlot.HAND);
+    call(abilities, "use", new Class[] {org.bukkit.event.player.PlayerInteractEvent.class}, event);
+    if (!p.hasActiveItem()) p.startUsingItem(EquipmentSlot.HAND);
+    require(p.hasActiveItem(), "native charge input did not start use");
+  }
+
+  void guardian(Player p) throws Exception {
+    p.setRotation(0, 0);
+    for (int x = -1; x <= 1; x++)
+      for (int z = 0; z <= 9; z++)
+        for (int y = 99; y <= 102; y++)
+          p.getWorld().getBlockAt(x, y, z).setType(Material.AIR, false);
+    p.getWorld().getBlockAt(0, 100, 7).setType(Material.OAK_PLANKS, false);
+    Cow cow = p.getWorld().spawn(new Location(p.getWorld(), 0, 99.5, 4), Cow.class);
+    cow.setAI(false);
+    try {
+      begin(p, true);
+      Object abilities = field(mythics, "abilities");
+      for (int i = 0; i < 100; i++) call(abilities, "tick", new Class[] {});
+      require(cow.isDead() || cow.getHealth() < 10, "guardian did not hit wild passive mob");
+      require(
+          p.getWorld().getBlockAt(0, 100, 7).getType() == Material.AIR,
+          "guardian did not mine manufactured block");
+      var event =
+          new org.bukkit.event.entity.EntityDamageEvent(
+              p, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 1);
+      call(
+          abilities,
+          "damaged",
+          new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
+          event);
+      require(((Map) field(abilities, "charges")).isEmpty(), "guardian damage interruption");
+      p.clearActiveItem();
+      getLogger().info("NATIVE PASS guardian-wild-target-mining-and-interruption");
+    } finally {
+      cow.remove();
+    }
+  }
+
+  void chargeSkulls(Player p) throws Exception {
+    begin(p, false);
+    Object abilities = field(mythics, "abilities");
+    for (int i = 0; i < 60; i++) call(abilities, "tick", new Class[] {});
+    skulls(p);
+    Set<String> directions = new HashSet<>();
+    for (WitherSkull skull : p.getWorld().getEntitiesByClass(WitherSkull.class))
+      if (skull.getShooter() == p) {
+        directions.add(skull.getDirection().toString());
+        Zombie target = p.getWorld().spawn(p.getLocation().add(10, 0, 0), Zombie.class);
+        try {
+          var event =
+              new org.bukkit.event.entity.EntityDamageByEntityEvent(
+                  skull,
+                  target,
+                  org.bukkit.event.entity.EntityDamageEvent.DamageCause.PROJECTILE,
+                  6);
+          call(
+              abilities,
+              "attack",
+              new Class[] {org.bukkit.event.entity.EntityDamageByEntityEvent.class},
+              event);
+          require(event.getDamage() == 25, "boosted skull direct damage");
+        } finally {
+          target.remove();
+        }
+        skull.remove();
+      }
+    require(directions.size() == 15, "skulls did not spread into cone");
+    require(
+        ((Map) field(abilities, "charges")).isEmpty(), "maximum charge did not fire automatically");
+    begin(p, true);
+    for (int i = 0; i < 40; i++) call(abilities, "tick", new Class[] {});
+    require(
+        ((Map) field(abilities, "charges")).isEmpty(), "undead charge did not fire automatically");
+    require(
+        p.getWorld().getEntitiesByClass(Mob.class).stream()
+                .filter(
+                    m ->
+                        p.getUniqueId()
+                            .toString()
+                            .equals(
+                                m.getPersistentDataContainer()
+                                    .get(
+                                        new NamespacedKey("mythicitems", "summoner"),
+                                        PersistentDataType.STRING)))
+                .count()
+            >= 8,
+        "charged undead summon count");
+    getLogger().info("NATIVE PASS simultaneous-blue-cone-damage-and-summon-charge");
+  }
+
+  void transfers(net.minecraft.server.level.ServerPlayer handle) throws Exception {
+    Player p = handle.getBukkitEntity();
+    Object protection = field(mythics, "protection");
+    var scoreboard = p.getScoreboard();
+    var original = scoreboard.registerNewTeam("nt_" + p.getUniqueId().toString().substring(0, 8));
+    original.addEntry(p.getName());
+    var artifact = (StateStore.Artifact) call(protection, "held", new Class[] {Player.class}, p);
+    var listener = new org.bukkit.event.Listener() {};
+    getServer()
+        .getPluginManager()
+        .registerEvent(
+            org.bukkit.event.player.PlayerDropItemEvent.class,
+            listener,
+            org.bukkit.event.EventPriority.MONITOR,
+            (l, event) -> ((org.bukkit.event.player.PlayerDropItemEvent) event).setCancelled(true),
+            this);
+    try {
+      handle.drop(false);
+      require(
+          artifact == call(protection, "held", new Class[] {Player.class}, p),
+          "cancelled native drop lost inventory item");
+      require(p.getUniqueId().equals(artifact.holder), "cancelled native drop changed custody");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(listener);
+    }
+    require(handle.drop(false), "successful native drop rejected");
+    var item =
+        p.getWorld().getEntitiesByClass(Item.class).stream()
+            .filter(
+                candidate ->
+                    artifact
+                        .id
+                        .toString()
+                        .equals(
+                            candidate
+                                .getItemStack()
+                                .getItemMeta()
+                                .getPersistentDataContainer()
+                                .get(
+                                    new NamespacedKey("mythicitems", "id"),
+                                    PersistentDataType.STRING)))
+            .findFirst()
+            .orElseThrow();
+    call(
+        protection,
+        "confirmDrop",
+        new Class[] {StateStore.Artifact.class, Item.class},
+        artifact,
+        item);
+    require(artifact.holder == null, "successful native drop did not commit");
+    require(item.isGlowing(), "dropped item did not glow");
+    require(
+        packets(handle).stream()
+            .anyMatch(
+                packet ->
+                    packet
+                        instanceof
+                        net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket),
+        "colored glow team packet missing");
+    require(
+        original.getName().equals(scoreboard.getEntryTeam(p.getName()).getName())
+            && original.getEntries().equals(Set.of(p.getName())),
+        "colored glow modified player scoreboard team");
+    original.unregister();
+    p.getInventory().setItemInMainHand(item.getItemStack().clone());
+    artifact.holder = p.getUniqueId();
+    item.getPersistentDataContainer()
+        .set(
+            new NamespacedKey("itemlock", "authorized_removal"), PersistentDataType.BYTE, (byte) 1);
+    item.remove();
+    getLogger().info("NATIVE PASS cancelled-and-successful-drops-with-colored-glow");
+  }
+
+  ItemStack stack(StateStore.Artifact artifact) throws Exception {
+    return (ItemStack)
+        call(field(mythics, "items"), "make", new Class[] {StateStore.Artifact.class}, artifact);
+  }
+
+  void grant(Player p, MythicType type) throws Exception {
+    require(type != null, "valid type");
+    require(
+        call(field(mythics, "protection"), "held", new Class[] {Player.class}, p) == null,
+        "recipient empty");
+    var artifact = mythics.states().create(type);
+    artifact.holder = p.getUniqueId();
+    if (type.heart())
+      call(
+          field(mythics, "protection"),
+          "bind",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          p,
+          artifact);
+    else p.getInventory().setItemInMainHand(stack(artifact));
+    mythics.states().save();
+  }
+
+  void offlineRemoval() throws Exception {
+    UUID offline = UUID.randomUUID();
+    var artifact = mythics.states().create(MythicType.SCULK);
+    artifact.holder = offline;
+    mythics.states().crafted.add(MythicType.SCULK);
+    mythics.states().save();
+    var server = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer();
+    var ops =
+        net.minecraft.resources.RegistryOps.create(
+            net.minecraft.nbt.NbtOps.INSTANCE, server.registryAccess());
+    var item =
+        (net.minecraft.nbt.CompoundTag)
+            net.minecraft.world.item.ItemStack.CODEC
+                .encodeStart(
+                    ops, org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(stack(artifact)))
+                .getOrThrow();
+    var ordinary = new net.minecraft.nbt.CompoundTag();
+    ordinary.putString("id", "minecraft:diamond");
+    ordinary.putInt("count", 32);
+    var bundle = new net.minecraft.nbt.CompoundTag();
+    bundle.putString("id", "minecraft:bundle");
+    bundle.putInt("count", 1);
+    var contents = new net.minecraft.nbt.ListTag();
+    contents.add(item.copy());
+    contents.add(ordinary.copy());
+    var components = new net.minecraft.nbt.CompoundTag();
+    components.put("minecraft:bundle_contents", contents);
+    bundle.put("components", components);
+    var shulker = new net.minecraft.nbt.CompoundTag();
+    shulker.putString("id", "minecraft:shulker_box");
+    shulker.putInt("count", 1);
+    var entries = new net.minecraft.nbt.ListTag();
+    for (var contained : List.of(item, ordinary)) {
+      var entry = new net.minecraft.nbt.CompoundTag();
+      entry.putInt("slot", entries.size());
+      entry.put("item", contained.copy());
+      entries.add(entry);
+    }
+    var containerComponents = new net.minecraft.nbt.CompoundTag();
+    containerComponents.put("minecraft:container", entries);
+    shulker.put("components", containerComponents);
+    var inventory = new net.minecraft.nbt.ListTag();
+    inventory.add(item.copy());
+    inventory.add(ordinary.copy());
+    inventory.add(bundle);
+    inventory.add(shulker);
+    var ender = new net.minecraft.nbt.ListTag();
+    ender.add(item.copy());
+    ender.add(ordinary.copy());
+    var root = new net.minecraft.nbt.CompoundTag();
+    root.put("Inventory", inventory);
+    root.put("EnderItems", ender);
+    root.putInt("XpTotal", 987);
+    root.putString("marker", "untouched");
+    var folder = getServer().getWorlds().getFirst().getWorldFolder().toPath().resolve("playerdata");
+    java.nio.file.Files.createDirectories(folder);
+    var file = folder.resolve(offline + ".dat");
+    var backup = folder.resolve(offline + ".dat_old");
+    var online = getServer().getOnlinePlayers().iterator().next();
+    var liveBundle =
+        org.bukkit.craftbukkit.inventory.CraftItemStack.asBukkitCopy(
+            net.minecraft.world.item.ItemStack.CODEC.parse(ops, bundle).getOrThrow());
+    var liveShulker =
+        org.bukkit.craftbukkit.inventory.CraftItemStack.asBukkitCopy(
+            net.minecraft.world.item.ItemStack.CODEC.parse(ops, shulker).getOrThrow());
+    online.getInventory().setItem(8, liveBundle);
+    online.getEnderChest().setItem(0, liveShulker);
+    var chestBlock = online.getLocation().clone().add(4, 0, 0).getBlock();
+    var previous = chestBlock.getBlockData().clone();
+    chestBlock.setType(Material.CHEST, false);
+    ((org.bukkit.block.Chest) chestBlock.getState()).getInventory().setItem(0, stack(artifact));
+    try {
+      net.minecraft.nbt.NbtIo.writeCompressed(root, file);
+      net.minecraft.nbt.NbtIo.writeCompressed(root, backup);
+      recover(MythicType.SCULK);
+      for (var path : List.of(file, backup)) {
+        var cleaned =
+            net.minecraft.nbt.NbtIo.readCompressed(
+                path, net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+        require(cleaned.getListOrEmpty("Inventory").size() == 3, "offline inventory item retained");
+        require(cleaned.getListOrEmpty("EnderItems").size() == 1, "offline ender item retained");
+        var savedBundle = cleaned.getListOrEmpty("Inventory").getCompoundOrEmpty(1);
+        require(
+            savedBundle
+                    .getCompoundOrEmpty("components")
+                    .getListOrEmpty("minecraft:bundle_contents")
+                    .size()
+                == 1,
+            "offline bundle item retained");
+        var savedShulker = cleaned.getListOrEmpty("Inventory").getCompoundOrEmpty(2);
+        require(
+            savedShulker
+                    .getCompoundOrEmpty("components")
+                    .getListOrEmpty("minecraft:container")
+                    .size()
+                == 1,
+            "offline shulker item retained");
+        require(
+            cleaned.getIntOr("XpTotal", 0) == 987
+                && cleaned.getStringOr("marker", "").equals("untouched"),
+            "offline data changed");
+      }
+      var cleanBundle =
+          (org.bukkit.inventory.meta.BundleMeta) online.getInventory().getItem(8).getItemMeta();
+      require(
+          cleanBundle.getItems().size() == 1
+              && cleanBundle.getItems().getFirst().getType() == Material.DIAMOND,
+          "online bundle removal");
+      var cleanShulker =
+          (org.bukkit.inventory.meta.BlockStateMeta)
+              online.getEnderChest().getItem(0).getItemMeta();
+      var cleanContainer =
+          ((org.bukkit.inventory.InventoryHolder) cleanShulker.getBlockState()).getInventory();
+      require(
+          cleanContainer.getItem(0) == null
+              && cleanContainer.getItem(1).getType() == Material.DIAMOND,
+          "online shulker removal");
+      require(
+          ((org.bukkit.block.Chest) chestBlock.getState()).getInventory().getItem(0) == null,
+          "loaded chest removal");
+      getLogger()
+          .info(
+              "NATIVE PASS offline-inventory-ender-bundle-shulker-backup-and-loaded-chest-removal");
+    } finally {
+      java.nio.file.Files.deleteIfExists(file);
+      java.nio.file.Files.deleteIfExists(backup);
+      online.getInventory().setItem(8, null);
+      online.getEnderChest().setItem(0, null);
+      chestBlock.setBlockData(previous, false);
+    }
+  }
+
+  void features(Player p) throws Exception {
+    World world = p.getWorld();
+    Location origin = p.getLocation().getBlock().getLocation();
+    int y = origin.getBlockY() - 1;
+    for (int x = -9; x <= 9; x++)
+      for (int z = -9; z <= 9; z++) {
+        require(
+            world.isChunkLoaded((origin.getBlockX() + x) >> 4, (origin.getBlockZ() + z) >> 4),
+            "preloaded fixture");
+        world
+            .getBlockAt(origin.getBlockX() + x, y, origin.getBlockZ() + z)
+            .setType(Material.STONE, false);
+        for (int dy = 1; dy <= 4; dy++)
+          world
+              .getBlockAt(origin.getBlockX() + x, y + dy, origin.getBlockZ() + z)
+              .setType(Material.AIR, false);
+      }
+    Location chest = origin.clone().add(1, -1, 0);
+    chest.getBlock().setType(Material.CHEST, false);
+    Location bedrock = origin.clone().add(2, -1, 0);
+    bedrock.getBlock().setType(Material.BEDROCK, false);
+    int chunks = world.getLoadedChunks().length;
+    Map<Location, BlockData> before = new HashMap<>();
+    for (int x = -9; x <= 9; x++)
+      for (int z = -9; z <= 9; z++)
+        for (int dy = -16; dy <= 16; dy++) {
+          Location position = origin.clone().add(x, dy, z);
+          before.put(position, position.getBlock().getBlockData().clone());
+        }
+    for (String feature :
+        List.of(
+            "minecraft:sculk_patch_deep_dark",
+            "minecraft:pale_moss_patch",
+            "minecraft:pale_garden_vegetation")) {
+      if (feature.equals("minecraft:pale_garden_vegetation")) {
+        for (int dx = -9; dx <= 9; dx++)
+          for (int dz = -9; dz <= 9; dz++) {
+            Location ground = origin.clone().add(dx, -1, dz);
+            if (ground.equals(chest) || ground.equals(bedrock)) continue;
+            ground.getBlock().setType(Material.DIRT, false);
+            before.put(ground, ground.getBlock().getBlockData().clone());
+          }
+      }
+      Map<Location, BlockData> result =
+          (Map<Location, BlockData>)
+              call(
+                  field(mythics, "nativeBridge"),
+                  "feature",
+                  new Class[] {String.class, Location.class, double.class, long.class},
+                  feature,
+                  origin,
+                  7.0,
+                  42L);
+      require(!result.isEmpty(), feature + " placed no blocks");
+      if (feature.equals("minecraft:pale_garden_vegetation"))
+        require(
+            result.values().stream().anyMatch(data -> data.getMaterial() == Material.PALE_OAK_LOG),
+            "vegetation feature did not produce trees");
+      require(
+          !result.containsKey(chest) && !result.containsKey(bedrock), "protected blocks staged");
+      require(
+          chest.getBlock().getType() == Material.CHEST
+              && bedrock.getBlock().getType() == Material.BEDROCK,
+          "staging changed terrain");
+      for (var entry : result.entrySet()) {
+        Location l = entry.getKey();
+        require(l.getBlock().getBlockData().equals(before.get(l)), "staging escaped");
+      }
+      getLogger().info("STAGED " + feature + " blocks=" + result.size());
+    }
+    require(chunks == world.getLoadedChunks().length, "feature forced chunk load");
+    Object terrain = field(field(mythics, "abilities"), "terrain");
+    call(
+        terrain,
+        "sculk",
+        new Class[] {Location.class, double.class, double.class},
+        origin,
+        7.0,
+        1.0);
+    for (int i = 0; i < 150; i++) call(terrain, "tick", new Class[] {});
+    require(
+        chest.getBlock().getType() == Material.CHEST
+            && bedrock.getBlock().getType() == Material.BEDROCK,
+        "conversion replaced protected blocks");
+    boolean decorated = false;
+    for (int x = -7; x <= 7; x++)
+      for (int z = -7; z <= 7; z++) {
+        Material material =
+            world.getBlockAt(origin.getBlockX() + x, y + 1, origin.getBlockZ() + z).getType();
+        decorated |=
+            material == Material.SCULK_CATALYST
+                || material == Material.SCULK_SENSOR
+                || material == Material.SCULK_SHRIEKER;
+        if (material == Material.SCULK_SHRIEKER)
+          require(
+              !((org.bukkit.block.data.type.SculkShrieker)
+                      world
+                          .getBlockAt(origin.getBlockX() + x, y + 1, origin.getBlockZ() + z)
+                          .getBlockData())
+                  .isCanSummon(),
+              "generated shrieker summons Wardens");
+      }
+    require(decorated, "sculk decoration missing");
+    // Exercise the complete Dial pipeline after its surface conversion, not just the adapter.
+    for (int x = -16; x <= 16; x++)
+      for (int z = -16; z <= 16; z++) {
+        Location ground = origin.clone().add(x, -1, z);
+        if (!ground.equals(chest) && !ground.equals(bedrock))
+          ground.getBlock().setType(Material.DIRT, false);
+        for (int dy = 0; dy <= 17; dy++)
+          origin.clone().add(x, dy, z).getBlock().setType(Material.AIR, false);
+      }
+    call(terrain, "garden", new Class[] {Location.class, int.class}, origin, 12);
+    for (int i = 0; i < 300; i++) call(terrain, "tick", new Class[] {});
+    boolean trees = false;
+    for (int x = -12; x <= 12; x++)
+      for (int z = -12; z <= 12; z++)
+        for (int dy = 0; dy <= 16; dy++)
+          trees |= origin.clone().add(x, dy, z).getBlock().getType() == Material.PALE_OAK_LOG;
+    require(trees, "Dial vegetation pipeline produced no trees after surface conversion");
+    require(
+        chest.getBlock().getType() == Material.CHEST
+            && bedrock.getBlock().getType() == Material.BEDROCK,
+        "garden replaced protected blocks");
+    require(chunks == world.getLoadedChunks().length, "garden forced chunk load");
+    getLogger().info("NATIVE PASS dial-feature-trees-after-surface-conversion");
+  }
+
+  void summons(Player p) throws Exception {
+    Object summons = field(field(mythics, "abilities"), "summons");
+    call(
+        summons,
+        "spawn",
+        new Class[] {Player.class, boolean.class, int.class, double.class},
+        p,
+        false,
+        8,
+        30.0);
+    int found = 0;
+    for (Mob mob : p.getWorld().getEntitiesByClass(Mob.class)) {
+      if (!p.getUniqueId()
+          .toString()
+          .equals(
+              mob.getPersistentDataContainer()
+                  .get(new NamespacedKey("mythicitems", "summoner"), PersistentDataType.STRING)))
+        continue;
+      if (mob instanceof Creaking) continue;
+      found++;
+      require(mob.getEquipment().getHelmet() != null, "helmet missing");
+      require(mob.getEquipment().getHelmetDropChance() == 0, "farmable helmet");
+    }
+    require(found >= 8, "missing undead summons");
+  }
+
+  void gaze(Player p) throws Exception {
+    Creaking creaking = p.getWorld().spawn(p.getLocation().add(0, 0, 6), Creaking.class);
+    try {
+      var nms = ((org.bukkit.craftbukkit.entity.CraftCreaking) creaking).getHandle();
+      var holder = ((org.bukkit.craftbukkit.entity.CraftPlayer) p).getHandle();
+      var other =
+          getServer().getOnlinePlayers().stream()
+              .filter(candidate -> candidate != p)
+              .findFirst()
+              .orElseThrow();
+      var observer = ((org.bukkit.craftbukkit.entity.CraftPlayer) other).getHandle();
+      nms.getBrain()
+          .setMemory(
+              net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_PLAYERS,
+              List.of(holder, observer));
+      for (int i = 0; i < 10; i++) call(field(mythics, "nativeBridge"), "tick", new Class[] {});
+      var candidates =
+          nms.getBrain()
+              .getMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_PLAYERS)
+              .orElseThrow();
+      require(!candidates.contains(holder), "holder can freeze creaking");
+      require(candidates.contains(observer), "observer gaze removed");
+    } finally {
+      creaking.remove();
+    }
+  }
+
+  void dupe(Player p) throws Exception {
+    var artifact =
+        (StateStore.Artifact)
+            call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
+    require(artifact != null, "held mythic");
+    var item = p.getWorld().dropItem(p.getLocation().add(0, 0, 4), stack(artifact));
+    require(!item.isValid(), "duplicate remained on ground");
+  }
+
+  void infect(Player p) throws Exception {
+    Player parent =
+        getServer().getOnlinePlayers().stream()
+            .filter(candidate -> candidate != p)
+            .findFirst()
+            .orElseThrow();
+    var artifact =
+        (StateStore.Artifact)
+            call(field(mythics, "protection"), "bound", new Class[] {Player.class}, parent);
+    require(artifact != null && artifact.type == MythicType.BLAZING, "parent required");
+    call(
+        field(mythics, "protection"),
+        "curse",
+        new Class[] {Player.class, StateStore.Artifact.class},
+        p,
+        artifact);
+    call(field(mythics, "protection"), "tick", new Class[] {});
+    require(mythics.states().infected(artifact.id) == 1, "infection ledger");
+    require(parent.getAttribute(Attribute.MAX_HEALTH).getValue() == 22, "infection health");
+  }
+
+  void pop(Player p) throws Exception {
+    var event = new org.bukkit.event.entity.EntityResurrectEvent(p, null);
+    event.setCancelled(true);
+    call(
+        field(mythics, "abilities"),
+        "resurrect",
+        new Class[] {org.bukkit.event.entity.EntityResurrectEvent.class},
+        event);
+    require(!event.isCancelled(), "charged totem failed");
+    getServer()
+        .getScheduler()
+        .runTaskLater(
+            this,
+            () -> {
+              require(
+                  p.hasPotionEffect(org.bukkit.potion.PotionEffectType.HEALTH_BOOST),
+                  "Health Boost missing");
+              require(
+                  p.getAttribute(Attribute.MAX_HEALTH).getValue() == 40, "bonus maximum health");
+              require(
+                  !p.hasPotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION),
+                  "unexpected absorption");
+              getLogger().info("NATIVE PASS health-boost");
+            },
+            2);
+  }
+
+  void skulls(Player p) throws Exception {
+    int count = 0, blue = 0;
+    for (WitherSkull skull : p.getWorld().getEntitiesByClass(WitherSkull.class))
+      if (skull.getShooter() == p) {
+        count++;
+        if (skull.isCharged()) blue++;
+      }
+    require(count == 15 && blue == 15, "maximum cone count=" + count + " blue=" + blue);
+  }
+}
