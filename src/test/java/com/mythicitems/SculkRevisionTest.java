@@ -1,0 +1,191 @@
+package com.mythicitems;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import java.util.*;
+import org.bukkit.*;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.MultipleFacing;
+import org.bukkit.entity.*;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.junit.jupiter.api.*;
+import org.mockbukkit.mockbukkit.world.WorldMock;
+
+class SculkRevisionTest {
+  GameplayTest fixture;
+  MythicItemsPlugin plugin;
+  WorldMock world;
+  Location origin;
+
+  @BeforeEach
+  void setup() {
+    fixture = new GameplayTest();
+    fixture.setup();
+    plugin = fixture.plugin;
+    world = (WorldMock) fixture.player.getWorld();
+    fixture.player.teleport(new Location(world, 0, 64, 0));
+    origin = fixture.player.getLocation();
+    for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) world.loadChunk(x, z);
+    world.clearSpawnedParticles();
+  }
+
+  @AfterEach
+  void cleanup() {
+    fixture.cleanup();
+  }
+
+  @Test
+  void chargeSoulParticlesStaySparseAndInsideItsRadius() {
+    plugin.abilities.sculkParticles.charge(origin, 7);
+    var particles = world.getSpawnedParticles();
+    assertEquals(12, particles.size());
+    for (var particle : particles) {
+      assertEquals(Particle.SCULK_SOUL, particle.particle());
+      assertEquals(1, particle.count());
+      assertTrue(
+          new Location(world, particle.x(), particle.y(), particle.z()).distanceSquared(origin)
+              <= 49.000001);
+      assertEquals(0, particle.offsetX());
+      assertEquals(0, particle.offsetY());
+      assertEquals(0, particle.offsetZ());
+    }
+  }
+
+  @Test
+  void sonicWaveExpandsToTheRadiusAndStops() {
+    plugin.abilities.sculkParticles.explosion(origin, 12);
+    assertEquals(Particle.SONIC_BOOM, world.getSpawnedParticles().getFirst().particle());
+    world.clearSpawnedParticles();
+    for (int step = 1; step <= 8; step++) {
+      plugin.abilities.sculkParticles.tick();
+      assertEquals(16, world.getSpawnedParticles().size());
+      for (var particle : world.getSpawnedParticles()) {
+        assertEquals(Particle.SONIC_BOOM, particle.particle());
+        assertEquals(
+            12 * step / 8.0,
+            new Location(world, particle.x(), particle.y(), particle.z()).distance(origin),
+            .000001);
+      }
+      world.clearSpawnedParticles();
+    }
+    plugin.abilities.sculkParticles.tick();
+    assertTrue(world.getSpawnedParticles().isEmpty());
+  }
+
+  private Object charge(StateStore.Artifact artifact, double work) throws Exception {
+    plugin.abilities.use(
+        new PlayerInteractEvent(
+            fixture.player,
+            Action.RIGHT_CLICK_AIR,
+            fixture.player.getInventory().getItemInMainHand(),
+            null,
+            BlockFace.SELF,
+            EquipmentSlot.HAND));
+    var field = Abilities.class.getDeclaredField("charges");
+    field.setAccessible(true);
+    Object charge = ((Map<?, ?>) field.get(plugin.abilities)).get(fixture.player.getUniqueId());
+    var progress = charge.getClass().getDeclaredField("work");
+    progress.setAccessible(true);
+    progress.setDouble(charge, work);
+    return charge;
+  }
+
+  @Test
+  void radiusPreviewUsesTheOriginalBankAndClampsToRemainingXp() throws Exception {
+    var artifact = fixture.grant(MythicType.SCULK);
+    artifact.xp = StateStore.xpAtLevel(100);
+    Object charge = charge(artifact, 75);
+    artifact.xp = 300;
+    var radius =
+        Abilities.class.getDeclaredMethod(
+            "sculkRadius", charge.getClass(), StateStore.Artifact.class);
+    radius.setAccessible(true);
+    assertEquals(
+        5 + 7 * StateStore.levelAtXp(300) / 100.0,
+        (double) radius.invoke(plugin.abilities, charge, artifact),
+        .000001);
+    artifact.xp = StateStore.xpAtLevel(100);
+    double current = (double) radius.invoke(plugin.abilities, charge, artifact);
+    assertTrue(current > 5 && current < 12);
+  }
+
+  @Test
+  void blastDamagesWildPassiveAndHostileMobsButSparesPetsOwnerAndTeammates() throws Exception {
+    var artifact = fixture.grant(MythicType.SCULK);
+    artifact.xp = StateStore.xpAtLevel(100);
+    Object charge = charge(artifact, 100);
+    var cow = world.spawn(origin.clone().add(2, 0, 0), Cow.class);
+    var zombie = world.spawn(origin.clone().add(-2, 0, 0), Zombie.class);
+    var wolf = world.spawn(origin.clone().add(0, 0, 2), Wolf.class);
+    wolf.setOwner(fixture.player);
+    var ally = world.spawn(origin.clone().add(0, 0, -2), Cow.class);
+    var outside = world.spawn(origin.clone().add(11, 0, 11), Cow.class);
+    double outsideHealth = outside.getHealth();
+    double wolfHealth = wolf.getHealth(), allyHealth = ally.getHealth();
+    fixture.player.getScoreboard().registerNewTeam("friend").addEntry(fixture.player.getName());
+    fixture.player.getScoreboard().getTeam("friend").addEntry(ally.getUniqueId().toString());
+    var player = spy(fixture.player);
+    doReturn(true).when(player).hasLineOfSight(any(Entity.class));
+    var blast = Abilities.class.getDeclaredMethod("blast", Player.class, charge.getClass());
+    blast.setAccessible(true);
+    blast.invoke(plugin.abilities, player, charge);
+    assertTrue(cow.isDead() || cow.getHealth() < 10);
+    assertTrue(zombie.isDead() || zombie.getHealth() < 20);
+    assertEquals(20, fixture.player.getHealth());
+    assertEquals(wolfHealth, wolf.getHealth());
+    assertEquals(allyHealth, ally.getHealth());
+    assertEquals(outsideHealth, outside.getHealth());
+    assertEquals(0, artifact.xp);
+  }
+
+  private MultipleFacing vein(BlockFace... faces) {
+    var data = new org.mockbukkit.mockbukkit.block.data.MultipleFacingDataMock(Material.SCULK_VEIN);
+    for (var face : faces) data.setFace(face, true);
+    return data;
+  }
+
+  private void feature(Map<Location, org.bukkit.block.data.BlockData> blocks) {
+    var bridge = mock(NativeBridge.class, CALLS_REAL_METHODS);
+    when(bridge.feature(eq("minecraft:sculk_patch_deep_dark"), any(), anyDouble(), anyLong()))
+        .thenReturn(blocks);
+    plugin.nativeBridge = bridge;
+    plugin.abilities.terrain.sculk(origin, 5, 1);
+    for (int i = 0; i < 100; i++) plugin.abilities.terrain.tick();
+  }
+
+  @Test
+  void featureCannotPlaceFloatingVeinsOnImaginaryBoundarySupport() {
+    var target = origin.clone().add(0, 4, 0);
+    feature(Map.of(target, vein(BlockFace.UP, BlockFace.EAST)));
+    assertEquals(Material.AIR, target.getBlock().getType());
+  }
+
+  @Test
+  void veinFacesAreTrimmedAfterTheirRealSupportIsCommitted() {
+    var target = origin.clone().add(1, 1, 0);
+    var support = target.clone().add(0, -1, 0);
+    var map = new LinkedHashMap<Location, org.bukkit.block.data.BlockData>();
+    map.put(target, vein(BlockFace.DOWN, BlockFace.UP));
+    map.put(support, Material.SCULK.createBlockData());
+    feature(map);
+    assertEquals(Material.SCULK, support.getBlock().getType());
+    assertEquals(
+        Set.of(BlockFace.DOWN), ((MultipleFacing) target.getBlock().getBlockData()).getFaces());
+  }
+
+  @Test
+  void releaseRepairsOlderFloatingVeinsWithinTheAffectedArea() {
+    var floating = origin.clone().add(1, 5, 1);
+    floating.getBlock().setBlockData(vein(BlockFace.UP));
+    var anchored = origin.clone().add(-1, 5, -1);
+    anchored.clone().add(0, -1, 0).getBlock().setType(Material.STONE);
+    anchored.getBlock().setBlockData(vein(BlockFace.DOWN, BlockFace.UP));
+    feature(Map.of());
+    assertEquals(Material.AIR, floating.getBlock().getType());
+    assertEquals(
+        Set.of(BlockFace.DOWN), ((MultipleFacing) anchored.getBlock().getBlockData()).getFaces());
+  }
+}

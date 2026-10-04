@@ -89,6 +89,17 @@ public final class Settings {
     }
     n(MythicType.SCULK, "spread", "Sculk spread enabled", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "darkness", "Darkness immunity", 1, 0, 1, 1, true);
+    n(MythicType.SCULK, "charge-particles", "Charge soul particles per pulse", 12, 0, 64, 1, true);
+    n(
+        MythicType.SCULK,
+        "particle-interval",
+        "Charge particle interval seconds",
+        .25,
+        .05,
+        2,
+        .05,
+        false);
+    n(MythicType.SCULK, "blast-rays", "Blast sonic wave rays", 16, 0, 48, 1, true);
     n(MythicType.DIAL, "speed", "Speed bonus fraction", .3, 0, 2, .05, false);
     n(MythicType.DIAL, "range", "Stare range", 24, 1, 128, 1, false);
     n(MythicType.DIAL, "resistance", "Pale garden resistance level", 1, 0, 10, 1, true);

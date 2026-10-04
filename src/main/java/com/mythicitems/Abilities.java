@@ -35,6 +35,7 @@ public final class Abilities implements Listener {
   final Terrain terrain;
   final Summons summons;
   final CreakingDrain creakingDrain;
+  final SculkParticles sculkParticles;
   private long tick;
   private final Map<UUID, Charge> charges = new HashMap<>();
   private final Map<UUID, BossBar> bars = new HashMap<>();
@@ -92,6 +93,7 @@ public final class Abilities implements Listener {
     terrain = new Terrain(p);
     summons = new Summons(p);
     creakingDrain = new CreakingDrain(settings, System::currentTimeMillis);
+    sculkParticles = new SculkParticles(settings);
     for (var world : p.getServer().getWorlds())
       for (var entity : world.getEntities()) creakingDrain.adopt(entity);
   }
@@ -353,28 +355,33 @@ public final class Abilities implements Listener {
   private void blast(Player p, Charge c) {
     var a = plugin.store.artifacts.get(c.id);
     if (a == null || plugin.protection.held(p) != a || !settings.active(c.type)) return;
-    int selected = StateStore.selectedXp(c.bank, (long) c.work, v(c.type, "charge"));
-    selected = Math.min(selected, a.xp);
+    int selected = selectedSculkXp(c, a);
     if (selected < StateStore.xpAtLevel(settings.integer(c.type, "minimum"))) return;
     double cap = settings.integer(c.type, "cap"),
         power = Math.min(1, StateStore.levelAtXp(selected) / cap);
     a.xp -= selected;
     cooldown(a, "active", v(c.type, "cooldown"));
     double radius = scale(c.type, "radius", power), damage = scale(c.type, "damage", power);
-    for (var target : p.getWorld().getNearbyLivingEntities(p.getLocation(), radius))
-      if (eligible(p, target) && p.hasLineOfSight(target))
-        hit(p, target, damage, scale(c.type, "knockback", power));
-    p.getWorld()
-        .spawnParticle(
-            Particle.SCULK_CHARGE_POP,
-            p.getLocation().add(0, 1, 0),
-            100,
-            radius / 2,
+    Location origin = p.getLocation();
+    for (var target : p.getWorld().getNearbyLivingEntities(origin, radius))
+      if (target.getLocation().distanceSquared(origin) <= radius * radius
+          && eligibleWild(p, target)
+          && p.hasLineOfSight(target)) hit(p, target, damage, scale(c.type, "knockback", power));
+    sculkParticles.explosion(origin, radius);
+    p.getWorld().playSound(origin, Sound.ENTITY_WARDEN_SONIC_BOOM, 1, 1);
+    if (settings.on(c.type, "spread")) terrain.sculk(origin, radius, power);
+  }
+
+  private int selectedSculkXp(Charge c, StateStore.Artifact a) {
+    return Math.min(a.xp, StateStore.selectedXp(c.bank, (long) c.work, v(c.type, "charge")));
+  }
+
+  private double sculkRadius(Charge c, StateStore.Artifact a) {
+    double power =
+        Math.min(
             1,
-            radius / 2,
-            .1);
-    p.getWorld().playSound(p.getLocation(), Sound.ENTITY_WARDEN_SONIC_BOOM, 1, 1);
-    if (settings.on(c.type, "spread")) terrain.sculk(p.getLocation(), radius, power);
+            StateStore.levelAtXp(selectedSculkXp(c, a)) / (double) settings.integer(c.type, "cap"));
+    return scale(c.type, "radius", power);
   }
 
   private double scale(MythicType t, String key, double fraction) {
@@ -394,6 +401,7 @@ public final class Abilities implements Listener {
   void tick() {
     tick++;
     creakingDrain.tick();
+    sculkParticles.tick();
     terrain.tick();
     if (tick % 10 == 0) summons.tick();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
@@ -456,6 +464,9 @@ public final class Abilities implements Listener {
                     title,
                     fraction,
                     c.type == MythicType.SCULK ? BossBar.Color.BLUE : BossBar.Color.PURPLE);
+                if (c.type == MythicType.SCULK
+                    && tick % Math.max(1, (int) Math.round(v(c.type, "particle-interval") * 20))
+                        == 0) sculkParticles.charge(p.getLocation(), sculkRadius(c, a));
                 if (fraction >= 1 && c.type != MythicType.SCULK) finishFixedCharge(p, c, a);
               }
             }
@@ -1316,6 +1327,7 @@ public final class Abilities implements Listener {
   }
 
   void purge(MythicType type) {
+    if (type == MythicType.SCULK) sculkParticles.clear();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       Charge c = charges.get(p.getUniqueId());
       if (c != null
@@ -1428,6 +1440,7 @@ public final class Abilities implements Listener {
   }
 
   void shutdown() {
+    sculkParticles.clear();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       cancelCharge(p);
       hideBar(p);

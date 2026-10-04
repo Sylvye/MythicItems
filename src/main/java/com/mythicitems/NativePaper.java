@@ -721,6 +721,18 @@ final class NativePaper implements NativeBridge {
     return result;
   }
 
+  @Override
+  public boolean veinSupport(org.bukkit.block.Block target, org.bukkit.block.BlockFace face) {
+    ServerLevel level = ((CraftWorld) target.getWorld()).getHandle();
+    var position = new BlockPos(target.getX(), target.getY(), target.getZ());
+    var direction = net.minecraft.core.Direction.valueOf(face.name());
+    var adjacent = position.relative(direction);
+    if (adjacent.getY() < level.getMinY()
+        || adjacent.getY() > level.getMaxY()
+        || level.getChunkIfLoaded(adjacent.getX() >> 4, adjacent.getZ() >> 4) == null) return false;
+    return net.minecraft.world.level.block.MultifaceBlock.canAttachTo(level, position, direction);
+  }
+
   private static void removeHandler(Channel channel) {
     channel
         .eventLoop()

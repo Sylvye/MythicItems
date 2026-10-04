@@ -1,4 +1,4 @@
-# MythicItems 1.2.1
+# MythicItems 1.2.2
 
 Paper 26.2 build 129 · Java 25. Includes ConfigurableCrafts 0.2.0, ItemLock 0.2.0, and a format-88.0 resource pack. Native support is bundled; no additional plugin is required.
 
@@ -29,7 +29,7 @@ Recovery now removes items instead of delivering them. The old `/mythics purge` 
 | Item | Controls and changes |
 |---|---|
 | Tomus Abyssi | Hold sneak + use for three seconds; sustain the native guardian beam for up to five seconds. Release, switch, or damage interrupts. Hits eligible wild passive mobs as well as players/hostiles. Mining excludes containers, technical/unbreakable blocks, liquids, portals, and protected blocks. |
-| Heart of the Sculk | Hold use to select XP over five seconds; release to spend. Less than ten levels cancels. Darkness is prevented while held. |
+| Heart of the Sculk | Hold use to select XP over five seconds; sparse sculk souls preview the radius of the current selected spend. Release sends an outward sonic-boom wave through that radius and hits wild passive and hostile mobs as well as eligible players. Owner, pets, teammates, player-mode, PvP, and line-of-sight protections remain. Less than ten levels cancels. Darkness is prevented while held. |
 | Pale Dial | Hold sneak + use for two seconds at night. Eight invulnerable creakings spawn apart. Their successful hits reduce the target's maximum health by one HP (half a heart), stacking down to at least one HP. All lost capacity returns 60 seconds after the last summoned-Creaking hit. This replaces poison; damage from other sources does not reset recovery. The holder cannot freeze summons; other players can. Once per world night; summons end at dawn, including skipped nights. |
 | Rose Gold Spyglass | Native zoom for three seconds strips positive effects; sneak + zoom crystallizes for five seconds. Held spyglass allows eating amethyst shards in the other hand. |
 | Hexed Totem | Held charged item prevents eligible death, restores health rapidly, and grants Health Boost V, Strength II, and Speed II for one minute. Regain one charge per primary-overworld dawn, including elapsed server days while offline; cap three. World hopping grants nothing. |
@@ -51,6 +51,8 @@ Parent-attributed kills infect uncursed players. Each currently infected player,
 A lethal melee Smite hit while the victim has Weakness cures either heart: the child disappears, or the parent drops unbound. Cure takes precedence over infection. The original craft allowance stays exhausted unless deliberately reset with `/mythics recover <item>`.
 
 The sculk mini-biome is generated entirely by overlapping native `minecraft:sculk_patch_deep_dark` features; no sculk blocks or decorations are manually seeded. Changed locations receive the Deep Dark biome. Pale-garden conversion adds native `minecraft:pale_garden_vegetation` trees and `minecraft:pale_moss_patch`, alongside its existing surface conversion and vegetation. Both use seeded irregular boundaries. Work is staged within loaded chunks and committed in batches, preserving containers and technical blocks. Generated shriekers cannot summon Wardens by default. Terrain changes are permanent. Summons provide no farmable equipment, drops, or XP.
+
+Sculk veins are placed after the supporting terrain. Every face is checked against real Minecraft support shapes; unsupported faces are stripped, and veins with no support are omitted. Blast-area cleanup also repairs older floating veins in loaded terrain. Sculk's settings expose charge-particle density/interval and sonic-wave ray count. Resource-pack assets are unchanged.
 
 ## Editable sources and build
 

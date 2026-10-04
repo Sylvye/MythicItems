@@ -8,6 +8,12 @@ import org.bukkit.entity.Player;
 
 /** The version-specific adapter is never loaded by API-only test servers. */
 interface NativeBridge {
+  default boolean veinSupport(org.bukkit.block.Block target, org.bukkit.block.BlockFace face) {
+    var adjacent = target.getRelative(face);
+    return adjacent.getWorld().isChunkLoaded(adjacent.getX() >> 4, adjacent.getZ() >> 4)
+        && adjacent.getType().isOccluding();
+  }
+
   record OfflineCleanup(int items, int files, int failures) {}
 
   default OfflineCleanup removeOfflineItems(java.util.Set<MythicType> types) {

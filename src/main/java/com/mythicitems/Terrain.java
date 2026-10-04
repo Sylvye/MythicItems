@@ -125,6 +125,11 @@ final class Terrain {
   void sculk(Location origin, double radius, double power) {
     long seed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
     patches(MythicType.SCULK, "minecraft:sculk_patch_deep_dark", origin, radius, seed);
+    // Run after patch writes and deferred veins; also repair older floating veins in this area.
+    jobs.add(
+        new Job(
+            MythicType.SCULK,
+            () -> jobs.add(new Job(MythicType.SCULK, () -> queueVeinCleanup(origin, radius)))));
   }
 
   void garden(Location origin, int radius) {
@@ -225,36 +230,76 @@ final class Terrain {
                       location.getBlockZ() - origin.getBlockZ(),
                       radius,
                       seed)) continue;
-                  jobs.add(
-                      new Job(
-                          type,
-                          () -> {
-                            if (!loaded(
-                                    world,
-                                    location.getBlockX(),
-                                    location.getBlockY(),
-                                    location.getBlockZ())
-                                || !convertible(location.getBlock())) return;
-                            if (data instanceof org.bukkit.block.data.type.SculkShrieker shrieker)
-                              shrieker.setCanSummon(false);
-                            spread(origin.getBlock(), location.getBlock(), data);
-                            if (type == MythicType.SCULK
-                                && location.getBlock().getBlockData().equals(data))
-                              for (int dy = -4; dy <= 8; dy += 4)
-                                if (loaded(
-                                    world,
-                                    location.getBlockX(),
-                                    location.getBlockY() + dy,
-                                    location.getBlockZ()))
-                                  world.setBiome(
-                                      location.getBlockX(),
-                                      location.getBlockY() + dy,
-                                      location.getBlockZ(),
-                                      Biome.DEEP_DARK);
-                          }));
+                  Runnable apply = () -> placeFeature(type, origin, location, data);
+                  if (data.getMaterial() == Material.SCULK_VEIN)
+                    // Veins must see committed terrain, never the staging boundary's fake bedrock.
+                    jobs.add(new Job(type, () -> jobs.add(new Job(type, apply))));
+                  else jobs.add(new Job(type, apply));
                 }
               }));
     }
+  }
+
+  private void placeFeature(
+      MythicType type, Location origin, Location location, org.bukkit.block.data.BlockData data) {
+    World world = location.getWorld();
+    if (!loaded(world, location.getBlockX(), location.getBlockY(), location.getBlockZ())
+        || !convertible(location.getBlock())) return;
+    if (data.getMaterial() == Material.SCULK_VEIN) {
+      data = supportedVein(location.getBlock(), data);
+      if (data == null) {
+        if (location.getBlock().getType() == Material.SCULK_VEIN)
+          spread(origin.getBlock(), location.getBlock(), Material.AIR);
+        return;
+      }
+    }
+    if (data instanceof org.bukkit.block.data.type.SculkShrieker shrieker)
+      shrieker.setCanSummon(false);
+    spread(origin.getBlock(), location.getBlock(), data);
+    if (type == MythicType.SCULK && location.getBlock().getBlockData().equals(data))
+      for (int dy = -4; dy <= 8; dy += 4)
+        if (loaded(world, location.getBlockX(), location.getBlockY() + dy, location.getBlockZ()))
+          world.setBiome(
+              location.getBlockX(),
+              location.getBlockY() + dy,
+              location.getBlockZ(),
+              Biome.DEEP_DARK);
+  }
+
+  private org.bukkit.block.data.BlockData supportedVein(
+      Block target, org.bukkit.block.data.BlockData data) {
+    var vein = (org.bukkit.block.data.MultipleFacing) data.clone();
+    for (var face : new HashSet<>(vein.getFaces()))
+      if (!plugin.nativeBridge.veinSupport(target, face)) vein.setFace(face, false);
+    return vein.getFaces().isEmpty() ? null : vein;
+  }
+
+  private void queueVeinCleanup(Location origin, double radius) {
+    int extent = (int) Math.ceil(radius);
+    World world = origin.getWorld();
+    for (int dx = -extent; dx <= extent; dx++)
+      for (int dz = -extent; dz <= extent; dz++) {
+        if (dx * dx + dz * dz > radius * radius) continue;
+        int x = origin.getBlockX() + dx, z = origin.getBlockZ() + dz;
+        if (!world.isChunkLoaded(x >> 4, z >> 4)) continue;
+        jobs.add(
+            new Job(
+                MythicType.SCULK,
+                () -> {
+                  if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
+                  for (int y = Math.max(world.getMinHeight(), origin.getBlockY() - 40);
+                      y <= Math.min(world.getMaxHeight() - 1, origin.getBlockY() + 16);
+                      y++) {
+                    Block block = world.getBlockAt(x, y, z);
+                    if (block.getType() != Material.SCULK_VEIN) continue;
+                    var original = block.getBlockData();
+                    var supported = supportedVein(block, original);
+                    if (supported == null) spread(origin.getBlock(), block, Material.AIR);
+                    else if (!supported.equals(original))
+                      spread(origin.getBlock(), block, supported);
+                  }
+                }));
+      }
   }
 
   private static int surface(World world, int x, int z, int start) {

@@ -164,6 +164,7 @@ public final class NativeChecks extends JavaPlugin {
       features(p);
       getLogger().info("NATIVE PASS feature-staging-and-decorations");
       creakingHealth(p, victim);
+      sculkBlast(first, victim);
       grant(p, MythicType.GUARDIAN);
       dupe(p);
       getLogger().info("NATIVE PASS ground-duplicate-rejection");
@@ -477,6 +478,92 @@ public final class NativeChecks extends JavaPlugin {
       getLogger().info("NATIVE PASS creaking-health-loss-stacking-restoration-without-poison");
     } finally {
       creaking.remove();
+    }
+  }
+
+  void sculkBlast(net.minecraft.server.level.ServerPlayer first, Player victim) throws Exception {
+    Player owner = first.getBukkitEntity();
+    World world = owner.getWorld();
+    Location origin = owner.getLocation();
+    Location originalVictim = victim.getLocation();
+    victim.teleport(origin.clone().add(30, 0, 30));
+    for (int x = -16; x <= 16; x++)
+      for (int z = -16; z <= 16; z++)
+        for (int y = 99; y <= 116; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+    grant(owner, MythicType.SCULK);
+    var artifact =
+        mythics.states().artifacts.values().stream()
+            .filter(a -> a.type == MythicType.SCULK)
+            .findFirst()
+            .orElseThrow();
+    artifact.xp = StateStore.xpAtLevel(100);
+    mythics.states().save();
+    Cow cow = world.spawn(origin.clone().add(2, 0, 0), Cow.class);
+    cow.setAI(false);
+    var zombie = world.spawn(origin.clone().add(-2, 0, 0), org.bukkit.entity.Zombie.class);
+    zombie.setAI(false);
+    Cow outside = world.spawn(origin.clone().add(11, 0, 11), Cow.class);
+    outside.setAI(false);
+    double outsideHealth = outside.getHealth();
+    try {
+      begin(owner, false);
+      Object abilities = field(mythics, "abilities");
+      Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
+      var work = charge.getClass().getDeclaredField("work");
+      work.setAccessible(true);
+      work.setDouble(charge, 75);
+      packets(first);
+      for (int i = 0; i < 10; i++) call(abilities, "tick", new Class[] {});
+      var preview =
+          packets(first).stream()
+              .filter(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                  particle
+                          && particle.getParticle().getType()
+                              == net.minecraft.core.particles.ParticleTypes.SCULK_SOUL)
+              .toList();
+      require(!preview.isEmpty(), "missing sculk_soul charge packets");
+      for (var packet : preview) {
+        var particle = (net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket) packet;
+        require(
+            new Location(world, particle.getX(), particle.getY(), particle.getZ())
+                    .distanceSquared(origin)
+                <= 144.0001,
+            "charge particle escaped blast radius");
+      }
+      double before = cow.getHealth(), zombieBefore = zombie.getHealth();
+      call(abilities, "blast", new Class[] {Player.class, charge.getClass()}, owner, charge);
+      call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
+      owner.clearActiveItem();
+      for (int i = 0; i < 8; i++) call(abilities, "tick", new Class[] {});
+      long sonic =
+          packets(first).stream()
+              .filter(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                  particle
+                          && particle.getParticle().getType()
+                              == net.minecraft.core.particles.ParticleTypes.SONIC_BOOM)
+              .count();
+      require(sonic > 16, "missing outward sonic_boom wave packets");
+      require(cow.isDead() || cow.getHealth() < before, "sculk blast excluded passive cow");
+      require(
+          zombie.isDead() || zombie.getHealth() < zombieBefore,
+          "sculk blast excluded hostile zombie");
+      require(owner.getHealth() > 0, "sculk blast damaged owner");
+      require(outside.getHealth() == outsideHealth, "sculk blast exceeded the particle radius");
+      getLogger().info("NATIVE PASS sculk-charge-sonic-wave-and-passive-hostile-damage");
+    } finally {
+      cow.remove();
+      zombie.remove();
+      outside.remove();
+      recover(MythicType.SCULK);
+      victim.teleport(originalVictim);
     }
   }
 
@@ -831,6 +918,10 @@ public final class NativeChecks extends JavaPlugin {
       getLogger().info("STAGED " + feature + " blocks=" + result.size());
     }
     require(chunks == world.getLoadedChunks().length, "feature forced chunk load");
+    Location floating = origin.clone().add(0, 5, 0);
+    var floatingData = (org.bukkit.block.data.MultipleFacing) Material.SCULK_VEIN.createBlockData();
+    floatingData.setFace(org.bukkit.block.BlockFace.UP, true);
+    floating.getBlock().setBlockData(floatingData, false);
     Object terrain = field(field(mythics, "abilities"), "terrain");
     call(
         terrain,
@@ -863,6 +954,32 @@ public final class NativeChecks extends JavaPlugin {
               "generated shrieker summons Wardens");
       }
     require(decorated, "sculk decoration missing");
+    require(floating.getBlock().getType() == Material.AIR, "older floating sculk vein retained");
+    int veins = 0;
+    for (int x = -7; x <= 7; x++)
+      for (int z = -7; z <= 7; z++)
+        for (int dy = -16; dy <= 16; dy++) {
+          var block = origin.clone().add(x, dy, z).getBlock();
+          if (block.getType() != Material.SCULK_VEIN) continue;
+          var data = (org.bukkit.block.data.MultipleFacing) block.getBlockData();
+          require(!data.getFaces().isEmpty(), "empty sculk vein retained");
+          for (var face : data.getFaces())
+            require(
+                (boolean)
+                    call(
+                        field(mythics, "nativeBridge"),
+                        "veinSupport",
+                        new Class[] {
+                          org.bukkit.block.Block.class, org.bukkit.block.BlockFace.class
+                        },
+                        block,
+                        face),
+                "vein attached to imaginary support");
+          veins++;
+        }
+    require(veins > 0, "support validation removed all native veins");
+    require(chunks == world.getLoadedChunks().length, "vein cleanup loaded distant chunks");
+    getLogger().info("NATIVE PASS sculk-veins-retain-only-real-supported-faces");
     // Exercise the complete Dial pipeline after its surface conversion, not just the adapter.
     for (int x = -16; x <= 16; x++)
       for (int z = -16; z <= 16; z++) {

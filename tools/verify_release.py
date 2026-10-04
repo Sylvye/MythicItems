@@ -11,18 +11,18 @@ for name, expected in manifest['files'].items():
     assert hashlib.sha256((dist / name).read_bytes()).hexdigest() == expected, name
 pack = dist / 'MythicItems-ResourcePack-26.2.zip'
 assert hashlib.sha1(pack.read_bytes()).hexdigest() == (dist / 'MythicItems-ResourcePack-26.2.sha1').read_text().strip()
-assert sum(result['tests'] for result in manifest['tests'].values()) == 189
+assert sum(result['tests'] for result in manifest['tests'].values()) == 196
 with zipfile.ZipFile(dist / 'MythicItems-release.zip') as release:
     jars = sorted(name for name in release.namelist() if name.endswith('.jar'))
-    assert jars == ['ConfigurableCrafts-0.2.0.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.2.1.jar'], jars
+    assert jars == ['ConfigurableCrafts-0.2.0.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.2.2.jar'], jars
     for name in manifest['files']:
         assert release.read(name) == (dist / name).read_bytes(), name
     for sprite in (root / 'sprites').glob('*.png'):
         assert release.read('sprites/' + sprite.name) == sprite.read_bytes(), sprite
-with zipfile.ZipFile(dist / 'MythicItems-1.2.1.jar') as plugin:
+with zipfile.ZipFile(dist / 'MythicItems-1.2.2.jar') as plugin:
     names = plugin.namelist()
     assert 'com/mythicitems/NativePaper.class' in names
-    assert "version: '1.2.1'" in plugin.read('plugin.yml').decode('utf-8')
+    assert "version: '1.2.2'" in plugin.read('plugin.yml').decode('utf-8')
     assert not any('/testing/' in name or name.startswith('net/minecraft/') for name in names)
 with zipfile.ZipFile(dist / 'MythicItems-source.zip') as source:
     names = source.namelist()
