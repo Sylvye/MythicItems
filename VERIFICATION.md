@@ -1,4 +1,4 @@
-# Verification record — MythicItems 1.2.0
+# Verification record — MythicItems 1.2.1
 
 Checked on 2026-10-04 with Java 25 and Paper 26.2 build 129. Existing server worlds were not opened or changed.
 
@@ -8,12 +8,14 @@ Checked on 2026-10-04 with Java 25 and Paper 26.2 build 129. Existing server wor
 
 | Project | Tests | Failures | Skipped |
 |---|---:|---:|---:|
-| MythicItems | 62 | 0 | 0 |
+| MythicItems | 68 | 0 | 0 |
 | ConfigurableCrafts | 104 | 0 | 0 |
 | ItemLock | 17 | 0 | 0 |
-| Total | 183 | 0 | 0 |
+| Total | 189 | 0 | 0 |
 
 Revision checks prove sculk applies only native feature output, removal recovery resets both saved craft history and ConfigurableCrafts' permanent counter, old ground copies cannot return after a new identity is created, and completion accepts item types only. The removed online-delivery syntax is rejected without changing inventory.
+
+Six new checks cover stacking Creaking health loss, the precise 60-second inactivity deadline and reset on each hit, reload/offline-expiry restoration, the one-HP capacity floor, preservation of unrelated health modifiers, ordinary damage not delaying recovery, and rejection of natural Creaking, cancelled, or zero-damage hits. Successful summoned hits apply no poison; restoring capacity does not heal existing damage.
 
 Retained checks cover rapid clicks, two concurrent editors, unchanged recipe registration during preview updates, custom-setting migration, charge preservation during editing, guardian-only damage interruption, two-second decay/resumption, original-bank retention and spend clamping, Darkness rejection, child right-click routing, primary-overworld daily recharge and restart persistence, offline infection counts/lineage migration, Health Boost and logout cleanup, removal invalidation/reset/cascade, creative ground-copy rejection, confirmed drops, failed pickup delivery, and ItemLock recovery validation immediately before spawning.
 
@@ -33,10 +35,11 @@ Passed checks:
 - Guardian helpers send two entity-add packets, remain absent from the physical world, and send removal packets on cleanup. The charged attack hits a wild cow, mines an oak-plank fixture, and stops on damage.
 - Maximum charge fires fifteen distinct simultaneous blue-skull cone directions. The damage handler applies 25 direct damage. The two-second undead charge fires automatically.
 - Infection adds a maximum-health heart; cure removes it. Summoned undead have helmets with zero drop chance. Eight creakings are invulnerable and spawn apart. Native gaze memory excludes the active holder while preserving another observer.
+- Summoned Creaking hits stack native maximum-health reductions (20 → 19 → 18) without poison. Expiring the saved deadline restores maximum health to 20 through the normal ability tick.
 - Cursed damage packets are replaced by zombie-hurt sound plus hurt-animation feedback; the ordinary player damage trigger is absent. Death triggers are replaced by zombie-death packets.
 - Totem revival applies Health Boost V, maximum health 40, and no new absorption effect; removal recovery cleans it up.
 
-These checks exercise the actual adapter, native feature placement, saved player data, entity behavior, and packet paths. Capturing replacement sound/render packets is distinct from hearing or viewing them in a graphical client. Native acceptance logs are retained in `test-server/revision-1.2-native-check.log`.
+These checks exercise the actual adapter, native feature placement, saved player data, entity behavior, and packet paths. Capturing replacement sound/render packets is distinct from hearing or viewing them in a graphical client. Native acceptance logs are retained in `test-server/revision-1.2.1-native-check.log`.
 
 Reproduce with `gradlew.bat nativeChecksJar`, installing its test-only JAR alongside the production JARs in the isolated server, then running `nativechecks selftest` with no connected players. This helper creates fixture terrain and deliberately removes test artifacts; it must never be installed on the live server.
 

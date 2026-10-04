@@ -1,6 +1,6 @@
 plugins { java; id("io.papermc.paperweight.userdev") version "2.0.0-beta.23" }
 group = "com.mythicitems"
-version = "1.2.0"
+version = "1.2.1"
 allprojects { repositories { mavenCentral(); maven("https://repo.papermc.io/repository/maven-public/") } }
 dependencies {
     paperweight.paperDevBundle("26.2.build.129-stable")
@@ -22,7 +22,10 @@ tasks.test {
     classpath = classpath.filter { it.name != "mappedServerJar.jar" }
 }
 tasks.jar { manifest.attributes["paperweight-mappings-namespace"] = "mojang" }
-tasks.processResources { filesMatching("plugin.yml") { expand("version" to project.version) } }
+tasks.processResources {
+    inputs.property("version", project.version)
+    filesMatching("plugin.yml") { expand("version" to project.version) }
+}
 
 val nativeChecks = sourceSets.create("nativeChecks") {
     java.srcDir("src/nativeTest/java")

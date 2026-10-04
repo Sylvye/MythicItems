@@ -93,8 +93,16 @@ public final class Settings {
     n(MythicType.DIAL, "range", "Stare range", 24, 1, 128, 1, false);
     n(MythicType.DIAL, "resistance", "Pale garden resistance level", 1, 0, 10, 1, true);
     n(MythicType.DIAL, "count", "Creaking count", 8, 1, 32, 1, true);
-    n(MythicType.DIAL, "poison-level", "Summon poison level", 1, 0, 10, 1, true);
-    n(MythicType.DIAL, "poison-time", "Summon poison seconds", 8, 0, 120, 1, false);
+    n(MythicType.DIAL, "health-loss", "Maximum HP lost per summon hit", 1, 0, 20, .5, false);
+    n(
+        MythicType.DIAL,
+        "health-recovery",
+        "Health recovery after last hit (seconds)",
+        60,
+        1,
+        600,
+        5,
+        false);
     n(MythicType.DIAL, "radius", "Conversion radius", 16, 1, 32, 1, true);
     n(MythicType.DIAL, "conversion", "Garden conversion enabled", 1, 0, 1, 1, true);
     n(MythicType.DIAL, "charge", "Summon charge seconds", 2, .1, 30, .1, false);
@@ -139,6 +147,8 @@ public final class Settings {
       n(t, "ambient", "Zombie ambience interval seconds", 15, 2, 120, 1, false);
     }
     yaml = YamlConfiguration.loadConfiguration(file.toFile());
+    yaml.set("dial.poison-level", null);
+    yaml.set("dial.poison-time", null);
     if (yaml.getInt("revision", 1) < 2) {
       yaml.set("totem.recharge", 1);
       if (yaml.isSet("totem.absorption"))

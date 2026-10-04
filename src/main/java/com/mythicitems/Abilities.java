@@ -34,6 +34,7 @@ public final class Abilities implements Listener {
   private final Settings settings;
   final Terrain terrain;
   final Summons summons;
+  final CreakingDrain creakingDrain;
   private long tick;
   private final Map<UUID, Charge> charges = new HashMap<>();
   private final Map<UUID, BossBar> bars = new HashMap<>();
@@ -90,6 +91,9 @@ public final class Abilities implements Listener {
     settings = p.settings;
     terrain = new Terrain(p);
     summons = new Summons(p);
+    creakingDrain = new CreakingDrain(settings, System::currentTimeMillis);
+    for (var world : p.getServer().getWorlds())
+      for (var entity : world.getEntities()) creakingDrain.adopt(entity);
   }
 
   private double v(MythicType t, String k) {
@@ -389,6 +393,7 @@ public final class Abilities implements Listener {
 
   void tick() {
     tick++;
+    creakingDrain.tick();
     terrain.tick();
     if (tick % 10 == 0) summons.tick();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
@@ -995,6 +1000,7 @@ public final class Abilities implements Listener {
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void attacked(EntityDamageByEntityEvent e) {
+    if (e.isCancelled()) return;
     Player source = attacker(e);
     if (source != null && e.getEntity() instanceof LivingEntity target && e.getFinalDamage() > 0) {
       credit.put(target.getUniqueId(), source.getUniqueId());
@@ -1026,12 +1032,7 @@ public final class Abilities implements Listener {
     if (Summons.owner(e.getDamager()) != null
         && e.getDamager() instanceof Creaking
         && e.getEntity() instanceof LivingEntity target
-        && settings.integer(MythicType.DIAL, "poison-level") > 0)
-      target.addPotionEffect(
-          new PotionEffect(
-              PotionEffectType.POISON,
-              (int) (v(MythicType.DIAL, "poison-time") * 20),
-              settings.integer(MythicType.DIAL, "poison-level") - 1));
+        && e.getFinalDamage() > 0) creakingDrain.hit(target);
   }
 
   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -1161,6 +1162,7 @@ public final class Abilities implements Listener {
   @EventHandler(priority = EventPriority.HIGH)
   public void death(PlayerDeathEvent e) {
     Player victim = e.getEntity();
+    creakingDrain.restore(victim);
     cancelCharge(victim);
     clearRage(victim);
     var heart = plugin.protection.bound(victim);
@@ -1209,6 +1211,7 @@ public final class Abilities implements Listener {
         .forEach(
             entity -> {
               summons.adopt(entity);
+              creakingDrain.adopt(entity);
               if (entity instanceof WitherSkull skull
                   && skull.getPersistentDataContainer().has(SKULL)
                   && skull
@@ -1216,6 +1219,11 @@ public final class Abilities implements Listener {
                           .getOrDefault(SKULL_CREATED, PersistentDataType.LONG, 0L)
                       <= plugin.getConfig().getLong("skull-purge", -1L)) skull.remove();
             });
+  }
+
+  @EventHandler
+  public void join(PlayerJoinEvent event) {
+    creakingDrain.adopt(event.getPlayer());
   }
 
   private void bar(Player p, String title, double progress, BossBar.Color color) {

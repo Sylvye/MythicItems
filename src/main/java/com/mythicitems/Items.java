@@ -154,6 +154,11 @@ public final class Items {
                   + "s: summon "
                   + settings.integer(t, "count")
                   + " creakings",
+              "Hits: −"
+                  + f(t, "health-loss")
+                  + " max HP · Returns "
+                  + f(t, "health-recovery")
+                  + "s after last summon hit",
               "Once each night · Garden conversion is permanent");
       case SPYGLASS ->
           List.of(

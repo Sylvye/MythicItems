@@ -1,4 +1,4 @@
-# MythicItems 1.2.0
+# MythicItems 1.2.1
 
 Paper 26.2 build 129 · Java 25. Includes ConfigurableCrafts 0.2.0, ItemLock 0.2.0, and a format-88.0 resource pack. Native support is bundled; no additional plugin is required.
 
@@ -30,7 +30,7 @@ Recovery now removes items instead of delivering them. The old `/mythics purge` 
 |---|---|
 | Tomus Abyssi | Hold sneak + use for three seconds; sustain the native guardian beam for up to five seconds. Release, switch, or damage interrupts. Hits eligible wild passive mobs as well as players/hostiles. Mining excludes containers, technical/unbreakable blocks, liquids, portals, and protected blocks. |
 | Heart of the Sculk | Hold use to select XP over five seconds; release to spend. Less than ten levels cancels. Darkness is prevented while held. |
-| Pale Dial | Hold sneak + use for two seconds at night. Eight invulnerable creakings spawn apart. The holder cannot freeze them; other players can. Once per world night; summons end at dawn, including skipped nights. |
+| Pale Dial | Hold sneak + use for two seconds at night. Eight invulnerable creakings spawn apart. Their successful hits reduce the target's maximum health by one HP (half a heart), stacking down to at least one HP. All lost capacity returns 60 seconds after the last summoned-Creaking hit. This replaces poison; damage from other sources does not reset recovery. The holder cannot freeze summons; other players can. Once per world night; summons end at dawn, including skipped nights. |
 | Rose Gold Spyglass | Native zoom for three seconds strips positive effects; sneak + zoom crystallizes for five seconds. Held spyglass allows eating amethyst shards in the other hand. |
 | Hexed Totem | Held charged item prevents eligible death, restores health rapidly, and grants Health Boost V, Strength II, and Speed II for one minute. Regain one charge per primary-overworld dawn, including elapsed server days while offline; cap three. World hopping grants nothing. |
 | Blazing Wither Heart | Hold use for one to three seconds: release after the minimum, or fire automatically at maximum. Five to fifteen simultaneous skulls form a cone; maximum charge produces blue skulls. Default direct damage 25, cooldown 30 seconds. Hold sneak + use for two seconds to summon armored undead with guaranteed helmets. |
@@ -39,6 +39,8 @@ Recovery now removes items instead of delivering them. The old `/mythics purge` 
 Only Guardian is interrupted by damage. Switching away from other charge attacks pauses activation and drains progress to zero over two seconds. Returning and holding the required input resumes what remains. Dial and undead summons need the full charge; early release cancels. Charges cannot activate while unheld. Death, logout, recovery removal, and lost custody clear progress without spending resources.
 
 Separate themed bars show charge/bank progress and important cooldowns, including next night and next dawn. Dropped mythics glow in the closest supported team color without changing player scoreboard teams. Crafting announces “{player} has forged the {item}!” with themed hover text and plays the challenge-complete toast for everyone online.
+
+Dial's health loss per hit and recovery delay are editable in its settings menu. The recovery deadline persists across logout, chunk unloading, and server restart; expired effects clear on load. Death clears the effect. Restoring maximum health does not heal damage already taken. The old poison settings are removed during upgrade.
 
 ## Safety, curses, and terrain
 

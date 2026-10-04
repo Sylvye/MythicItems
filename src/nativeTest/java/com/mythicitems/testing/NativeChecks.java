@@ -163,6 +163,7 @@ public final class NativeChecks extends JavaPlugin {
       offlineRemoval();
       features(p);
       getLogger().info("NATIVE PASS feature-staging-and-decorations");
+      creakingHealth(p, victim);
       grant(p, MythicType.GUARDIAN);
       dupe(p);
       getLogger().info("NATIVE PASS ground-duplicate-rejection");
@@ -428,6 +429,54 @@ public final class NativeChecks extends JavaPlugin {
       getLogger().info("NATIVE PASS guardian-wild-target-mining-and-interruption");
     } finally {
       cow.remove();
+    }
+  }
+
+  void creakingHealth(Player owner, Player victim) throws Exception {
+    var creaking = owner.getWorld().spawn(owner.getLocation().add(14, 0, 0), Creaking.class);
+    try {
+      creaking
+          .getPersistentDataContainer()
+          .set(
+              new NamespacedKey("mythicitems", "summoner"),
+              PersistentDataType.STRING,
+              owner.getUniqueId().toString());
+      var hit =
+          new org.bukkit.event.entity.EntityDamageByEntityEvent(
+              creaking,
+              victim,
+              org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK,
+              1);
+      Object abilities = field(mythics, "abilities");
+      call(
+          abilities,
+          "attacked",
+          new Class[] {org.bukkit.event.entity.EntityDamageByEntityEvent.class},
+          hit);
+      call(
+          abilities,
+          "attacked",
+          new Class[] {org.bukkit.event.entity.EntityDamageByEntityEvent.class},
+          hit);
+      require(
+          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 18,
+          "summon hits did not stack HP loss");
+      require(
+          !victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.POISON),
+          "summon still applied poison");
+      victim
+          .getPersistentDataContainer()
+          .set(
+              new NamespacedKey("mythicitems", "creaking_health_until"),
+              PersistentDataType.LONG,
+              System.currentTimeMillis() - 1);
+      call(abilities, "tick", new Class[] {});
+      require(
+          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 20,
+          "expired HP loss did not restore native health");
+      getLogger().info("NATIVE PASS creaking-health-loss-stacking-restoration-without-poison");
+    } finally {
+      creaking.remove();
     }
   }
 
