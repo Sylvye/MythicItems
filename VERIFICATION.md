@@ -1,17 +1,19 @@
 # Verification record — MythicItems 1.2.2
 
-Checked on 2026-10-04 with Java 25 and Paper 26.2 build 129. Existing server worlds were not opened or changed.
+Checked on 2026-10-05 with Java 25 and Paper 26.2 build 129. Existing server worlds were not opened or changed.
 
 ## Automated tests
 
-`gradlew.bat build` compiles/tests all three projects.
+`bash gradlew build` (macOS/Linux) or `gradlew.bat build` (Windows) compiles/tests all three sibling projects.
 
 | Project | Tests | Failures | Skipped |
 |---|---:|---:|---:|
-| MythicItems | 75 | 0 | 0 |
+| MythicItems | 106 | 0 | 0 |
 | ConfigurableCrafts | 104 | 0 | 0 |
 | ItemLock | 17 | 0 | 0 |
-| Total | 196 | 0 | 0 |
+| Total | 227 | 0 | 0 |
+
+Thirty-one additional checks cover both hearts preserving main-hand food, shields, placement, block access, and entity interactions; ItemLock rejection of ordinary/glow frame, armor stand, Allay, and shelf deposits; explicit item denial; same-identity charge decay/resumption and mode matching; Guardian stop/switch event ordering and deferred release; active-beam cancellation; zero/default/custom knockback without changing Sculk; stale damage rejection; native-only moss with expanded feature coverage; moss commits preceding tree generation; successful-only Dial feedback; charge cleanup on death, logout, and lost custody; and one-time defaults migration plus speed/radius validation and persistence.
 
 Revision checks prove sculk applies only native feature output, removal recovery resets both saved craft history and ConfigurableCrafts' permanent counter, old ground copies cannot return after a new identity is created, and completion accepts item types only. The removed online-delivery syntax is rejected without changing inventory.
 
@@ -31,6 +33,12 @@ All three production plugins load together and shut down cleanly in the isolated
 
 Passed checks:
 
+- Native Guardian charging decays by half after 20 switched ticks, resumes the same charge, and requires the remaining 45 charging ticks to fire. Switching once the beam starts cancels it. Real targets receive zero, 0.15, or custom knockback with proportional lift and no extra vanilla damage impulse.
+- Actual main-hand use packets start food consumption and shield blocking for both bound heart types without starting a heart charge. Specialized ItemLock deposit routes are also covered by the integration tests above.
+- Blue skulls maintain configured air speed over twelve native ticks at 0.1, 1.4, and 5 blocks/tick; displacement matches speed. Bundled spawn packets include the custom acceleration for client prediction. Native explosions destroy terrain when enabled, preserve it when disabled, and respect cancellation by another listener.
+- A full radius-48 native garden produces moss beyond 32 blocks and native pale trees, preserves chest/bedrock fixtures, and loads no additional chunks. Trees generate after native moss writes commit. The queue completes through the bounded terrain tick worker.
+- Dial charging and activation produce particle packets; successful activation emits exactly one Creaking and one beacon sound packet. Rejected repeat use emits no activation sound.
+
 - All three installed configured features produce staged changes: `minecraft:sculk_patch_deep_dark`, `minecraft:pale_moss_patch`, and `minecraft:pale_garden_vegetation`. Vegetation output includes pale oak logs, and the full Dial pipeline creates new trees after converting the surface. Staging leaves actual blocks untouched, preserves chest/bedrock fixtures, and does not load chunks. Feature-only batched sculk conversion produces decorations; generated shriekers cannot summon Wardens.
 - Generated sculk veins retain only faces supported by actual Minecraft collision/support shapes. An existing floating vein fixture is removed; valid native veins remain. Cleanup does not load distant chunks.
 - Charging emits `minecraft:sculk_soul` packets within the blast radius; release emits the outward `minecraft:sonic_boom` wave. The blast damages a passive cow and hostile zombie, spares its owner, and does not hit an entity beyond the displayed radius.
@@ -45,7 +53,7 @@ Passed checks:
 
 These checks exercise the actual adapter, native feature placement, saved player data, entity behavior, and packet paths. Capturing replacement sound/render packets is distinct from hearing or viewing them in a graphical client. Native acceptance logs are retained in `test-server/revision-1.2.2-native-check.log`.
 
-Reproduce with `gradlew.bat nativeChecksJar`, installing its test-only JAR alongside the production JARs in the isolated server, then running `nativechecks selftest` with no connected players. This helper creates fixture terrain and deliberately removes test artifacts; it must never be installed on the live server.
+Reproduce with `bash gradlew nativeChecksJar` or `gradlew.bat nativeChecksJar`, installing its test-only JAR alongside the production JARs in the isolated server, then running `nativechecks selftest` with no connected players. `tools/run_test_server.py` uses `JAVA_HOME` (or Java from PATH) and an isolated `test-server/paper-26.2-129.jar`; its console command queue is `test-server/commands.txt`. This helper creates fixture terrain and deliberately removes test artifacts; it must never be installed on the live server.
 
 ## Resource pack
 

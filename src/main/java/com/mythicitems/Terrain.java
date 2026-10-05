@@ -158,39 +158,41 @@ final class Terrain {
                   for (int y = Math.max(world.getMinHeight(), sy - 4);
                       y <= Math.min(world.getMaxHeight() - 1, sy + 8);
                       y += 4) world.setBiome(bx, y, bz, Biome.PALE_GARDEN);
-                  spread(origin.getBlock(), ground, Material.PALE_MOSS_BLOCK);
                   for (int y = Math.max(world.getMinHeight(), sy - 12);
                       y < Math.min(world.getMaxHeight(), sy + 16);
                       y++) {
                     Block block = world.getBlockAt(bx, y, bz);
                     if (Tag.LOGS.isTagged(block.getType()))
                       spread(origin.getBlock(), block, Material.PALE_OAK_LOG);
-                    else if (Tag.LEAVES.isTagged(block.getType())) {
+                    else if (Tag.LEAVES.isTagged(block.getType()))
                       spread(origin.getBlock(), block, Material.PALE_OAK_LEAVES);
-                      if (Math.random() < .08 && block.getRelative(0, -1, 0).isEmpty()) {
-                        Block hanging = block.getRelative(0, -1, 0);
-                        spread(block, hanging, Material.PALE_HANGING_MOSS);
-                      }
-                    }
                   }
-                  if (ground.getType() == Material.PALE_MOSS_BLOCK
-                      && Math.random() < plugin.settings.value(MythicType.DIAL, "decorations"))
-                    decorate(
-                        ground,
-                        Math.random() < .3
-                            ? (world.getTime() >= 13000 && world.getTime() < 23000
-                                ? Material.OPEN_EYEBLOSSOM
-                                : Material.CLOSED_EYEBLOSSOM)
-                            : Material.PALE_MOSS_CARPET);
                 }));
       }
-    patches(MythicType.DIAL, "minecraft:pale_garden_vegetation", origin, radius, seed + 31);
-    patches(MythicType.DIAL, "minecraft:pale_moss_patch", origin, radius, seed);
+    gardenPatches("minecraft:pale_moss_patch", origin, radius, seed, 8);
+    // Moss feature jobs append their block writes. Queue vegetation only after those writes commit,
+    // so trees see the native moss substrate rather than the original stone or other ground.
+    jobs.add(
+        new Job(
+            MythicType.DIAL,
+            () ->
+                jobs.add(
+                    new Job(
+                        MythicType.DIAL,
+                        () ->
+                            gardenPatches(
+                                "minecraft:pale_garden_vegetation", origin, radius, seed, 16)))));
   }
 
-  private void decorate(Block ground, Material material) {
-    Block target = ground.getRelative(0, 1, 0);
-    if (target.isEmpty()) spread(ground, target, material);
+  private void gardenPatches(String key, Location origin, int radius, long seed, int spacing) {
+    for (int x = -radius / spacing * spacing; x <= radius; x += spacing)
+      for (int z = -radius / spacing * spacing; z <= radius; z += spacing) {
+        if (!inside(x, z, radius, seed)) continue;
+        Location patch = origin.clone().add(x, 0, z);
+        long patchSeed =
+            seed ^ ((long) x * 341873128712L) ^ ((long) z * 132897987541L) ^ key.hashCode();
+        queuePatch(MythicType.DIAL, key, origin, radius, seed, patch, patchSeed);
+      }
   }
 
   private void patches(MythicType type, String key, Location origin, double radius, long seed) {
@@ -204,40 +206,51 @@ final class Terrain {
                   0,
                   i == 0 ? 0 : Math.sin(angle) * radius * .45);
       long patchSeed = seed + i;
-      jobs.add(
-          new Job(
-              type,
-              () -> {
-                World world = origin.getWorld();
-                if (!world.isChunkLoaded(patch.getBlockX() >> 4, patch.getBlockZ() >> 4)) return;
-                patch.setY(
-                    surface(
-                        world,
-                        patch.getBlockX(),
-                        patch.getBlockZ(),
-                        type == MythicType.SCULK
-                            ? origin.getBlockY()
-                            : world.getHighestBlockYAt(patch.getBlockX(), patch.getBlockZ()) + 1));
-                for (var entry :
-                    plugin
-                        .nativeBridge
-                        .feature(key, patch, Math.min(radius, 7), patchSeed)
-                        .entrySet()) {
-                  Location location = entry.getKey();
-                  var data = entry.getValue().clone();
-                  if (!inside(
-                      location.getBlockX() - origin.getBlockX(),
-                      location.getBlockZ() - origin.getBlockZ(),
-                      radius,
-                      seed)) continue;
-                  Runnable apply = () -> placeFeature(type, origin, location, data);
-                  if (data.getMaterial() == Material.SCULK_VEIN)
-                    // Veins must see committed terrain, never the staging boundary's fake bedrock.
-                    jobs.add(new Job(type, () -> jobs.add(new Job(type, apply))));
-                  else jobs.add(new Job(type, apply));
-                }
-              }));
+      queuePatch(type, key, origin, radius, seed, patch, patchSeed);
     }
+  }
+
+  private void queuePatch(
+      MythicType type,
+      String key,
+      Location origin,
+      double radius,
+      long seed,
+      Location patch,
+      long patchSeed) {
+    jobs.add(
+        new Job(
+            type,
+            () -> {
+              World world = origin.getWorld();
+              if (!world.isChunkLoaded(patch.getBlockX() >> 4, patch.getBlockZ() >> 4)) return;
+              patch.setY(
+                  surface(
+                      world,
+                      patch.getBlockX(),
+                      patch.getBlockZ(),
+                      type == MythicType.SCULK
+                          ? origin.getBlockY()
+                          : world.getHighestBlockYAt(patch.getBlockX(), patch.getBlockZ()) + 1));
+              for (var entry :
+                  plugin
+                      .nativeBridge
+                      .feature(key, patch, Math.min(radius, 7), patchSeed)
+                      .entrySet()) {
+                Location location = entry.getKey();
+                var data = entry.getValue().clone();
+                if (!inside(
+                    location.getBlockX() - origin.getBlockX(),
+                    location.getBlockZ() - origin.getBlockZ(),
+                    radius,
+                    seed)) continue;
+                Runnable apply = () -> placeFeature(type, origin, location, data);
+                if (data.getMaterial() == Material.SCULK_VEIN)
+                  // Veins must see committed terrain, never the staging boundary's fake bedrock.
+                  jobs.add(new Job(type, () -> jobs.add(new Job(type, apply))));
+                else jobs.add(new Job(type, apply));
+              }
+            }));
   }
 
   private void placeFeature(

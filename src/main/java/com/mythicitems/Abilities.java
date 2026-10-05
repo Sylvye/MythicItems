@@ -47,6 +47,7 @@ public final class Abilities implements Listener {
   private final Map<UUID, UUID> credit = new HashMap<>();
   private final Map<UUID, Long> creditTime = new HashMap<>();
   private final Map<UUID, Long> heartUses = new HashMap<>();
+  private final Set<UUID> guardianHits = new HashSet<>();
   private final Set<UUID> cureHits = new HashSet<>();
   private final Set<UUID> swapped = new HashSet<>();
   private final Map<UUID, PotionEffectType> instantEffects = new HashMap<>();
@@ -61,9 +62,8 @@ public final class Abilities implements Listener {
   private static final class Charge {
     final UUID id;
     final MythicType type;
-    final long start;
     double work, pauseWork;
-    long pauseStart;
+    long pauseStart, inputStart;
     boolean summoning, suspended;
     final int bank;
     boolean firing;
@@ -76,7 +76,7 @@ public final class Abilities implements Listener {
     Charge(StateStore.Artifact a, long tick) {
       id = a.id;
       type = a.type;
-      start = tick;
+      inputStart = tick;
       bank = a.xp;
     }
   }
@@ -148,13 +148,12 @@ public final class Abilities implements Listener {
   public void use(PlayerInteractEvent e) {
     if (e.getAction() != Action.RIGHT_CLICK_AIR && e.getAction() != Action.RIGHT_CLICK_BLOCK)
       return;
+    // Air interactions are pre-cancelled by vanilla for blocks; only explicit item denial matters.
+    if (e.useItemInHand() == Event.Result.DENY
+        || e.getAction() == Action.RIGHT_CLICK_BLOCK && e.useInteractedBlock() == Event.Result.DENY)
+      return;
     Player p = e.getPlayer();
     var a = plugin.items.state(e.getItem());
-    boolean offhand = false;
-    if (a == null && e.getHand() == EquipmentSlot.HAND) {
-      a = plugin.protection.bound(p);
-      offhand = a != null;
-    }
     // Passive hearts must never suppress the player's ordinary interaction.
     if (a == null
         || a.type == MythicType.WITHERED
@@ -167,12 +166,10 @@ public final class Abilities implements Listener {
     if (existing != null) {
       if (!existing.id.equals(a.id)
           || existing.summoning != (a.type == MythicType.BLAZING && p.isSneaking())) return;
+      if (existing.suspended || existing.released >= 0) existing.inputStart = tick;
       existing.suspended = false;
       existing.released = -1;
-      if (offhand) {
-        e.setUseItemInHand(Event.Result.DENY);
-        p.startUsingItem(EquipmentSlot.OFF_HAND);
-      } else e.setUseItemInHand(Event.Result.ALLOW);
+      e.setUseItemInHand(Event.Result.ALLOW);
       return;
     }
     String key = a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
@@ -197,10 +194,7 @@ public final class Abilities implements Listener {
     charges.put(p.getUniqueId(), c);
     if (a.type == MythicType.GUARDIAN)
       p.getWorld().playSound(p.getLocation(), "minecraft:block.beacon.activate", 1, 1);
-    if (offhand) {
-      e.setUseItemInHand(Event.Result.DENY);
-      p.startUsingItem(EquipmentSlot.OFF_HAND);
-    } else e.setUseItemInHand(Event.Result.ALLOW);
+    e.setUseItemInHand(Event.Result.ALLOW);
   }
 
   private boolean dialReady(Player p, StateStore.Artifact a) {
@@ -226,10 +220,6 @@ public final class Abilities implements Listener {
   public void stop(PlayerStopUsingItemEvent e) {
     Charge c = charges.get(e.getPlayer().getUniqueId());
     if (c == null || c.suspended || c.released >= 0) return;
-    if (c.type == MythicType.GUARDIAN) {
-      cancelCharge(e.getPlayer());
-      return;
-    }
     c.released = tick;
     plugin
         .getServer()
@@ -238,7 +228,7 @@ public final class Abilities implements Listener {
             plugin,
             () -> {
               Player p = e.getPlayer();
-              if (charges.get(p.getUniqueId()) != c || c.suspended) return;
+              if (charges.get(p.getUniqueId()) != c || c.suspended || c.released < 0) return;
               var held = plugin.protection.held(p);
               if (held == null || !held.id.equals(c.id)) {
                 suspend(p);
@@ -257,7 +247,7 @@ public final class Abilities implements Listener {
   private void suspend(Player p) {
     Charge c = charges.get(p.getUniqueId());
     if (c == null) return;
-    if (c.type == MythicType.GUARDIAN) {
+    if (c.type == MythicType.GUARDIAN && c.firing) {
       cancelCharge(p);
       return;
     }
@@ -302,6 +292,7 @@ public final class Abilities implements Listener {
       a.nights.put(p.getWorld().getUID().toString(), night);
       plugin.store.save();
       summons.spawn(p, true, settings.integer(a.type, "count"), 0);
+      announceGarden(p);
       if (settings.on(a.type, "conversion"))
         terrain.garden(p.getLocation(), settings.integer(a.type, "radius"));
     } else if (c.summoning) {
@@ -343,6 +334,7 @@ public final class Abilities implements Listener {
       var skull = p.launchProjectile(WitherSkull.class, direction.clone().multiply(1.4));
       skull.setDirection(direction);
       skull.setCharged(blue);
+      if (blue) plugin.nativeBridge.skullSpeed(skull, direction, v(a.type, "blue-skull-speed"));
       skull
           .getPersistentDataContainer()
           .set(SKULL, PersistentDataType.STRING, p.getUniqueId().toString());
@@ -398,6 +390,60 @@ public final class Abilities implements Listener {
     }
   }
 
+  private void guardianHit(Player owner, LivingEntity target, double damage, double knockback) {
+    var previous = target.getLastDamageCause();
+    guardianHits.add(target.getUniqueId());
+    try {
+      target.damage(damage, owner);
+    } finally {
+      guardianHits.remove(target.getUniqueId());
+    }
+    var last = target.getLastDamageCause();
+    if (knockback <= 0
+        || last == null
+        || last == previous
+        || last.isCancelled()
+        || last.getFinalDamage() <= 0) return;
+    Vector direction =
+        target.getLocation().toVector().subtract(owner.getLocation().toVector()).setY(0);
+    if (direction.lengthSquared() > .001)
+      target.setVelocity(direction.normalize().multiply(knockback).setY(knockback * .35));
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void guardianPaperKnockback(io.papermc.paper.event.entity.EntityKnockbackEvent e) {
+    if (guardianHits.contains(e.getEntity().getUniqueId())) e.setCancelled(true);
+  }
+
+  private void dialParticles(Player player, boolean activation) {
+    Location center = player.getLocation().add(0, .7, 0);
+    int count = activation ? 48 : 8;
+    double radius = activation ? 4 : 1.2;
+    for (int i = 0; i < count; i++) {
+      double angle = Math.PI * 2 * i / count + tick * .08;
+      center
+          .getWorld()
+          .spawnParticle(
+              Particle.DUST,
+              center
+                  .clone()
+                  .add(Math.cos(angle) * radius, activation ? .5 : 0, Math.sin(angle) * radius),
+              1,
+              0,
+              .15,
+              0,
+              0,
+              new Particle.DustOptions(Color.fromRGB(190, 200, 177), activation ? 1.5f : 1f));
+    }
+  }
+
+  private void announceGarden(Player player) {
+    dialParticles(player, true);
+    World world = player.getWorld();
+    world.playSound(player.getLocation(), "minecraft:entity.creaking.activate", 2, .7f);
+    world.playSound(player.getLocation(), "minecraft:block.beacon.activate", 2, .6f);
+  }
+
   void tick() {
     tick++;
     creakingDrain.tick();
@@ -419,9 +465,11 @@ public final class Abilities implements Listener {
           cancelCharge(p);
         else {
           boolean same = held != null && held.id.equals(c.id);
-          if (!same || c.type == MythicType.GUARDIAN && !p.isSneaking()) suspend(p);
-          if (same && !c.suspended && (c.type == MythicType.DIAL || c.summoning) && !p.isSneaking())
-            cancelCharge(p);
+          if (!same) suspend(p);
+          if (same
+              && !c.suspended
+              && (c.type == MythicType.GUARDIAN || c.type == MythicType.DIAL || c.summoning)
+              && !p.isSneaking()) cancelCharge(p);
           if (charges.get(p.getUniqueId()) == c) {
             if (c.suspended) {
               c.work =
@@ -431,7 +479,7 @@ public final class Abilities implements Listener {
             } else if (c.released < 0) {
               c.work++;
               if (c.type == MythicType.SCULK) c.work = Math.min(c.work, chargeSeconds(c) * 20);
-              if (tick - c.start > 2 && !p.hasActiveItem()) {
+              if (tick - c.inputStart > 2 && !p.hasActiveItem()) {
                 // Native stop-use events handle release; the fallback also covers foreign inventory
                 // edits.
                 if (c.type == MythicType.SCULK) {
@@ -464,6 +512,7 @@ public final class Abilities implements Listener {
                     title,
                     fraction,
                     c.type == MythicType.SCULK ? BossBar.Color.BLUE : BossBar.Color.PURPLE);
+                if (c.type == MythicType.DIAL && tick % 5 == 0) dialParticles(p, false);
                 if (c.type == MythicType.SCULK
                     && tick % Math.max(1, (int) Math.round(v(c.type, "particle-interval") * 20))
                         == 0) sculkParticles.charge(p.getLocation(), sculkRadius(c, a));
@@ -517,7 +566,7 @@ public final class Abilities implements Listener {
 
   private void beam(Player p, Charge c, StateStore.Artifact a) {
     if (!c.firing) {
-      double progress = (tick - c.start) / (v(c.type, "charge") * 20);
+      double progress = c.work / (v(c.type, "charge") * 20);
       bar(p, "Abyssal charge", progress, BossBar.Color.GREEN);
       if (progress < 1) return;
       c.firing = true;
@@ -547,7 +596,7 @@ public final class Abilities implements Listener {
       for (var entity : p.getWorld().getNearbyLivingEntities(eye, v(c.type, "range")))
         if (eligibleWild(p, entity)
             && entity.getBoundingBox().expand(.2).rayTrace(eye.toVector(), dir, distance) != null) {
-          hit(p, entity, v(c.type, "damage"), v(c.type, "knockback"));
+          guardianHit(p, entity, v(c.type, "damage"), v(c.type, "knockback"));
           var event = entity.getLastDamageCause();
           if (event != null && !event.isCancelled())
             entity.getWorld().playSound(entity.getLocation(), "minecraft:enchant.thorns.hit", 1, 1);
@@ -1224,11 +1273,13 @@ public final class Abilities implements Listener {
               summons.adopt(entity);
               creakingDrain.adopt(entity);
               if (entity instanceof WitherSkull skull
-                  && skull.getPersistentDataContainer().has(SKULL)
-                  && skull
-                          .getPersistentDataContainer()
-                          .getOrDefault(SKULL_CREATED, PersistentDataType.LONG, 0L)
-                      <= plugin.getConfig().getLong("skull-purge", -1L)) skull.remove();
+                  && skull.getPersistentDataContainer().has(SKULL)) {
+                if (skull
+                        .getPersistentDataContainer()
+                        .getOrDefault(SKULL_CREATED, PersistentDataType.LONG, 0L)
+                    <= plugin.getConfig().getLong("skull-purge", -1L)) skull.remove();
+                else plugin.nativeBridge.adoptSkull(skull);
+              }
             });
   }
 

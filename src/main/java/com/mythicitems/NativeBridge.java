@@ -20,6 +20,13 @@ interface NativeBridge {
     return new OfflineCleanup(0, 0, 0);
   }
 
+  default void skullSpeed(
+      org.bukkit.entity.WitherSkull skull, org.bukkit.util.Vector direction, double speed) {
+    skull.setVelocity(direction.clone().normalize().multiply(speed));
+  }
+
+  default void adoptSkull(org.bukkit.entity.WitherSkull skull) {}
+
   default void tick() {}
 
   default void beam(Player owner, Location endpoint) {}

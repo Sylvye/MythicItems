@@ -53,6 +53,11 @@ final class NativePaper implements NativeBridge {
   private final Map<UUID, EnumMap<MythicType, Set<String>>> viewerTeams = new HashMap<>();
   private final Map<UUID, MythicType> glowing = new HashMap<>();
   private final Map<UUID, Long> ambience = new HashMap<>();
+  private final Map<
+          Integer,
+          net.minecraft.world.entity.projectile.hurtingprojectile.AbstractHurtingProjectile>
+      skulls = new HashMap<>();
+  private volatile Map<Integer, Double> skullPowers = Map.of();
   private volatile Map<Integer, Subject> cursed = Map.of();
   private volatile Map<UUID, UUID> viewerWorlds = Map.of();
   private volatile Set<UUID> dialHolders = Set.of();
@@ -99,12 +104,44 @@ final class NativePaper implements NativeBridge {
               .getHandle()
               .registryAccess()
               .lookupOrThrow(Registries.CONFIGURED_FEATURE);
+      for (var entity : w.getEntities())
+        if (entity instanceof org.bukkit.entity.WitherSkull skull
+            && skull
+                .getPersistentDataContainer()
+                .has(new org.bukkit.NamespacedKey("mythicitems", "skull"))) adoptSkull(skull);
       for (String key :
           List.of("sculk_patch_deep_dark", "pale_moss_patch", "pale_garden_vegetation"))
         registry.getOrThrow(
             ResourceKey.create(
                 Registries.CONFIGURED_FEATURE, Identifier.withDefaultNamespace(key)));
     }
+  }
+
+  @Override
+  public void skullSpeed(
+      org.bukkit.entity.WitherSkull skull, org.bukkit.util.Vector direction, double speed) {
+    var handle = ((org.bukkit.craftbukkit.entity.CraftWitherSkull) skull).getHandle();
+    // Paper 26.2 applies (velocity + acceleration) * 0.73f before moving blue skulls.
+    // This equilibrium preserves the configured speed without replacing native
+    // collision/explosions.
+    handle.accelerationPower = speed * (1 / (double) .73f - 1);
+    skull.setVelocity(direction.clone().normalize().multiply(speed));
+    adoptSkull(skull);
+  }
+
+  @Override
+  public void adoptSkull(org.bukkit.entity.WitherSkull skull) {
+    if (!skull.isCharged()) return;
+    var handle = ((org.bukkit.craftbukkit.entity.CraftWitherSkull) skull).getHandle();
+    skulls.put(handle.getId(), handle);
+    publishSkullPowers();
+  }
+
+  private void publishSkullPowers() {
+    skulls.values().removeIf(entity -> entity.isRemoved());
+    Map<Integer, Double> snapshot = new HashMap<>();
+    skulls.forEach((id, entity) -> snapshot.put(id, entity.accelerationPower));
+    skullPowers = Map.copyOf(snapshot);
   }
 
   private void send(Player player, Packet<?> packet) {
@@ -237,6 +274,7 @@ final class NativePaper implements NativeBridge {
   @Override
   public void tick() {
     ticks++;
+    publishSkullPowers();
     Map<Integer, Subject> snapshot = new HashMap<>();
     Map<UUID, UUID> worlds = new HashMap<>();
     Set<UUID> holders = new HashSet<>();
@@ -395,6 +433,13 @@ final class NativePaper implements NativeBridge {
       for (var child : bundle.subPackets())
         for (Object value : transform(child, viewer, deaths)) children.add((Packet) value);
       return children.isEmpty() ? List.of() : List.of(new ClientboundBundlePacket(children));
+    }
+    if (message instanceof ClientboundAddEntityPacket added) {
+      Double power = skullPowers.get(added.getId());
+      // Initial pairing does not otherwise send custom acceleration. Keep new and returning
+      // observers' projectile prediction aligned with the server, including bundled spawn packets.
+      if (power != null)
+        return List.of(message, new ClientboundProjectilePowerPacket(added.getId(), power));
     }
     if (message instanceof ClientboundDamageEventPacket damage) {
       Subject subject = cursed.get(damage.entityId());
@@ -744,6 +789,8 @@ final class NativePaper implements NativeBridge {
 
   @Override
   public void close() {
+    skulls.clear();
+    skullPowers = Map.of();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       endBeam(p);
       var groups = viewerTeams.get(p.getUniqueId());

@@ -1,7 +1,7 @@
 from pathlib import Path
 import shutil,zipfile,hashlib,json,xml.etree.ElementTree as ET
 root=Path(__file__).resolve().parents[1];dist=root/'dist';dist.mkdir(exist_ok=True)
-projects=[root,root.parent/'BountySMP'/'ConfigurableCrafts',root.parent/'BountySMP'/'ItemLock']
+projects=[root,root.parent/'ConfigurableCrafts',root.parent/'ItemLock']
 versions=['1.2.2','0.2.0','0.2.0']
 jar_names=[]
 for project,version in zip(projects,versions):

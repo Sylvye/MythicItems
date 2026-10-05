@@ -56,4 +56,58 @@ class SettingsTest {
     assertEquals(10, restored.value(MythicType.TOTEM, "absorption"));
     restored.close();
   }
+
+  @Test
+  void combatAndGardenDefaultsMigrateOnceAndKeepCustomValues() throws Exception {
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"),
+        "revision: 2\nguardian:\n  knockback: 1\ndial:\n  radius: 16\nblazing:\n  terrain: 0\n");
+    var settings = new Settings(folder);
+    assertEquals(.15, settings.value(MythicType.GUARDIAN, "knockback"));
+    assertEquals(48, settings.value(MythicType.DIAL, "radius"));
+    assertEquals(1.4, settings.value(MythicType.BLAZING, "blue-skull-speed"));
+    assertTrue(settings.on(MythicType.BLAZING, "terrain"));
+    var terrain =
+        settings.specs(MythicType.BLAZING).stream()
+            .filter(s -> s.key().equals("terrain"))
+            .findFirst()
+            .orElseThrow();
+    settings.set(MythicType.BLAZING, terrain, 0);
+    settings.close();
+    var restored = new Settings(folder);
+    assertFalse(restored.on(MythicType.BLAZING, "terrain"));
+    restored.close();
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"),
+        "revision: 2\nguardian:\n  knockback: 0.4\ndial:\n  radius: 29\n");
+    var custom = new Settings(folder);
+    assertEquals(.4, custom.value(MythicType.GUARDIAN, "knockback"));
+    assertEquals(29, custom.value(MythicType.DIAL, "radius"));
+    custom.close();
+  }
+
+  @Test
+  void newSpeedAndExpandedRadiusValidateAndPersist() {
+    var settings = new Settings(folder);
+    var speed =
+        settings.specs(MythicType.BLAZING).stream()
+            .filter(s -> s.key().equals("blue-skull-speed"))
+            .findFirst()
+            .orElseThrow();
+    assertThrows(IllegalArgumentException.class, () -> settings.set(MythicType.BLAZING, speed, 0));
+    assertThrows(
+        IllegalArgumentException.class, () -> settings.set(MythicType.BLAZING, speed, 5.1));
+    settings.set(MythicType.BLAZING, speed, 2.5);
+    var radius =
+        settings.specs(MythicType.DIAL).stream()
+            .filter(s -> s.key().equals("radius"))
+            .findFirst()
+            .orElseThrow();
+    settings.set(MythicType.DIAL, radius, 128);
+    settings.close();
+    var restored = new Settings(folder);
+    assertEquals(2.5, restored.value(MythicType.BLAZING, "blue-skull-speed"));
+    assertEquals(128, restored.value(MythicType.DIAL, "radius"));
+    restored.close();
+  }
 }

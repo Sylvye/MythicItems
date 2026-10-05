@@ -11,7 +11,7 @@ for name, expected in manifest['files'].items():
     assert hashlib.sha256((dist / name).read_bytes()).hexdigest() == expected, name
 pack = dist / 'MythicItems-ResourcePack-26.2.zip'
 assert hashlib.sha1(pack.read_bytes()).hexdigest() == (dist / 'MythicItems-ResourcePack-26.2.sha1').read_text().strip()
-assert sum(result['tests'] for result in manifest['tests'].values()) == 196
+assert all(result['tests'] > 0 and result['failures'] == 0 and result['skipped'] == 0 for result in manifest['tests'].values())
 with zipfile.ZipFile(dist / 'MythicItems-release.zip') as release:
     jars = sorted(name for name in release.namelist() if name.endswith('.jar'))
     assert jars == ['ConfigurableCrafts-0.2.0.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.2.2.jar'], jars
@@ -29,5 +29,5 @@ with zipfile.ZipFile(dist / 'MythicItems-source.zip') as source:
     assert all('/test-server/' not in name and '/build/' not in name and '/.gradle/' not in name for name in names)
     assert 'MythicItems/src/main/java/com/mythicitems/NativePaper.java' in names
     for project in ['ConfigurableCrafts', 'ItemLock']:
-        assert f'BountySMP/{project}/build.gradle.kts' in names
+        assert f'{project}/build.gradle.kts' in names
 print('Release hashes, three JARs, pack SHA-1, sprites, bundled adapter, and source archive verified.')

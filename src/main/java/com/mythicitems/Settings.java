@@ -55,12 +55,13 @@ public final class Settings {
     n(MythicType.GUARDIAN, "range", "Beam range", 24, 1, 128, 1, false);
     n(MythicType.GUARDIAN, "damage", "Damage per pulse", 4, 0, 100, 1, false);
     n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", .5, .1, 5, .1, false);
-    n(MythicType.GUARDIAN, "knockback", "Knockback", 1, 0, 4, .1, false);
+    n(MythicType.GUARDIAN, "knockback", "Knockback", .15, 0, 4, .05, false);
     n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 30, 0, 600, 5, false);
     n(MythicType.GUARDIAN, "mining", "Block mining enabled", 1, 0, 1, 1, true);
     n(MythicType.GUARDIAN, "hardness", "Mining hardness multiplier", .75, .05, 10, .05, false);
     n(MythicType.GUARDIAN, "mine-min", "Minimum mining seconds", .5, .1, 60, .1, false);
     n(MythicType.GUARDIAN, "mine-max", "Maximum mining seconds", 4, .1, 60, .5, false);
+    n(MythicType.GUARDIAN, "decay", "Switched charge decay seconds", 2, .1, 10, .1, false);
     n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
     n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
     n(MythicType.SCULK, "charge", "Full charge seconds", 5, .1, 60, .5, false);
@@ -114,11 +115,11 @@ public final class Settings {
         600,
         5,
         false);
-    n(MythicType.DIAL, "radius", "Conversion radius", 16, 1, 32, 1, true);
+    n(MythicType.DIAL, "radius", "Conversion radius", 48, 1, 128, 1, true);
     n(MythicType.DIAL, "conversion", "Garden conversion enabled", 1, 0, 1, 1, true);
     n(MythicType.DIAL, "charge", "Summon charge seconds", 2, .1, 30, .1, false);
     n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);
-    n(MythicType.DIAL, "decorations", "Decoration chance", .3, 0, 1, .05, false);
+
     n(MythicType.SPYGLASS, "stare", "Stare seconds", 3, .1, 60, .5, false);
     n(MythicType.SPYGLASS, "range", "Stare range", 64, 1, 128, 1, false);
     n(MythicType.SPYGLASS, "freeze", "Crystallization seconds", 5, .1, 60, .5, false);
@@ -135,6 +136,15 @@ public final class Settings {
     n(MythicType.BLAZING, "skulls-max", "Maximum skull count", 15, 1, 40, 1, true);
     n(MythicType.BLAZING, "charge-min", "Minimum skull charge seconds", 1, .1, 10, .1, false);
     n(MythicType.BLAZING, "charge", "Maximum skull charge seconds", 3, .1, 30, .1, false);
+    n(
+        MythicType.BLAZING,
+        "blue-skull-speed",
+        "Blue skull speed (blocks/tick)",
+        1.4,
+        .1,
+        5,
+        .1,
+        false);
     n(MythicType.BLAZING, "cone", "Skull cone half-angle degrees", 18, 0, 60, 1, false);
     n(MythicType.BLAZING, "summon-charge", "Undead charge seconds", 2, .1, 30, .1, false);
     n(MythicType.BLAZING, "infection-cap", "Maximum infection bonus hearts", 10, 0, 40, 1, true);
@@ -147,7 +157,7 @@ public final class Settings {
     n(MythicType.BLAZING, "summon-time", "Undead lifetime seconds", 120, 1, 600, 10, false);
     n(MythicType.BLAZING, "wither-level", "On-hit Wither level", 2, 0, 10, 1, true);
     n(MythicType.BLAZING, "wither-time", "On-hit Wither seconds", 10, 0, 120, 1, false);
-    n(MythicType.BLAZING, "terrain", "Skulls damage terrain", 0, 0, 1, 1, true);
+    n(MythicType.BLAZING, "terrain", "Skulls damage terrain", 1, 0, 1, 1, true);
     n(MythicType.BLAZING, "cursing", "Spread child curses", 1, 0, 1, 1, true);
     for (var t : List.of(MythicType.BLAZING, MythicType.WITHERED)) {
       n(t, "base-bonus", "Base attack damage bonus", 3.5, 0, 30, .5, false);
@@ -167,6 +177,13 @@ public final class Settings {
       if (yaml.getDouble("blazing.damage", 6) == 6) yaml.set("blazing.damage", 25);
       yaml.set("revision", 2);
     }
+    if (yaml.getInt("revision", 1) < 3) {
+      if (yaml.getDouble("guardian.knockback", 1) == 1) yaml.set("guardian.knockback", .15);
+      if (yaml.getDouble("dial.radius", 16) == 16) yaml.set("dial.radius", 48);
+      yaml.set("blazing.terrain", 1);
+      yaml.set("revision", 3);
+    }
+    yaml.set("dial.decorations", null);
     for (var t : MythicType.values())
       for (var s : specs(t)) {
         try {

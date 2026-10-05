@@ -162,6 +162,7 @@ public final class NativeChecks extends JavaPlugin {
       Player p = first.getBukkitEntity(), victim = second.getBukkitEntity();
       offlineRemoval();
       features(p);
+      expandedGarden(p);
       getLogger().info("NATIVE PASS feature-staging-and-decorations");
       creakingHealth(p, victim);
       sculkBlast(first, victim);
@@ -199,6 +200,8 @@ public final class NativeChecks extends JavaPlugin {
                           net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket),
           "beam cleanup packet");
       getLogger().info("NATIVE PASS guardian-beam-packets-and-cleanup");
+      guardianResume(p);
+      guardianKnockback(p);
       guardian(p);
       transfers(first);
       recover(MythicType.GUARDIAN);
@@ -208,6 +211,9 @@ public final class NativeChecks extends JavaPlugin {
       purge(MythicType.GUARDIAN);
       grant(p, MythicType.BLAZING);
       infect(victim);
+      heartMainHand(first);
+      heartMainHand(second);
+      blueSkullPhysics(p);
       chargeSkulls(p);
       call(bridge, "tick", new Class[] {});
       packets(first);
@@ -282,6 +288,7 @@ public final class NativeChecks extends JavaPlugin {
       getLogger().info("NATIVE PASS infection-health-cure-and-armored-summons");
       purge(MythicType.BLAZING);
       grant(p, MythicType.DIAL);
+      dialFeedback(first);
       gaze(p);
       getLogger().info("NATIVE PASS creaking-owner-gaze-filter");
       call(
@@ -387,17 +394,341 @@ public final class NativeChecks extends JavaPlugin {
   void begin(Player p, boolean sneak) throws Exception {
     p.setSneaking(sneak);
     Object abilities = field(mythics, "abilities");
+    EquipmentSlot hand =
+        Items.type(p.getInventory().getItemInMainHand()) == null
+                && Items.type(p.getInventory().getItemInOffHand()) == MythicType.BLAZING
+            ? EquipmentSlot.OFF_HAND
+            : EquipmentSlot.HAND;
     var event =
         new org.bukkit.event.player.PlayerInteractEvent(
             p,
             org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
-            p.getInventory().getItemInMainHand(),
+            p.getInventory().getItem(hand),
             null,
             org.bukkit.block.BlockFace.SELF,
-            EquipmentSlot.HAND);
+            hand);
     call(abilities, "use", new Class[] {org.bukkit.event.player.PlayerInteractEvent.class}, event);
-    if (!p.hasActiveItem()) p.startUsingItem(EquipmentSlot.HAND);
+    if (!p.hasActiveItem()) p.startUsingItem(hand);
     require(p.hasActiveItem(), "native charge input did not start use");
+  }
+
+  void expandedGarden(Player p) throws Exception {
+    World world = p.getWorld();
+    Location origin = new Location(world, 96, 190, 96);
+    for (int x = 2; x <= 9; x++) for (int z = 2; z <= 9; z++) world.loadChunk(x, z);
+    for (int x = -48; x <= 48; x++)
+      for (int z = -48; z <= 48; z++) {
+        world.getBlockAt(96 + x, 189, 96 + z).setType(Material.STONE, false);
+        for (int y = 190; y <= 210; y++)
+          world.getBlockAt(96 + x, y, 96 + z).setType(Material.AIR, false);
+      }
+    var chest = origin.clone().add(1, -1, 0).getBlock();
+    chest.setType(Material.CHEST, false);
+    var bedrock = origin.clone().add(2, -1, 0).getBlock();
+    bedrock.setType(Material.BEDROCK, false);
+    int chunks = world.getLoadedChunks().length;
+    Object terrain = field(field(mythics, "abilities"), "terrain");
+    call(terrain, "garden", new Class[] {Location.class, int.class}, origin, 48);
+    for (int i = 0; i < 10000 && !((Deque<?>) field(terrain, "jobs")).isEmpty(); i++)
+      call(terrain, "tick", new Class[] {});
+    require(
+        ((Deque<?>) field(terrain, "jobs")).isEmpty(),
+        "expanded garden did not finish bounded jobs");
+    int outerMoss = 0, logs = 0;
+    for (int x = -48; x <= 48; x++)
+      for (int z = -48; z <= 48; z++) {
+        var ground = world.getBlockAt(96 + x, 189, 96 + z);
+        if (x * x + z * z > 32 * 32 && ground.getType() == Material.PALE_MOSS_BLOCK) outerMoss++;
+        for (int y = 190; y <= 210; y++)
+          if (world.getBlockAt(96 + x, y, 96 + z).getType() == Material.PALE_OAK_LOG) logs++;
+      }
+    require(outerMoss > 100, "expanded native moss coverage stayed near center: " + outerMoss);
+    require(logs > 0, "expanded garden had no native pale trees");
+    require(
+        chest.getType() == Material.CHEST && bedrock.getType() == Material.BEDROCK,
+        "expanded garden replaced protected blocks");
+    require(world.getLoadedChunks().length == chunks, "expanded garden forced chunk loads");
+    getLogger()
+        .info(
+            "NATIVE PASS expanded-48-block-garden-native-moss-trees-loaded-only outer-moss="
+                + outerMoss
+                + " logs="
+                + logs);
+  }
+
+  void guardianResume(Player p) throws Exception {
+    Object abilities = field(mythics, "abilities");
+    begin(p, true);
+    for (int i = 0; i < 30; i++) call(abilities, "tick", new Class[] {});
+    Object charge = ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId());
+    call(
+        abilities,
+        "switched",
+        new Class[] {org.bukkit.event.player.PlayerItemHeldEvent.class},
+        new org.bukkit.event.player.PlayerItemHeldEvent(p, 0, 1));
+    p.getInventory().setHeldItemSlot(1);
+    p.clearActiveItem();
+    for (int i = 0; i < 20; i++) call(abilities, "tick", new Class[] {});
+    require((double) field(charge, "work") == 15, "guardian did not decay to half charge");
+    p.getInventory().setHeldItemSlot(0);
+    begin(p, true);
+    require(
+        ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId()) == charge,
+        "guardian resume replaced charge identity");
+    for (int i = 0; i < 44; i++) call(abilities, "tick", new Class[] {});
+    require(!(boolean) field(charge, "firing"), "guardian counted suspended wall ticks as charge");
+    call(abilities, "tick", new Class[] {});
+    require((boolean) field(charge, "firing"), "guardian failed to fire after remaining charge");
+    call(
+        abilities,
+        "switched",
+        new Class[] {org.bukkit.event.player.PlayerItemHeldEvent.class},
+        new org.bukkit.event.player.PlayerItemHeldEvent(p, 0, 1));
+    require(
+        ((Map<?, ?>) field(abilities, "charges")).isEmpty(),
+        "active guardian beam resumed after switch");
+    p.clearActiveItem();
+    ((StateStore.Artifact)
+            call(field(mythics, "protection"), "held", new Class[] {Player.class}, p))
+        .cooldowns.clear();
+    getLogger().info("NATIVE PASS guardian-decay-resume-and-active-beam-cancellation");
+  }
+
+  void guardianKnockback(Player p) throws Exception {
+    Object abilities = field(mythics, "abilities");
+    Cow target = p.getWorld().spawn(p.getLocation().add(8, 0, 0), Cow.class);
+    target.setAI(false);
+    try {
+      for (double amount : new double[] {0, .15, 1}) {
+        target.setHealth(10);
+        target.setNoDamageTicks(0);
+        target.setVelocity(new org.bukkit.util.Vector());
+        call(
+            abilities,
+            "guardianHit",
+            new Class[] {Player.class, LivingEntity.class, double.class, double.class},
+            p,
+            target,
+            1.0,
+            amount);
+        require(target.getHealth() < 10, "guardian knockback fixture did not take damage");
+        require(
+            Math.abs(target.getVelocity().getX() - amount) < .00001
+                && Math.abs(target.getVelocity().getY() - amount * .35) < .00001
+                && Math.abs(target.getVelocity().getZ()) < .00001,
+            "guardian native knockback not suppressed/scaled: " + target.getVelocity());
+      }
+    } finally {
+      target.remove();
+    }
+    getLogger().info("NATIVE PASS guardian-zero-default-custom-knockback");
+  }
+
+  void heartMainHand(net.minecraft.server.level.ServerPlayer handle) throws Exception {
+    Player p = handle.getBukkitEntity();
+    p.setFoodLevel(10);
+    p.setSneaking(false);
+    call(handle.connection, "markClientLoaded", new Class[] {});
+    require(handle.connection.hasClientLoaded(), "native input fixture is not client-loaded");
+    try {
+      for (Material item : List.of(Material.COOKED_BEEF, Material.SHIELD)) {
+        p.getInventory().setItemInMainHand(new ItemStack(item));
+        handle.connection.handleUseItem(
+            new net.minecraft.network.protocol.game.ServerboundUseItemPacket(
+                net.minecraft.world.InteractionHand.MAIN_HAND, 0, p.getYaw(), p.getPitch()));
+        require(
+            p.hasActiveItem()
+                && handle.getUsedItemHand() == net.minecraft.world.InteractionHand.MAIN_HAND,
+            "bound heart intercepted native " + item + " main-hand use");
+        require(
+            !((Map<?, ?>) field(field(mythics, "abilities"), "charges"))
+                .containsKey(p.getUniqueId()),
+            "main-hand item started heart charge");
+        p.clearActiveItem();
+      }
+    } finally {
+      p.getInventory().setItemInMainHand(null);
+    }
+    getLogger()
+        .info(
+            "NATIVE PASS "
+                + Items.type(p.getInventory().getItemInOffHand())
+                + "-main-hand-food-and-shield-input");
+  }
+
+  void blueSkullPhysics(Player p) throws Exception {
+    Object bridge = field(mythics, "nativeBridge");
+    Settings settings = (Settings) field(mythics, "settings");
+    var terrain =
+        settings.specs(MythicType.BLAZING).stream()
+            .filter(spec -> spec.key().equals("terrain"))
+            .findFirst()
+            .orElseThrow();
+    for (double speed : new double[] {.1, 1.4, 5}) {
+      WitherSkull skull =
+          p.getWorld().spawn(new Location(p.getWorld(), 0, 200, 0), WitherSkull.class);
+      skull.setShooter(p);
+      skull.setCharged(true);
+      try {
+        call(
+            bridge,
+            "skullSpeed",
+            new Class[] {WitherSkull.class, org.bukkit.util.Vector.class, double.class},
+            skull,
+            new org.bukkit.util.Vector(0, 1, 0),
+            speed);
+        var handle = ((org.bukkit.craftbukkit.entity.CraftWitherSkull) skull).getHandle();
+        var spawn =
+            (net.minecraft.network.protocol.Packet)
+                call(bridge, "add", new Class[] {net.minecraft.world.entity.Entity.class}, handle);
+        var transformed =
+            (List<?>)
+                call(
+                    bridge,
+                    "transform",
+                    new Class[] {Object.class, UUID.class, Map.class},
+                    new net.minecraft.network.protocol.game.ClientboundBundlePacket(List.of(spawn)),
+                    p.getUniqueId(),
+                    new HashMap<>());
+        int powerPackets = 0;
+        for (var packet :
+            ((net.minecraft.network.protocol.game.ClientboundBundlePacket) transformed.getFirst())
+                .subPackets())
+          if (packet
+              instanceof
+              net.minecraft.network.protocol.game.ClientboundProjectilePowerPacket power) {
+            require(
+                power.getId() == skull.getEntityId()
+                    && Math.abs(power.getAccelerationPower() - handle.accelerationPower) < .000001,
+                "new observer received wrong blue skull acceleration");
+            powerPackets++;
+          }
+        require(powerPackets == 1, "missing blue skull acceleration in bundled spawn");
+        double start = skull.getLocation().getY();
+        for (int i = 0; i < 12; i++) {
+          handle.tick();
+          require(
+              Math.abs(skull.getVelocity().length() - speed) < .00001,
+              "blue skull slowed after tick " + i);
+        }
+        require(
+            Math.abs(skull.getLocation().getY() - start - speed * 12) < .0001,
+            "blue skull configured speed did not match displacement");
+      } finally {
+        skull.remove();
+      }
+    }
+    var cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+    var listener =
+        new org.bukkit.event.Listener() {
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
+          public void explode(org.bukkit.event.entity.EntityExplodeEvent event) {
+            if (event.getEntity() instanceof WitherSkull && cancelled.get())
+              event.setCancelled(true);
+          }
+        };
+    getServer().getPluginManager().registerEvents(listener, this);
+    try {
+      for (int mode = 0; mode < 3; mode++) {
+        settings.set(MythicType.BLAZING, terrain, mode == 1 ? 0 : 1);
+        cancelled.set(mode == 2);
+        Location target = new Location(p.getWorld(), 0, 200, 0);
+        target.getBlock().setType(Material.DIRT, false);
+        WitherSkull skull = p.getWorld().spawn(target.clone().add(.5, .5, -.1), WitherSkull.class);
+        skull.setShooter(p);
+        skull.setCharged(true);
+        skull
+            .getPersistentDataContainer()
+            .set(
+                new NamespacedKey("mythicitems", "skull"),
+                PersistentDataType.STRING,
+                p.getUniqueId().toString());
+        try {
+          var handle = ((org.bukkit.craftbukkit.entity.CraftWitherSkull) skull).getHandle();
+          handle.preHitTargetOrDeflectSelf(
+              new net.minecraft.world.phys.BlockHitResult(
+                  new net.minecraft.world.phys.Vec3(.5, 200.5, 0),
+                  net.minecraft.core.Direction.NORTH,
+                  new net.minecraft.core.BlockPos(0, 200, 0),
+                  false));
+          require(
+              target.getBlock().getType() == (mode == 0 ? Material.AIR : Material.DIRT),
+              "blue skull terrain/cancellation failed in mode " + mode);
+        } finally {
+          skull.remove();
+          target.getBlock().setType(Material.AIR, false);
+        }
+      }
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(listener);
+      settings.set(MythicType.BLAZING, terrain, 1);
+    }
+    getLogger()
+        .info("NATIVE PASS blue-skull-multitick-speeds-and-vanilla-terrain-toggle-cancellation");
+  }
+
+  void dialFeedback(net.minecraft.server.level.ServerPlayer handle) throws Exception {
+    Player player = handle.getBukkitEntity();
+    Object abilities = field(mythics, "abilities");
+    World world = player.getWorld();
+    long time = world.getFullTime();
+    Settings settings = (Settings) field(mythics, "settings");
+    var conversion =
+        settings.specs(MythicType.DIAL).stream()
+            .filter(spec -> spec.key().equals("conversion"))
+            .findFirst()
+            .orElseThrow();
+    settings.set(MythicType.DIAL, conversion, 0);
+    world.setTime(14000);
+    try {
+      packets(handle);
+      begin(player, true);
+      for (int i = 0; i < 40; i++) call(abilities, "tick", new Class[] {});
+      var output = packets(handle);
+      require(
+          output.stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                          instanceof
+                          net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket),
+          "missing Dial pale particles");
+      for (String sound :
+          List.of("minecraft:entity.creaking.activate", "minecraft:block.beacon.activate"))
+        require(
+            output.stream()
+                    .filter(
+                        packet ->
+                            packet
+                                    instanceof
+                                    net.minecraft.network.protocol.game.ClientboundSoundPacket audio
+                                && audio.getSound().value().location().toString().equals(sound))
+                    .count()
+                == 1,
+            "Dial activation sound missing or duplicated: " + sound);
+      begin(player, true);
+      for (int i = 0; i < 40; i++) call(abilities, "tick", new Class[] {});
+      require(
+          packets(handle).stream()
+              .noneMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSoundPacket audio
+                          && audio
+                              .getSound()
+                              .value()
+                              .location()
+                              .toString()
+                              .equals("minecraft:entity.creaking.activate")),
+          "rejected Dial use announced activation");
+      call(field(abilities, "summons"), "purge", new Class[] {MythicType.class}, MythicType.DIAL);
+    } finally {
+      settings.set(MythicType.DIAL, conversion, 1);
+      world.setFullTime(time);
+      player.clearActiveItem();
+    }
+    getLogger().info("NATIVE PASS dial-charge-and-successful-only-activation-feedback");
   }
 
   void guardian(Player p) throws Exception {
