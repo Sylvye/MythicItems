@@ -640,8 +640,14 @@ final class NativePaper implements NativeBridge {
         for (int y = Math.min(top, level.getMaxY()); y >= level.getMinY(); y--) {
           var position = new BlockPos(x, y, z);
           var state = staged.get(position);
-          if (type.isOpaque().test(state == null ? level.getBlockState(position) : state))
-            return y + 1;
+          if (state == null) {
+            state = level.getBlockState(position);
+            if (vegetation
+                && state.is(net.minecraft.tags.BlockTags.REPLACEABLE_BY_TREES)
+                && !state.is(net.minecraft.tags.BlockTags.LEAVES)
+                && state.getFluidState().isEmpty()) state = Blocks.AIR.defaultBlockState();
+          }
+          if (type.isOpaque().test(state)) return y + 1;
         }
         return level.getMinY();
       }
@@ -706,7 +712,14 @@ final class NativePaper implements NativeBridge {
         BlockState state = staged.get(pos);
         if (state != null) return state;
         BlockState original = level.getBlockState(pos);
-        return original.hasBlockEntity() ? Blocks.BEDROCK.defaultBlockState() : original;
+        if (original.hasBlockEntity()) return Blocks.BEDROCK.defaultBlockState();
+        // Dark oak's initial trunk test accepts only air/leaves, even though plants are
+        // replaceable.
+        if (vegetation
+            && original.is(net.minecraft.tags.BlockTags.REPLACEABLE_BY_TREES)
+            && !original.is(net.minecraft.tags.BlockTags.LEAVES)
+            && original.getFluidState().isEmpty()) return Blocks.AIR.defaultBlockState();
+        return original;
       }
 
       boolean write(BlockPos pos, BlockState state) {
@@ -714,14 +727,29 @@ final class NativePaper implements NativeBridge {
           if (vegetation) incomplete = true;
           return false;
         }
-        BlockState current = read(pos);
+        BlockState current = staged.getOrDefault(pos, level.getBlockState(pos));
         if (state.equals(current)) return false;
         if ((state.is(Blocks.PALE_MOSS_BLOCK)
                 || state.is(Blocks.PALE_MOSS_CARPET)
                 || state.is(Blocks.PALE_HANGING_MOSS))
             && current.is(net.minecraft.tags.BlockTags.LOGS)) return false;
         var block = origin.getWorld().getBlockAt(pos.getX(), pos.getY(), pos.getZ());
-        if (!Terrain.convertible(block)) return false;
+        if (!Terrain.convertible(block) && !(vegetation && Terrain.treePlant(block))) return false;
+        if (vegetation
+            && Terrain.treePlant(block)
+            && block.getBlockData() instanceof org.bukkit.block.data.Bisected plant
+            && plant.getHalf() == org.bukkit.block.data.Bisected.Half.BOTTOM) {
+          var upper = pos.above();
+          if (!inside(upper)) {
+            incomplete = true;
+            return false;
+          }
+          var above = origin.getWorld().getBlockAt(upper.getX(), upper.getY(), upper.getZ());
+          if (above.getType() == block.getType()
+              && above.getBlockData() instanceof org.bukkit.block.data.Bisected top
+              && top.getHalf() == org.bukkit.block.data.Bisected.Half.TOP
+              && !staged.containsKey(upper)) write(upper, Blocks.AIR.defaultBlockState());
+        }
         staged.put(pos.immutable(), state);
         return true;
       }

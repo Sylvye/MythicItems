@@ -66,7 +66,8 @@ public final class Abilities implements Listener {
     long pauseStart, inputStart;
     boolean summoning, suspended;
     final int bank;
-    boolean firing;
+    boolean firing, activated;
+    long lastChargeSound = -20;
     long fired;
     long released = -1;
     Block block;
@@ -163,6 +164,13 @@ public final class Abilities implements Listener {
     if ((a.type == MythicType.GUARDIAN || a.type == MythicType.DIAL) && !p.isSneaking()) return;
     e.setUseInteractedBlock(Event.Result.DENY);
     Charge existing = charges.get(p.getUniqueId());
+    if (existing != null && existing.suspended) {
+      decay(existing);
+      if (existing.work <= 0) {
+        cancelCharge(p);
+        existing = null;
+      }
+    }
     if (existing != null) {
       if (!existing.id.equals(a.id)
           || existing.summoning != (a.type == MythicType.BLAZING && p.isSneaking())) return;
@@ -229,24 +237,57 @@ public final class Abilities implements Listener {
             () -> {
               Player p = e.getPlayer();
               if (charges.get(p.getUniqueId()) != c || c.suspended || c.released < 0) return;
-              var held = plugin.protection.held(p);
-              if (held == null || !held.id.equals(c.id)) {
-                suspend(p);
-                return;
-              }
-              if (p.isOnline() && !p.isDead()) {
-                if (c.type == MythicType.SCULK) blast(p, c);
-                else if (c.type == MythicType.BLAZING
-                    && !c.summoning
-                    && c.work >= v(c.type, "charge-min") * 20) fireSkulls(p, c, held);
-              }
-              cancelCharge(p);
+              releaseCharge(p, c);
             });
+  }
+
+  private boolean validCharge(Player p, Charge c) {
+    var artifact = plugin.store.artifacts.get(c.id);
+    return p.isOnline()
+        && !p.isDead()
+        && artifact != null
+        && p.getUniqueId().equals(artifact.holder)
+        && settings.active(c.type)
+        && p.hasPermission("mythicitems.use");
+  }
+
+  private boolean chargeMode(Player p, Charge c) {
+    return c.type == MythicType.BLAZING
+        ? c.summoning == p.isSneaking()
+        : c.type != MythicType.GUARDIAN && c.type != MythicType.DIAL || p.isSneaking();
+  }
+
+  private void releaseCharge(Player p, Charge c) {
+    if (charges.get(p.getUniqueId()) != c) return;
+    if (!validCharge(p, c)) {
+      cancelCharge(p);
+      return;
+    }
+    var held = plugin.protection.held(p);
+    if (held == null || !held.id.equals(c.id) || !chargeMode(p, c)) {
+      suspend(p);
+      return;
+    }
+    if (c.type == MythicType.SCULK && blast(p, c)) cancelCharge(p);
+    else if (c.type == MythicType.BLAZING
+        && !c.summoning
+        && c.work >= v(c.type, "charge-min") * 20) {
+      fireSkulls(p, c, held);
+      cancelCharge(p);
+    } else suspend(p);
+  }
+
+  private void decay(Charge c) {
+    c.work = c.pauseWork * Math.max(0, 1 - (tick - c.pauseStart) / (v(c.type, "decay") * 20));
   }
 
   private void suspend(Player p) {
     Charge c = charges.get(p.getUniqueId());
     if (c == null) return;
+    if (!validCharge(p, c)) {
+      cancelCharge(p);
+      return;
+    }
     if (c.type == MythicType.GUARDIAN && c.firing) {
       cancelCharge(p);
       return;
@@ -285,6 +326,7 @@ public final class Abilities implements Listener {
   }
 
   private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
+    if (c.activated) return;
     if (c.type == MythicType.DIAL) {
       if (!dialReady(p, a)) return;
       long night = p.getWorld().getFullTime() / 24000;
@@ -292,18 +334,23 @@ public final class Abilities implements Listener {
       a.nights.put(p.getWorld().getUID().toString(), night);
       plugin.store.save();
       summons.spawn(p, true, settings.integer(a.type, "count"), 0);
+      c.activated = true;
       announceGarden(p);
       if (settings.on(a.type, "conversion"))
         terrain.garden(p.getLocation(), settings.integer(a.type, "radius"));
     } else if (c.summoning) {
       cooldown(a, "summons", v(a.type, "summon-cooldown"));
       summons.spawn(p, false, settings.integer(a.type, "count"), v(a.type, "summon-time"));
+      c.activated = true;
+      activationFeedback(p, a.type, true);
     } else fireSkulls(p, c, a);
     cancelCharge(p);
     p.clearActiveItem();
   }
 
   private void fireSkulls(Player p, Charge c, StateStore.Artifact a) {
+    if (c.activated) return;
+    c.activated = true;
     double fraction =
         Math.max(
             0,
@@ -342,13 +389,16 @@ public final class Abilities implements Listener {
           .getPersistentDataContainer()
           .set(SKULL_CREATED, PersistentDataType.LONG, System.currentTimeMillis());
     }
+    activationFeedback(p, a.type, false);
   }
 
-  private void blast(Player p, Charge c) {
+  private boolean blast(Player p, Charge c) {
+    if (c.activated) return false;
     var a = plugin.store.artifacts.get(c.id);
-    if (a == null || plugin.protection.held(p) != a || !settings.active(c.type)) return;
+    if (a == null || plugin.protection.held(p) != a || !settings.active(c.type)) return false;
     int selected = selectedSculkXp(c, a);
-    if (selected < StateStore.xpAtLevel(settings.integer(c.type, "minimum"))) return;
+    if (selected < StateStore.xpAtLevel(settings.integer(c.type, "minimum"))) return false;
+    c.activated = true;
     double cap = settings.integer(c.type, "cap"),
         power = Math.min(1, StateStore.levelAtXp(selected) / cap);
     a.xp -= selected;
@@ -362,6 +412,70 @@ public final class Abilities implements Listener {
     sculkParticles.explosion(origin, radius);
     p.getWorld().playSound(origin, Sound.ENTITY_WARDEN_SONIC_BOOM, 1, 1);
     if (settings.on(c.type, "spread")) terrain.sculk(origin, radius, power);
+    return true;
+  }
+
+  private void chargeFeedback(Player p, Charge c, StateStore.Artifact artifact) {
+    var world = p.getWorld();
+    Location at = p.getLocation().add(0, 1, 0);
+    if (tick % 5 == 0) {
+      if (c.type == MythicType.GUARDIAN)
+        world.spawnParticle(
+            Particle.DUST,
+            at,
+            8,
+            .5,
+            .5,
+            .5,
+            0,
+            new Particle.DustOptions(Color.fromRGB(c.type.color.value()), 1));
+      else if (c.type == MythicType.DIAL) dialParticles(p, false);
+      else if (c.type == MythicType.BLAZING) {
+        world.spawnParticle(Particle.SMOKE, at, 4, .5, .5, .5, 0);
+        world.spawnParticle(c.summoning ? Particle.SOUL : Particle.FLAME, at, 4, .5, .5, .5, 0);
+      }
+    }
+    if (c.type == MythicType.SCULK
+        && tick % Math.max(1, (int) Math.round(v(c.type, "particle-interval") * 20)) == 0)
+      sculkParticles.charge(p.getLocation(), sculkRadius(c, artifact));
+    String sound =
+        switch (c.type) {
+          case SCULK -> "minecraft:block.sculk_sensor.clicking";
+          case DIAL -> "minecraft:block.beacon.power_select";
+          case BLAZING ->
+              c.summoning ? "minecraft:entity.zombie.ambient" : "minecraft:entity.wither.ambient";
+          default -> null;
+        };
+    if (sound != null && tick - c.lastChargeSound >= 20) {
+      c.lastChargeSound = tick;
+      world.playSound(at, sound, .5f, .8f);
+    }
+  }
+
+  private void activationFeedback(Player p, MythicType type, boolean summoning) {
+    var world = p.getWorld();
+    Location at = p.getLocation().add(0, 1, 0);
+    if (type == MythicType.GUARDIAN || type == MythicType.TOTEM)
+      world.spawnParticle(
+          Particle.DUST,
+          at,
+          24,
+          .8,
+          .8,
+          .8,
+          0,
+          new Particle.DustOptions(Color.fromRGB(type.color.value()), 1.5f));
+    else if (type == MythicType.BLAZING) {
+      world.spawnParticle(Particle.SMOKE, at, 16, .8, .8, .8, 0);
+      world.spawnParticle(summoning ? Particle.SOUL : Particle.FLAME, at, 8, .8, .8, .8, 0);
+      world.playSound(
+          at,
+          summoning
+              ? "minecraft:entity.zombie_villager.converted"
+              : "minecraft:entity.wither.shoot",
+          1,
+          1);
+    }
   }
 
   private int selectedSculkXp(Charge c, StateStore.Artifact a) {
@@ -461,62 +575,46 @@ public final class Abilities implements Listener {
       if (c != null) {
         var a = plugin.store.artifacts.get(c.id);
         var held = plugin.protection.held(p);
-        if (a == null || !p.getUniqueId().equals(a.holder) || !settings.active(c.type))
-          cancelCharge(p);
+        if (!validCharge(p, c)) cancelCharge(p);
         else {
           boolean same = held != null && held.id.equals(c.id);
           if (!same) suspend(p);
-          if (same
-              && !c.suspended
-              && (c.type == MythicType.GUARDIAN || c.type == MythicType.DIAL || c.summoning)
-              && !p.isSneaking()) cancelCharge(p);
+          if (same && !c.suspended && !chargeMode(p, c)) suspend(p);
           if (charges.get(p.getUniqueId()) == c) {
             if (c.suspended) {
-              c.work =
-                  c.pauseWork * Math.max(0, 1 - (tick - c.pauseStart) / (v(c.type, "decay") * 20));
+              decay(c);
               bar(p, "Charge fading", c.work / (chargeSeconds(c) * 20), BossBar.Color.PURPLE);
               if (c.work <= 0) cancelCharge(p);
             } else if (c.released < 0) {
-              c.work++;
-              if (c.type == MythicType.SCULK) c.work = Math.min(c.work, chargeSeconds(c) * 20);
               if (tick - c.inputStart > 2 && !p.hasActiveItem()) {
-                // Native stop-use events handle release; the fallback also covers foreign inventory
-                // edits.
-                if (c.type == MythicType.SCULK) {
-                  blast(p, c);
-                  cancelCharge(p);
-                } else if (c.type == MythicType.BLAZING
-                    && !c.summoning
-                    && c.work >= v(c.type, "charge-min") * 20) {
-                  fireSkulls(p, c, a);
-                  cancelCharge(p);
-                } else cancelCharge(p);
-              } else if (c.type == MythicType.GUARDIAN) beam(p, c, a);
-              else {
-                double fraction = c.work / (chargeSeconds(c) * 20);
-                String title =
-                    c.type == MythicType.SCULK
-                        ? "Spend "
-                            + Items.format(
-                                StateStore.levelAtXp(
-                                    Math.min(
-                                        a.xp,
-                                        StateStore.selectedXp(
-                                            c.bank, (long) c.work, chargeSeconds(c)))))
-                            + " levels"
-                        : c.type == MythicType.DIAL
-                            ? "Awakening creakings"
-                            : c.summoning ? "Raising undead" : "Wither skull charge";
-                bar(
-                    p,
-                    title,
-                    fraction,
-                    c.type == MythicType.SCULK ? BossBar.Color.BLUE : BossBar.Color.PURPLE);
-                if (c.type == MythicType.DIAL && tick % 5 == 0) dialParticles(p, false);
-                if (c.type == MythicType.SCULK
-                    && tick % Math.max(1, (int) Math.round(v(c.type, "particle-interval") * 20))
-                        == 0) sculkParticles.charge(p.getLocation(), sculkRadius(c, a));
-                if (fraction >= 1 && c.type != MythicType.SCULK) finishFixedCharge(p, c, a);
+                releaseCharge(p, c);
+              } else {
+                c.work++;
+                if (c.type == MythicType.SCULK) c.work = Math.min(c.work, chargeSeconds(c) * 20);
+                if (!c.firing) chargeFeedback(p, c, a);
+                if (c.type == MythicType.GUARDIAN) beam(p, c, a);
+                else {
+                  double fraction = c.work / (chargeSeconds(c) * 20);
+                  String title =
+                      c.type == MythicType.SCULK
+                          ? "Spend "
+                              + Items.format(
+                                  StateStore.levelAtXp(
+                                      Math.min(
+                                          a.xp,
+                                          StateStore.selectedXp(
+                                              c.bank, (long) c.work, chargeSeconds(c)))))
+                              + " levels"
+                          : c.type == MythicType.DIAL
+                              ? "Awakening creakings"
+                              : c.summoning ? "Raising undead" : "Wither skull charge";
+                  bar(
+                      p,
+                      title,
+                      fraction,
+                      c.type == MythicType.SCULK ? BossBar.Color.BLUE : BossBar.Color.PURPLE);
+                  if (fraction >= 1 && c.type != MythicType.SCULK) finishFixedCharge(p, c, a);
+                }
               }
             }
           }
@@ -573,6 +671,7 @@ public final class Abilities implements Listener {
       c.fired = tick;
       cooldown(a, "active", v(c.type, "cooldown"));
       p.getWorld().playSound(p.getLocation(), Sound.ENTITY_GUARDIAN_ATTACK, 1, .6f);
+      activationFeedback(p, c.type, false);
     }
     if (tick - c.fired >= v(c.type, "duration") * 20) {
       cancelCharge(p);
@@ -880,7 +979,7 @@ public final class Abilities implements Listener {
   public void teleport(PlayerTeleportEvent e) {
     var frozen = freezes.remove(e.getPlayer().getUniqueId());
     if (frozen != null) frozen.display.remove();
-    cancelCharge(e.getPlayer());
+    suspend(e.getPlayer());
   }
 
   private void edibleShard(Player p) {
@@ -1125,7 +1224,7 @@ public final class Abilities implements Listener {
   public void damaged(EntityDamageEvent e) {
     if (e.getEntity() instanceof Player p) {
       Charge c = charges.get(p.getUniqueId());
-      if (e.getFinalDamage() > 0 && c != null && c.type == MythicType.GUARDIAN) cancelCharge(p);
+      if (e.getFinalDamage() > 0 && c != null && c.type == MythicType.GUARDIAN) suspend(p);
       if (!(e instanceof EntityDamageByEntityEvent)
           && e.getCause() != EntityDamageEvent.DamageCause.WITHER) cureHits.remove(p.getUniqueId());
     }
@@ -1209,6 +1308,7 @@ public final class Abilities implements Listener {
                       tick + (long) (v(a.type, "rage") * 20),
                       maxHealth(p) / (v(a.type, "healing") * 20),
                       old));
+              activationFeedback(p, MythicType.TOTEM, false);
               plugin.items.refresh(p.getInventory().getItemInMainHand());
               plugin.items.refresh(p.getInventory().getItemInOffHand());
             });

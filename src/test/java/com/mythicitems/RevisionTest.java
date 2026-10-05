@@ -242,10 +242,14 @@ class RevisionTest {
   }
 
   @Test
-  void onlyGuardianChargeIsInterruptedByDamage() throws Exception {
+  void onlyGuardianChargeIsSuspendedByDamage() throws Exception {
     use(MythicType.GUARDIAN, true);
     damage();
-    assertTrue(charges().isEmpty());
+    assertFalse(charges().isEmpty());
+    var suspended = charges().get(player.getUniqueId()).getClass().getDeclaredField("suspended");
+    suspended.setAccessible(true);
+    assertTrue(suspended.getBoolean(charges().get(player.getUniqueId())));
+    plugin.abilities.purge(MythicType.GUARDIAN);
     player.getInventory().clear();
     plugin.store.artifacts.clear();
     var sculk = fixture.grant(MythicType.SCULK);

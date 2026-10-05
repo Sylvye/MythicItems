@@ -135,4 +135,21 @@ class SettingsTest {
     assertEquals(64, maximum.value(MythicType.DIAL, "tree-density"));
     maximum.close();
   }
+
+  @Test
+  void wardensDefaultEnabledAndPersistDisabled() {
+    var settings = new Settings(folder);
+    assertTrue(settings.on(MythicType.SCULK, "wardens"));
+    var spec =
+        settings.specs(MythicType.SCULK).stream()
+            .filter(s -> s.key().equals("wardens"))
+            .findFirst()
+            .orElseThrow();
+    assertThrows(IllegalArgumentException.class, () -> settings.set(MythicType.SCULK, spec, .5));
+    settings.set(MythicType.SCULK, spec, 0);
+    settings.close();
+    var restored = new Settings(folder);
+    assertFalse(restored.on(MythicType.SCULK, "wardens"));
+    restored.close();
+  }
 }

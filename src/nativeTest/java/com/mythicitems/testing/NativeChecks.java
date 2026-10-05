@@ -161,8 +161,12 @@ public final class NativeChecks extends JavaPlugin {
       var second = fake("NativeVictim", world, 4, 99, 0);
       Player p = first.getBukkitEntity(), victim = second.getBukkitEntity();
       offlineRemoval();
+      commandGrants(p, victim);
+      chargeReleaseAndTelegraphs(first, second);
+      generatedWardens(first);
       features(p);
       paleTreeIntegrity(p);
+      plantWriteGuards(p);
       expandedGarden(p);
       getLogger().info("NATIVE PASS feature-staging-and-decorations");
       creakingHealth(p, victim);
@@ -311,6 +315,7 @@ public final class NativeChecks extends JavaPlugin {
       getLogger().info("NATIVE PASS invulnerable-spread-creakings");
       purge(MythicType.DIAL);
       grant(p, MythicType.TOTEM);
+      packets(second);
       pop(p);
       sender.sendMessage("NATIVE checks pending Health Boost completion");
       getServer()
@@ -325,7 +330,21 @@ public final class NativeChecks extends JavaPlugin {
                   require(
                       p.getAttribute(Attribute.MAX_HEALTH).getValue() == 40,
                       "native Health Boost maximum");
+                  require(
+                      packets(second).stream()
+                              .filter(
+                                  packet ->
+                                      packet
+                                              instanceof
+                                              net.minecraft.network.protocol.game
+                                                      .ClientboundLevelParticlesPacket
+                                                  particles
+                                          && particles.getCount() == 24)
+                              .count()
+                          == 1,
+                      "Totem gold rage burst missing or duplicated nearby");
                   purge(MythicType.TOTEM);
+                  getLogger().info("NATIVE PASS totem-single-nearby-gold-rage-burst");
                   getLogger().info("NATIVE PASS ALL SERVER CHECKS");
                 } catch (Throwable ex) {
                   getLogger().log(java.util.logging.Level.SEVERE, "NATIVE SELFTEST FAIL", ex);
@@ -413,6 +432,278 @@ public final class NativeChecks extends JavaPlugin {
     require(p.hasActiveItem(), "native charge input did not start use");
   }
 
+  void commandGrants(Player p, Player other) throws Exception {
+    var crafts =
+        (com.bountysmp.configurablecrafts.ConfigurableCraftsPlugin)
+            getServer().getPluginManager().getPlugin("ConfigurableCrafts");
+    for (var type :
+        Arrays.stream(MythicType.values()).filter(t -> t != MythicType.WITHERED).toList()) {
+      p.getInventory().clear();
+      if (type == MythicType.BLAZING)
+        p.getInventory().setItemInOffHand(new ItemStack(Material.SHIELD));
+      mythics
+          .getCommand("mythics")
+          .execute(
+              getServer().getConsoleSender(),
+              "mythics",
+              new String[] {"give", p.getName(), type.key});
+      var artifact =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "carried", new Class[] {Player.class}, p);
+      require(artifact != null && artifact.type == type, "command did not deliver " + type);
+      var saved = new StateStore(mythics.getDataFolder().toPath());
+      require(
+          saved.crafted.contains(type)
+              && p.getUniqueId().equals(saved.artifacts.get(artifact.id).holder),
+          "command did not save allowance/custody");
+      String recipe = "mythic_" + type.key;
+      require(
+          crafts.consumeOwnedAllowance(recipe, crafts.registry().owner(recipe), other.getUniqueId())
+              != null,
+          "command did not consume ConfigurableCrafts allowance");
+      mythics
+          .getCommand("mythics")
+          .execute(
+              getServer().getConsoleSender(),
+              "mythics",
+              new String[] {"give", other.getName(), type.key});
+      require(
+          call(field(mythics, "protection"), "carried", new Class[] {Player.class}, other) == null,
+          "command duplicated a unique artifact");
+      if (type == MythicType.BLAZING) {
+        require(
+            Items.id(p.getInventory().getItemInOffHand()).equals(artifact.id),
+            "command did not bind heart");
+        require(p.getInventory().contains(Material.SHIELD), "command discarded offhand shield");
+      }
+      recover(type);
+      require(
+          crafts.consumeOwnedAllowance(recipe, crafts.registry().owner(recipe), other.getUniqueId())
+              == null,
+          "recovery did not restore command allowance");
+      purge(type);
+    }
+    p.getInventory().clear();
+    getLogger()
+        .info(
+            "NATIVE PASS"
+                + " six-command-grants-durable-custody-both-allowances-uniqueness-offhand-recovery");
+  }
+
+  static void set(Object object, String name, Object value) throws Exception {
+    var f = object.getClass().getDeclaredField(name);
+    f.setAccessible(true);
+    f.set(object, value);
+  }
+
+  static long soundCount(List<Object> output, String key) {
+    return output.stream()
+        .filter(
+            packet ->
+                packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                    && sound.getSound().value().location().toString().equals(key))
+        .count();
+  }
+
+  static int particleCount(List<Object> output) {
+    return output.stream()
+        .filter(
+            packet ->
+                packet
+                    instanceof net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket)
+        .mapToInt(
+            packet ->
+                ((net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket) packet)
+                    .getCount())
+        .sum();
+  }
+
+  void chargeReleaseAndTelegraphs(
+      net.minecraft.server.level.ServerPlayer handle,
+      net.minecraft.server.level.ServerPlayer observer)
+      throws Exception {
+    Player p = handle.getBukkitEntity();
+    Object abilities = field(mythics, "abilities");
+    Object protection = field(mythics, "protection");
+    long time = p.getWorld().getFullTime();
+    p.getWorld().setTime(14000);
+    try {
+      for (int mode = 0; mode < 5; mode++) {
+        var type =
+            mode == 0
+                ? MythicType.GUARDIAN
+                : mode == 1 ? MythicType.SCULK : mode == 2 ? MythicType.DIAL : MythicType.BLAZING;
+        boolean summoning = mode == 4;
+        grant(p, type);
+        var artifact =
+            (StateStore.Artifact) call(protection, "held", new Class[] {Player.class}, p);
+        artifact.xp = 2000;
+        begin(p, type == MythicType.GUARDIAN || type == MythicType.DIAL || summoning);
+        Object charge = ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId());
+        require(charge != null, "charge did not begin: " + mode);
+        double work = type == MythicType.SCULK ? 1 : 10;
+        set(charge, "work", work);
+        set(abilities, "tick", ((long) field(abilities, "tick") / 5 + 1) * 5);
+        packets(handle);
+        packets(observer);
+        call(
+            abilities,
+            "chargeFeedback",
+            new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+            p,
+            charge,
+            artifact);
+        var nearby = packets(observer);
+        require(particleCount(nearby) > 0, "nearby player missed charge particles " + mode);
+        if (type != MythicType.SCULK)
+          require(particleCount(nearby) == 8, "charge particle count " + mode);
+        String sound =
+            type == MythicType.SCULK
+                ? "minecraft:block.sculk_sensor.clicking"
+                : type == MythicType.DIAL
+                    ? "minecraft:block.beacon.power_select"
+                    : type == MythicType.BLAZING
+                        ? summoning
+                            ? "minecraft:entity.zombie.ambient"
+                            : "minecraft:entity.wither.ambient"
+                        : null;
+        if (sound != null) require(soundCount(nearby, sound) == 1, "nearby charging sound " + mode);
+        call(
+            abilities,
+            "chargeFeedback",
+            new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+            p,
+            charge,
+            artifact);
+        require(
+            sound == null || soundCount(packets(observer), sound) == 0,
+            "charge sound repeated within second");
+        p.clearActiveItem();
+        call(abilities, "releaseCharge", new Class[] {Player.class, charge.getClass()}, p, charge);
+        require((boolean) field(charge, "suspended"), "early release discarded charge " + mode);
+        long pause = (long) field(charge, "pauseStart");
+        packets(observer);
+        for (int i = 0; i < 20; i++) call(abilities, "tick", new Class[] {});
+        require((double) field(charge, "work") == work / 2, "release did not decay " + mode);
+        require(
+            particleCount(packets(observer)) == 0, "suspended charge emitted particles " + mode);
+        call(
+            abilities,
+            "teleport",
+            new Class[] {org.bukkit.event.player.PlayerTeleportEvent.class},
+            new org.bukkit.event.player.PlayerTeleportEvent(p, p.getLocation(), p.getLocation()));
+        require(
+            (long) field(charge, "pauseStart") == pause, "repeated interruption restarted decay");
+        begin(p, type == MythicType.GUARDIAN || type == MythicType.DIAL || summoning);
+        require(
+            ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId()) == charge
+                && !(boolean) field(charge, "suspended"),
+            "same charge did not resume " + mode);
+        require(artifact.xp == 2000 && artifact.cooldowns.isEmpty(), "suspension spent resources");
+        if (type == MythicType.GUARDIAN) {
+          call(
+              abilities,
+              "damaged",
+              new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
+              new org.bukkit.event.entity.EntityDamageEvent(
+                  p, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 1));
+          require((boolean) field(charge, "suspended"), "guardian damage discarded charge");
+          begin(p, true);
+        }
+        p.clearActiveItem();
+        purge(type);
+      }
+    } finally {
+      p.getWorld().setFullTime(time);
+      p.clearActiveItem();
+    }
+    getLogger()
+        .info(
+            "NATIVE PASS"
+                + " five-modes-release-decay-resume-no-spending-nearby-eight-particle-pulses-throttled-sounds");
+  }
+
+  void generatedWardens(net.minecraft.server.level.ServerPlayer handle) throws Exception {
+    Player p = handle.getBukkitEntity();
+    World world = p.getWorld();
+    var level = ((org.bukkit.craftbukkit.CraftWorld) world).getHandle();
+    Object terrain = field(field(mythics, "abilities"), "terrain");
+    Settings settings = (Settings) field(mythics, "settings");
+    var spec =
+        settings.specs(MythicType.SCULK).stream()
+            .filter(s -> s.key().equals("wardens"))
+            .findFirst()
+            .orElseThrow();
+    double previous = settings.value(MythicType.SCULK, "wardens");
+    Location at = new Location(world, 10, 99, 10), disabled = at.clone().add(1, 0, 0);
+    try {
+      world.getEntitiesByClass(Warden.class).forEach(Entity::remove);
+      settings.set(MythicType.SCULK, spec, 1);
+      call(
+          terrain,
+          "placeFeature",
+          new Class[] {MythicType.class, Location.class, Location.class, BlockData.class},
+          MythicType.SCULK,
+          at,
+          at,
+          Material.SCULK_SHRIEKER.createBlockData());
+      require(
+          ((org.bukkit.block.data.type.SculkShrieker) at.getBlock().getBlockData()).isCanSummon(),
+          "default generated shrieker cannot summon");
+      for (var fake : fakes)
+        fake.getWardenSpawnTracker()
+            .ifPresent(net.minecraft.world.entity.monster.warden.WardenSpawnTracker::reset);
+      handle.getWardenSpawnTracker().orElseThrow().setWarningLevel(3);
+      var block =
+          (net.minecraft.world.level.block.entity.SculkShriekerBlockEntity)
+              level.getBlockEntity(new net.minecraft.core.BlockPos(10, 99, 10));
+      block.tryShriek(level, handle);
+      require((int) field(block, "warningLevel") == 4, "vanilla warning escalation failed");
+      block.tryRespond(level);
+      require(
+          !world.getEntitiesByClass(Warden.class).isEmpty(),
+          "eligible native shrieker did not summon a Warden");
+      world.getEntitiesByClass(Warden.class).forEach(Entity::remove);
+      settings.set(MythicType.SCULK, spec, 0);
+      require(
+          ((org.bukkit.block.data.type.SculkShrieker) at.getBlock().getBlockData()).isCanSummon(),
+          "toggle changed existing shrieker");
+      call(
+          terrain,
+          "placeFeature",
+          new Class[] {MythicType.class, Location.class, Location.class, BlockData.class},
+          MythicType.SCULK,
+          disabled,
+          disabled,
+          Material.SCULK_SHRIEKER.createBlockData());
+      require(
+          !((org.bukkit.block.data.type.SculkShrieker) disabled.getBlock().getBlockData())
+              .isCanSummon(),
+          "disabled generated shrieker can summon");
+      var off =
+          (net.minecraft.world.level.block.entity.SculkShriekerBlockEntity)
+              level.getBlockEntity(new net.minecraft.core.BlockPos(11, 99, 10));
+      off.tryShriek(level, handle);
+      require((int) field(off, "warningLevel") == 0, "disabled shrieker added a warning");
+      off.tryRespond(level);
+      require(
+          world.getEntitiesByClass(Warden.class).isEmpty(), "disabled shrieker spawned a Warden");
+    } finally {
+      settings.set(MythicType.SCULK, spec, previous);
+      at.getBlock().setType(Material.AIR, false);
+      disabled.getBlock().setType(Material.AIR, false);
+      // Removing a still-shrieking block can respond once more before removal.
+      world.getEntitiesByClass(Warden.class).forEach(Entity::remove);
+      for (var fake : fakes)
+        fake.getWardenSpawnTracker()
+            .ifPresent(net.minecraft.world.entity.monster.warden.WardenSpawnTracker::reset);
+    }
+    getLogger()
+        .info(
+            "NATIVE PASS"
+                + " generated-shrieker-vanilla-warning-warden-spawn-toggle-existing-unchanged");
+  }
+
   void paleTreeIntegrity(Player p) throws Exception {
     World world = p.getWorld();
     Location origin = new Location(world, -96, 190, -96);
@@ -425,7 +716,26 @@ public final class NativeChecks extends JavaPlugin {
       }
     int chunks = world.getLoadedChunks().length;
     Object bridge = field(mythics, "nativeBridge");
+    Material[] plants = {
+      Material.SHORT_GRASS,
+      Material.FERN,
+      Material.DANDELION,
+      Material.TALL_GRASS,
+      Material.LARGE_FERN,
+      Material.ROSE_BUSH
+    };
+    Object terrain = field(field(mythics, "abilities"), "terrain");
     for (long seed = 0; seed < 24; seed++) {
+      Material plant = plants[(int) seed % plants.length];
+      for (int x = 0; x <= 1; x++)
+        for (int z = 0; z <= 1; z++) {
+          var bottom = plant.createBlockData();
+          origin.clone().add(x, 0, z).getBlock().setBlockData(bottom, false);
+          if (bottom instanceof org.bukkit.block.data.Bisected top) {
+            top.setHalf(org.bukkit.block.data.Bisected.Half.TOP);
+            origin.clone().add(x, 1, z).getBlock().setBlockData(top, false);
+          }
+        }
       Map<Location, BlockData> result =
           (Map<Location, BlockData>)
               call(
@@ -461,7 +771,31 @@ public final class NativeChecks extends JavaPlugin {
       require(
           result.values().stream().anyMatch(d -> d.getMaterial() == Material.PALE_OAK_LEAVES),
           "native tree lost canopy");
-      require(origin.getBlock().getType() == Material.AIR, "tree staging modified live world");
+      require(origin.getBlock().getType() == plant, "tree staging modified live vegetation");
+      for (var entry : result.entrySet())
+        call(
+            terrain,
+            "placeFeature",
+            new Class[] {MythicType.class, Location.class, Location.class, BlockData.class},
+            MythicType.DIAL,
+            origin,
+            entry.getKey(),
+            entry.getValue());
+      for (int x = 0; x <= 1; x++)
+        for (int z = 0; z <= 1; z++)
+          for (int y = 0; y < 3; y++)
+            require(
+                Tag.LOGS.isTagged(origin.clone().add(x, y, z).getBlock().getType())
+                    || origin.clone().add(x, y, z).getBlock().getType() == Material.CREAKING_HEART,
+                "committed tree floated through " + plant + " seed " + seed);
+      for (var location : result.keySet())
+        location
+            .getBlock()
+            .setType(location.getBlockY() < 190 ? Material.DIRT : Material.AIR, false);
+      for (int x = 0; x <= 1; x++)
+        for (int z = 0; z <= 1; z++)
+          for (int y = 0; y < 2; y++)
+            origin.clone().add(x, y, z).getBlock().setType(Material.AIR, false);
     }
     // A feature must not return a clipped tree when its staging view crosses an unloaded chunk.
     var edgeChunk =
@@ -493,7 +827,86 @@ public final class NativeChecks extends JavaPlugin {
     require(world.getLoadedChunks().length <= chunks, "native trees forced chunk loads");
     getLogger()
         .info(
-            "NATIVE PASS pale-tree-staged-predicates-intact-trunks-canopies-24-seeds-loaded-only");
+            "NATIVE PASS"
+                + " pale-tree-staged-predicates-grounded-trunks-six-plants-canopies-24-seeds-loaded-only");
+  }
+
+  void plantWriteGuards(Player p) throws Exception {
+    Location origin = new Location(p.getWorld(), -96, 190, -96);
+    Location upper = origin.clone().add(0, 1, 0), changed = origin.clone().add(1, 0, 0);
+    Object terrain = field(field(mythics, "abilities"), "terrain");
+    var bottom = Material.TALL_GRASS.createBlockData();
+    origin.getBlock().setBlockData(bottom, false);
+    var top = (org.bukkit.block.data.Bisected) bottom.clone();
+    top.setHalf(org.bukkit.block.data.Bisected.Half.TOP);
+    upper.getBlock().setBlockData(top, false);
+    org.bukkit.event.Listener guard = new org.bukkit.event.Listener() {};
+    getServer()
+        .getPluginManager()
+        .registerEvent(
+            org.bukkit.event.block.BlockSpreadEvent.class,
+            guard,
+            org.bukkit.event.EventPriority.HIGHEST,
+            (listener, event) -> {
+              if (((org.bukkit.event.block.BlockSpreadEvent) event)
+                  .getBlock()
+                  .getLocation()
+                  .equals(upper))
+                ((org.bukkit.event.block.BlockSpreadEvent) event).setCancelled(true);
+            },
+            this);
+    try {
+      Deque<?> jobs = (Deque<?>) field(terrain, "jobs");
+      require(jobs.isEmpty(), "previous native terrain jobs unfinished");
+      call(
+          terrain,
+          "queueGardenFeatures",
+          new Class[] {
+            String.class, Location.class, int.class, long.class, Iterator.class, Runnable.class
+          },
+          "minecraft:pale_garden_vegetation",
+          origin,
+          16,
+          42L,
+          List.of(origin).iterator(),
+          (Runnable) () -> {});
+      // Stage one actual native feature, then edit its live terrain before queued commits.
+      ((Runnable) call(jobs.removeFirst(), "task", new Class[] {})).run();
+      require(jobs.size() > 20, "native guarded tree did not stage");
+      changed.getBlock().setType(Material.GLASS, false);
+      while (!jobs.isEmpty()) call(terrain, "tick", new Class[] {});
+      require(
+          origin.getBlock().getType() == Material.TALL_GRASS
+              && upper.getBlock().getType() == Material.TALL_GRASS,
+          "protected upper half was destroyed or left unsupported");
+      require(
+          changed.getBlock().getType() == Material.GLASS,
+          "concurrent edit was overwritten by native tree commit");
+      Location built = origin.clone().add(3, 0, 0);
+      for (Material material :
+          List.of(Material.WATER, Material.LAVA, Material.GLASS, Material.CHEST)) {
+        built.getBlock().setType(material, false);
+        call(
+            terrain,
+            "placeFeature",
+            new Class[] {MythicType.class, Location.class, Location.class, BlockData.class},
+            MythicType.DIAL,
+            origin,
+            built,
+            Material.PALE_OAK_LOG.createBlockData());
+        require(built.getBlock().getType() == material, "tree replaced excluded block " + material);
+      }
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(guard);
+      for (int x = -18; x <= 18; x++)
+        for (int z = -18; z <= 18; z++)
+          for (int y = 0; y <= 35; y++)
+            origin.clone().add(x, y, z).getBlock().setType(Material.AIR, false);
+    }
+    getLogger()
+        .info(
+            "NATIVE PASS"
+                + " native-tree-protected-tall-plant-halves-stale-edits-no-fluid-glass-container-replacement");
   }
 
   void expandedGarden(Player p) throws Exception {
@@ -561,8 +974,32 @@ public final class NativeChecks extends JavaPlugin {
         "guardian resume replaced charge identity");
     for (int i = 0; i < 44; i++) call(abilities, "tick", new Class[] {});
     require(!(boolean) field(charge, "firing"), "guardian counted suspended wall ticks as charge");
+    packets(fakes.get(1));
     call(abilities, "tick", new Class[] {});
     require((boolean) field(charge, "firing"), "guardian failed to fire after remaining charge");
+    require(
+        packets(fakes.get(1)).stream()
+                .filter(
+                    packet ->
+                        packet
+                                instanceof
+                                net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                    particles
+                            && particles.getCount() == 24)
+                .count()
+            == 1,
+        "Guardian beam start burst missing or duplicated");
+    call(abilities, "tick", new Class[] {});
+    require(
+        packets(fakes.get(1)).stream()
+            .noneMatch(
+                packet ->
+                    packet
+                            instanceof
+                            net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                particles
+                        && particles.getCount() == 24),
+        "Guardian repeated activation burst");
     call(
         abilities,
         "switched",
@@ -985,7 +1422,27 @@ public final class NativeChecks extends JavaPlugin {
   void chargeSkulls(Player p) throws Exception {
     begin(p, false);
     Object abilities = field(mythics, "abilities");
+    Object charge = ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId());
+    var artifact =
+        (StateStore.Artifact)
+            call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
+    packets(fakes.get(1));
     for (int i = 0; i < 60; i++) call(abilities, "tick", new Class[] {});
+    require(
+        soundCount(packets(fakes.get(1)), "minecraft:entity.wither.shoot") == 1,
+        "skull firing feedback missing or duplicated nearby");
+    long cooldown = artifact.cooldowns.get("active");
+    call(
+        abilities,
+        "fireSkulls",
+        new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+        p,
+        charge,
+        artifact);
+    require(
+        artifact.cooldowns.get("active") == cooldown
+            && soundCount(packets(fakes.get(1)), "minecraft:entity.wither.shoot") == 0,
+        "skull activation repeated cooldown or feedback");
     skulls(p);
     Set<String> directions = new HashSet<>();
     for (WitherSkull skull : p.getWorld().getEntitiesByClass(WitherSkull.class))
@@ -1014,7 +1471,24 @@ public final class NativeChecks extends JavaPlugin {
     require(
         ((Map) field(abilities, "charges")).isEmpty(), "maximum charge did not fire automatically");
     begin(p, true);
+    charge = ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId());
+    packets(fakes.get(1));
     for (int i = 0; i < 40; i++) call(abilities, "tick", new Class[] {});
+    require(
+        soundCount(packets(fakes.get(1)), "minecraft:entity.zombie_villager.converted") == 1,
+        "summoning feedback missing or duplicated nearby");
+    cooldown = artifact.cooldowns.get("summons");
+    call(
+        abilities,
+        "finishFixedCharge",
+        new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+        p,
+        charge,
+        artifact);
+    require(
+        artifact.cooldowns.get("summons") == cooldown
+            && soundCount(packets(fakes.get(1)), "minecraft:entity.zombie_villager.converted") == 0,
+        "summoning repeated cooldown or feedback");
     require(
         ((Map) field(abilities, "charges")).isEmpty(), "undead charge did not fire automatically");
     require(
@@ -1361,12 +1835,12 @@ public final class NativeChecks extends JavaPlugin {
                 || material == Material.SCULK_SHRIEKER;
         if (material == Material.SCULK_SHRIEKER)
           require(
-              !((org.bukkit.block.data.type.SculkShrieker)
+              ((org.bukkit.block.data.type.SculkShrieker)
                       world
                           .getBlockAt(origin.getBlockX() + x, y + 1, origin.getBlockZ() + z)
                           .getBlockData())
                   .isCanSummon(),
-              "generated shrieker summons Wardens");
+              "generated shrieker cannot summon Wardens by default");
       }
     require(decorated, "sculk decoration missing");
     require(floating.getBlock().getType() == Material.AIR, "older floating sculk vein retained");

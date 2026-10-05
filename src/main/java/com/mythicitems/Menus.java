@@ -48,12 +48,16 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
 
   @Override
   public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+    if (args.length > 0 && args[0].equalsIgnoreCase("give")) {
+      give(sender, args);
+      return true;
+    }
     if (args.length > 0 && args[0].equalsIgnoreCase("recover")) {
       recover(sender, args);
       return true;
     }
     if (!(sender instanceof Player p)) {
-      sender.sendMessage("Use /mythics recover <item>.");
+      sender.sendMessage("Use /mythics recover <item> or /mythics give <player> <item>.");
       return true;
     }
     if (args.length > 0 && args[0].equalsIgnoreCase("status")) {
@@ -88,6 +92,106 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     } catch (RuntimeException ex) {
       plugin.getLogger().log(java.util.logging.Level.SEVERE, "Mythic recovery failed", ex);
       sender.sendMessage("Recovery could not finish: " + ex.getMessage());
+    }
+  }
+
+  private void give(CommandSender sender, String[] args) {
+    if (!sender.hasPermission("mythicitems.admin")) {
+      sender.sendMessage("Admin permission required.");
+      return;
+    }
+    MythicType type = args.length == 3 ? MythicType.parse(args[2]) : null;
+    if (type == null || type == MythicType.WITHERED) {
+      sender.sendMessage("/mythics give <player> <guardian|sculk|dial|spyglass|totem|blazing>");
+      return;
+    }
+    Player target = plugin.getServer().getPlayerExact(args[1]);
+    if (target == null || !target.isOnline() || target.isDead()) {
+      sender.sendMessage("The recipient must be online and alive.");
+      return;
+    }
+    if (!plugin.settings.on(type, "enabled")) {
+      sender.sendMessage("This mythic is disabled.");
+      return;
+    }
+    if (plugin.protection.hasMythic(target)) {
+      sender.sendMessage("The recipient already owns a mythic.");
+      return;
+    }
+    if (plugin.store.crafted.contains(type)
+        || plugin.store.artifacts.values().stream().anyMatch(a -> a.type == type)) {
+      sender.sendMessage(
+          "This mythic already exists or its allowance is spent. Use /mythics recover "
+              + type.key
+              + " first.");
+      return;
+    }
+    int slot = -1;
+    var storage = target.getInventory().getStorageContents();
+    for (int i = 0; i < storage.length; i++)
+      if (Items.empty(storage[i])) {
+        slot = i;
+        break;
+      }
+    var offhand = target.getInventory().getItemInOffHand();
+    int remaining = Items.empty(offhand) ? 0 : offhand.getAmount();
+    if (type.heart() && remaining > 0) {
+      int maximum = Math.min(offhand.getMaxStackSize(), target.getInventory().getMaxStackSize());
+      for (var stored : storage) {
+        if (Items.empty(stored)) remaining -= maximum;
+        else if (stored.isSimilar(offhand)) remaining -= Math.max(0, maximum - stored.getAmount());
+      }
+    }
+    if (type.heart() ? remaining > 0 : slot < 0) {
+      sender.sendMessage("Make room in the recipient's inventory first.");
+      return;
+    }
+    var before =
+        Arrays.stream(target.getInventory().getContents())
+            .map(stack -> stack == null ? null : stack.clone())
+            .toArray(ItemStack[]::new);
+    StateStore.Artifact artifact = null;
+    boolean consumed = false;
+    try {
+      artifact = plugin.store.create(type);
+      var item = plugin.items.make(artifact);
+      String recipe = "mythic_" + type.key;
+      String failure =
+          plugin.crafts.consumeOwnedAllowance(
+              recipe, plugin.crafts.registry().owner(recipe), target.getUniqueId());
+      if (failure != null) {
+        plugin.store.artifacts.remove(artifact.id);
+        plugin.store.save();
+        sender.sendMessage(failure);
+        return;
+      }
+      consumed = true;
+      plugin.store.crafted.add(type);
+      artifact.holder = target.getUniqueId();
+      plugin.store.save();
+      if (type.heart()) plugin.protection.bind(target, artifact);
+      else target.getInventory().setItem(slot, item);
+      sender.sendMessage("Gave " + type.title + " to " + target.getName() + ".");
+      if (sender != target) target.sendMessage("You received " + type.title + ".");
+    } catch (RuntimeException ex) {
+      target.getInventory().setContents(before);
+      if (artifact != null) {
+        plugin.store.artifacts.remove(artifact.id);
+        plugin.store.bindings.remove(target.getUniqueId(), artifact.id);
+        try {
+          plugin.store.save();
+        } catch (RuntimeException cleanup) {
+          ex.addSuppressed(cleanup);
+        }
+      }
+      plugin.getLogger().log(java.util.logging.Level.SEVERE, "Mythic grant failed", ex);
+      sender.sendMessage(
+          "Grant failed."
+              + (consumed
+                  ? " The allowance is spent; use /mythics recover "
+                      + type.key
+                      + " before retrying."
+                  : ""));
     }
   }
 
@@ -300,9 +404,25 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
   public List<String> onTabComplete(
       CommandSender sender, Command command, String alias, String[] args) {
     if (args.length == 1)
-      return List.of("settings", "status", "recover").stream()
+      return List.of("settings", "status", "recover", "give").stream()
           .filter(s -> s.equals("status") || sender.hasPermission("mythicitems.admin"))
           .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT)))
+          .toList();
+    if (args.length == 2
+        && args[0].equalsIgnoreCase("give")
+        && sender.hasPermission("mythicitems.admin"))
+      return plugin.getServer().getOnlinePlayers().stream()
+          .map(Player::getName)
+          .filter(
+              name -> name.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT)))
+          .toList();
+    if (args.length == 3
+        && args[0].equalsIgnoreCase("give")
+        && sender.hasPermission("mythicitems.admin"))
+      return Arrays.stream(MythicType.values())
+          .filter(t -> t != MythicType.WITHERED)
+          .map(t -> t.key)
+          .filter(key -> key.startsWith(args[2].toLowerCase(Locale.ROOT)))
           .toList();
     if (args.length == 2
         && args[0].equalsIgnoreCase("recover")

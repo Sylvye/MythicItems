@@ -8,7 +8,7 @@ commands:
   mythics:
     description: Browse mythical artifacts and settings.
     aliases: [mythicitems]
-    usage: /mythics [settings|status|recover <item>]
+    usage: /mythics [settings|status|recover <item>|give <player> <item>]
 permissions:
   mythicitems.use:
     default: true

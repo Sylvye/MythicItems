@@ -227,7 +227,7 @@ class AbilityFixTest {
   }
 
   @Test
-  void guardianStopBeforeSlotSwitchStillSuspendsButReleaseCancels() throws Exception {
+  void guardianStopBeforeSlotSwitchAndEarlyReleaseBothSuspend() throws Exception {
     fixture.grant(MythicType.GUARDIAN);
     fixture.player.setSneaking(true);
     plugin.abilities.use(use(EquipmentSlot.HAND, Action.RIGHT_CLICK_AIR, null));
@@ -247,7 +247,8 @@ class AbilityFixTest {
         new PlayerStopUsingItemEvent(
             fixture.player, fixture.player.getInventory().getItemInMainHand(), 10));
     fixture.server.getScheduler().performOneTick();
-    assertTrue(charges().isEmpty());
+    assertSame(c, charge());
+    assertTrue((boolean) field(c, "suspended"));
   }
 
   @Test

@@ -115,6 +115,19 @@ final class Terrain {
             || block.getType() == Material.PALE_HANGING_MOSS);
   }
 
+  static boolean treePlant(Block block) {
+    Material type = block.getType();
+    return !(block.getState() instanceof TileState)
+        && Tag.REPLACEABLE_BY_TREES.isTagged(type)
+        && !Tag.LEAVES.isTagged(type)
+        && type != Material.WATER
+        && type != Material.LAVA
+        && type != Material.SEAGRASS
+        && type != Material.TALL_SEAGRASS
+        && !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged water
+            && water.isWaterlogged());
+  }
+
   static boolean inside(int x, int z, double radius, long seed) {
     double angle = Math.atan2(z, x), phase = (seed & 0xffff) / 65536.0 * Math.PI * 2;
     double edge =
@@ -377,7 +390,8 @@ final class Terrain {
       MythicType type, Location origin, Location location, org.bukkit.block.data.BlockData data) {
     World world = location.getWorld();
     if (!loaded(world, location.getBlockX(), location.getBlockY(), location.getBlockZ())
-        || !convertible(location.getBlock())) return;
+        || !(convertible(location.getBlock())
+            || type == MythicType.DIAL && treePlant(location.getBlock()))) return;
     if (type == MythicType.DIAL
         && paleMoss(data.getMaterial())
         && Tag.LOGS.isTagged(location.getBlock().getType())) return;
@@ -389,8 +403,20 @@ final class Terrain {
         return;
       }
     }
-    if (data instanceof org.bukkit.block.data.type.SculkShrieker shrieker)
-      shrieker.setCanSummon(false);
+    // A protected upper plant half must not be left unsupported by replacing its lower half.
+    if (type == MythicType.DIAL
+        && treePlant(location.getBlock())
+        && location.getBlock().getBlockData() instanceof org.bukkit.block.data.Bisected plant
+        && plant.getHalf() == org.bukkit.block.data.Bisected.Half.BOTTOM) {
+      var above = location.clone().add(0, 1, 0);
+      if (!loaded(world, above.getBlockX(), above.getBlockY(), above.getBlockZ())) return;
+      if (above.getBlock().getType() == location.getBlock().getType()
+          && above.getBlock().getBlockData() instanceof org.bukkit.block.data.Bisected top
+          && top.getHalf() == org.bukkit.block.data.Bisected.Half.TOP) return;
+    }
+    if (type == MythicType.SCULK
+        && data instanceof org.bukkit.block.data.type.SculkShrieker shrieker)
+      shrieker.setCanSummon(plugin.settings.on(MythicType.SCULK, "wardens"));
     spread(origin.getBlock(), location.getBlock(), data);
     if (type == MythicType.SCULK && location.getBlock().getBlockData().equals(data))
       for (int dy = -4; dy <= 8; dy += 4)
@@ -450,7 +476,8 @@ final class Terrain {
       Block below = world.getBlockAt(x, y - 1, z);
       if (below.getType().isSolid()
           && !Tag.LOGS.isTagged(below.getType())
-          && !Tag.LEAVES.isTagged(below.getType())) break;
+          && !Tag.LEAVES.isTagged(below.getType())
+          && !treePlant(below)) break;
       y--;
     }
     return y;

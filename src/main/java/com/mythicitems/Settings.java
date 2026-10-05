@@ -45,7 +45,7 @@ public final class Settings {
       add(t, "passives", "Passives enabled", 1, 0, 1, 1, true);
       add(t, "active", "Actives enabled", 1, 0, 1, 1, true);
       if (t == MythicType.SCULK || t == MythicType.DIAL || t == MythicType.BLAZING)
-        add(t, "decay", "Switched charge decay seconds", 2, .1, 10, .1, false);
+        add(t, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     }
     n(MythicType.GUARDIAN, "strength", "Water strength level", 3, 0, 10, 1, true);
     n(MythicType.GUARDIAN, "grace", "Dolphin's Grace", 1, 0, 1, 1, true);
@@ -61,7 +61,7 @@ public final class Settings {
     n(MythicType.GUARDIAN, "hardness", "Mining hardness multiplier", .75, .05, 10, .05, false);
     n(MythicType.GUARDIAN, "mine-min", "Minimum mining seconds", .5, .1, 60, .1, false);
     n(MythicType.GUARDIAN, "mine-max", "Maximum mining seconds", 4, .1, 60, .5, false);
-    n(MythicType.GUARDIAN, "decay", "Switched charge decay seconds", 2, .1, 10, .1, false);
+    n(MythicType.GUARDIAN, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
     n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
     n(MythicType.SCULK, "charge", "Full charge seconds", 5, .1, 60, .5, false);
@@ -88,6 +88,7 @@ public final class Settings {
           .5,
           false);
     }
+    n(MythicType.SCULK, "wardens", "Generated shriekers can summon Wardens", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "spread", "Sculk spread enabled", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "darkness", "Darkness immunity", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "charge-particles", "Charge soul particles per pulse", 12, 0, 64, 1, true);
