@@ -145,7 +145,12 @@ final class Terrain {
             () -> jobs.add(new Job(MythicType.SCULK, () -> queueVeinCleanup(origin, radius)))));
   }
 
-  record GardenBand(List<Location> columns, List<Location> moss, List<Location> trees) {}
+  record GardenBand(
+      List<Location> columns, List<Location> moss, List<Location> trees, List<Location> flowers) {}
+
+  static long columnKey(int x, int z) {
+    return ((long) x << 32) | (z & 0xffffffffL);
+  }
 
   // The same seeded plan drives all phases: no feature can race a later band's conversion.
   static List<GardenBand> gardenPlan(Location origin, int radius, long seed, int density) {
@@ -153,7 +158,9 @@ final class Terrain {
     var columns = new ArrayList<Location>();
     var bands = new ArrayList<GardenBand>();
     for (int i = 0; i <= radius / 4; i++)
-      bands.add(new GardenBand(new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
+      bands.add(
+          new GardenBand(
+              new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
     for (int x = -radius; x <= radius; x++)
       for (int z = -radius; z <= radius; z++) {
         if (!inside(x, z, radius, seed)) continue;
@@ -172,17 +179,38 @@ final class Terrain {
     }
     // Random, separated patch centers give coverage without a visible grid or tight clusters.
     var moss = new ArrayList<Location>();
+    var mossCells = new HashMap<Long, List<Location>>();
     int patches = (columns.size() + 63) / 64;
     if (!columns.isEmpty()) {
       Location center =
           Collections.min(columns, java.util.Comparator.comparingDouble(origin::distanceSquared));
       moss.add(center);
+      mossCells
+          .computeIfAbsent(
+              columnKey(Math.floorDiv(center.getBlockX(), 4), Math.floorDiv(center.getBlockZ(), 4)),
+              k -> new ArrayList<>())
+          .add(center);
     }
     for (Location column : columns) {
       if (moss.size() >= patches) break;
-      if (moss.stream().noneMatch(p -> p.distanceSquared(column) < 16)) moss.add(column);
+      int cx = Math.floorDiv(column.getBlockX(), 4), cz = Math.floorDiv(column.getBlockZ(), 4);
+      boolean nearby = false;
+      for (int dx = -1; dx <= 1 && !nearby; dx++)
+        for (int dz = -1; dz <= 1 && !nearby; dz++)
+          for (Location center : mossCells.getOrDefault(columnKey(cx + dx, cz + dz), List.of()))
+            if (center.distanceSquared(column) < 16) {
+              nearby = true;
+              break;
+            }
+      if (!nearby) {
+        moss.add(column);
+        mossCells.computeIfAbsent(columnKey(cx, cz), k -> new ArrayList<>()).add(column);
+      }
     }
     for (Location column : moss) bands.get(gardenBand(origin, column)).moss.add(column);
+    var flowers = new Random(seed ^ 0x657965626c6f7373L);
+    for (var band : bands)
+      for (Location column : band.columns) if (flowers.nextInt(64) == 0) band.flowers.add(column);
     return bands;
   }
 
@@ -219,7 +247,28 @@ final class Terrain {
                 radius,
                 seed,
                 band.trees.iterator(),
-                () -> queueGardenBand(origin, radius, seed, bands, index + 1)));
+                () -> {
+                  for (Location column : band.flowers)
+                    jobs.add(new Job(MythicType.DIAL, () -> plantEyeblossom(origin, column)));
+                  queueGardenBand(origin, radius, seed, bands, index + 1);
+                }));
+  }
+
+  private void plantEyeblossom(Location origin, Location column) {
+    World world = origin.getWorld();
+    int x = column.getBlockX(), z = column.getBlockZ();
+    if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
+    int y = surface(world, x, z, world.getHighestBlockYAt(x, z) + 1);
+    if (!loaded(world, x, y, z) || y <= world.getMinHeight()) return;
+    Block ground = world.getBlockAt(x, y - 1, z), target = world.getBlockAt(x, y, z);
+    Material current = target.getType();
+    if (!Tag.SUPPORTS_VEGETATION.isTagged(ground.getType())
+        || !(current.isAir()
+            || current == Material.SHORT_GRASS
+            || current == Material.PALE_MOSS_CARPET)) return;
+    boolean night = world.getTime() >= 13000 && world.getTime() < 23000;
+    spread(
+        origin.getBlock(), target, night ? Material.OPEN_EYEBLOSSOM : Material.CLOSED_EYEBLOSSOM);
   }
 
   private void convertGardenColumn(Location origin, Location column) {
@@ -228,8 +277,8 @@ final class Terrain {
     if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
     int sy = surface(world, x, z, world.getHighestBlockYAt(x, z) + 1) - 1;
     if (sy < world.getMinHeight() || !natural(world.getBlockAt(x, sy, z))) return;
-    for (int y = Math.max(world.getMinHeight(), sy - 4);
-        y <= Math.min(world.getMaxHeight() - 1, sy + 8);
+    for (int y = Math.max(world.getMinHeight(), sy - 32);
+        y <= Math.min(world.getMaxHeight() - 1, sy + 32);
         y += 4) world.setBiome(x, y, z, Biome.PALE_GARDEN);
     for (int y = Math.max(world.getMinHeight(), sy - 12);
         y < Math.min(world.getMaxHeight(), sy + 16);
@@ -471,7 +520,8 @@ final class Terrain {
   }
 
   private static int surface(World world, int x, int z, int start) {
-    int y = Math.min(world.getMaxHeight() - 2, Math.max(world.getMinHeight() + 1, start));
+    // Reads are below y, so maxHeight itself is safe when the ground reaches the ceiling.
+    int y = Math.min(world.getMaxHeight(), Math.max(world.getMinHeight() + 1, start));
     for (int n = 0; n < 24 && y > world.getMinHeight() + 1; n++) {
       Block below = world.getBlockAt(x, y - 1, z);
       if (below.getType().isSolid()
@@ -507,7 +557,7 @@ final class Terrain {
 
   void tick() {
     long started = System.nanoTime();
-    for (int n = 0; n < 32 && !jobs.isEmpty() && System.nanoTime() - started < 2_000_000; n++)
+    while (!jobs.isEmpty() && System.nanoTime() - started < 2_000_000)
       jobs.removeFirst().task.run();
   }
 }

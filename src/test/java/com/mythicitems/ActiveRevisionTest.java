@@ -1,6 +1,7 @@
 package com.mythicitems;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
 import java.lang.reflect.*;
@@ -99,6 +100,70 @@ class ActiveRevisionTest {
     method.setAccessible(true);
     if (withArtifact) method.invoke(plugin.abilities, fixture.player, c, artifact);
     else method.invoke(plugin.abilities, fixture.player, c);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"1,19", "2.5,49"})
+  void skullReleaseAndDirectActivationRequireConfiguredFullCharge(double seconds, double work)
+      throws Exception {
+    var spec =
+        plugin.settings.specs(MythicType.BLAZING).stream()
+            .filter(s -> s.key().equals("charge"))
+            .findFirst()
+            .orElseThrow();
+    plugin.settings.set(MythicType.BLAZING, spec, seconds);
+    Object c = begin(MythicType.BLAZING, false);
+    field(c, "work", work);
+    invoke("fireSkulls", c, true);
+    invoke("finishFixedCharge", c, true);
+    assertSame(c, charge());
+    assertFalse((boolean) field(c, "activated"));
+    assertTrue(artifact.cooldowns.isEmpty());
+    stop();
+    assertSame(c, charge());
+    assertTrue((boolean) field(c, "suspended"));
+    assertTrue(artifact.cooldowns.isEmpty());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"20", "50", "100"})
+  void fullyChargedVolleyAlwaysHasFifteenBlueSkullsAndCannotFireTwice(double work)
+      throws Exception {
+    Object c = begin(MythicType.BLAZING, false);
+    field(c, "work", work);
+    var player = mock(org.bukkit.entity.Player.class);
+    when(player.getUniqueId()).thenReturn(fixture.player.getUniqueId());
+    when(player.getLocation()).thenAnswer(i -> fixture.player.getLocation());
+    when(player.getEyeLocation()).thenAnswer(i -> fixture.player.getEyeLocation());
+    when(player.getWorld()).thenReturn(fixture.player.getWorld());
+    var skulls = new ArrayList<org.bukkit.entity.WitherSkull>();
+    var directions = new HashSet<org.bukkit.util.Vector>();
+    when(player.launchProjectile(
+            eq(org.bukkit.entity.WitherSkull.class), any(org.bukkit.util.Vector.class)))
+        .thenAnswer(
+            i -> {
+              var skull = mock(org.bukkit.entity.WitherSkull.class);
+              when(skull.getPersistentDataContainer())
+                  .thenReturn(mock(org.bukkit.persistence.PersistentDataContainer.class));
+              skulls.add(skull);
+              directions.add(((org.bukkit.util.Vector) i.getArgument(1)).clone());
+              return skull;
+            });
+    var fire =
+        Abilities.class.getDeclaredMethod(
+            "fireSkulls", org.bukkit.entity.Player.class, c.getClass(), StateStore.Artifact.class);
+    fire.setAccessible(true);
+    fire.invoke(plugin.abilities, player, c, artifact);
+    assertEquals(15, skulls.size());
+    assertEquals(15, directions.size());
+    for (var skull : skulls) {
+      verify(skull).setCharged(true);
+      verify(skull).setVelocity(argThat(v -> Math.abs(v.length() - 1.4) < .0001));
+    }
+    long cooldown = artifact.cooldowns.get("active");
+    fire.invoke(plugin.abilities, player, c, artifact);
+    assertEquals(15, skulls.size());
+    assertEquals(cooldown, artifact.cooldowns.get("active"));
   }
 
   @ParameterizedTest

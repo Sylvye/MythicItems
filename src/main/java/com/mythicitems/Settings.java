@@ -134,10 +134,7 @@ public final class Settings {
     n(MythicType.TOTEM, "absorption", "Health Boost bonus hearts", 10, 0, 40, 2, true);
     n(MythicType.TOTEM, "strength", "Rage strength level", 2, 0, 10, 1, true);
     n(MythicType.TOTEM, "speed", "Rage speed level", 2, 0, 10, 1, true);
-    n(MythicType.BLAZING, "skulls", "Minimum skull count", 5, 1, 40, 1, true);
-    n(MythicType.BLAZING, "skulls-max", "Maximum skull count", 15, 1, 40, 1, true);
-    n(MythicType.BLAZING, "charge-min", "Minimum skull charge seconds", 1, .1, 10, .1, false);
-    n(MythicType.BLAZING, "charge", "Maximum skull charge seconds", 3, .1, 30, .1, false);
+    n(MythicType.BLAZING, "charge", "Full skull charge seconds", 1, .1, 30, .1, false);
     n(
         MythicType.BLAZING,
         "blue-skull-speed",
@@ -186,6 +183,13 @@ public final class Settings {
       yaml.set("revision", 3);
     }
     yaml.set("dial.decorations", null);
+    if (yaml.getInt("revision", 1) < 4) {
+      if (yaml.getDouble("blazing.charge", 3) == 3) yaml.set("blazing.charge", 1);
+      yaml.set("revision", 4);
+    }
+    yaml.set("blazing.charge-min", null);
+    yaml.set("blazing.skulls", null);
+    yaml.set("blazing.skulls-max", null);
     for (var t : MythicType.values())
       for (var s : specs(t)) {
         try {

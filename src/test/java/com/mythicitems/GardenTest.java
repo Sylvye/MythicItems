@@ -8,11 +8,15 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.bukkit.*;
 import org.bukkit.Tag;
+import org.bukkit.block.Biome;
 import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.type.Leaves;
 import org.bukkit.event.*;
 import org.bukkit.event.block.BlockSpreadEvent;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class GardenTest {
   GameplayTest fixture;
@@ -54,6 +58,146 @@ class GardenTest {
   void drain() throws Exception {
     for (int i = 0; i < 100000 && !jobs().isEmpty(); i++) step();
     assertTrue(jobs().isEmpty());
+  }
+
+  void columnTask(String name, Location column) throws Exception {
+    var method = Terrain.class.getDeclaredMethod(name, Location.class, Location.class);
+    method.setAccessible(true);
+    method.invoke(terrain, origin, column);
+  }
+
+  @Test
+  void biomeExtendsThirtyTwoBlocksBothWaysAndClipsToWorldLimits() throws Exception {
+    World world = origin.getWorld();
+    origin.clone().add(0, -1, 0).getBlock().setType(Material.DIRT);
+    columnTask("convertGardenColumn", origin);
+    // MockBukkit stores individual coordinates; native checks verify quart-cell coverage.
+    for (int y = 31; y <= 95; y += 4) assertEquals(Biome.PALE_GARDEN, world.getBiome(0, y, 0));
+    assertNotEquals(Biome.PALE_GARDEN, world.getBiome(0, 27, 0));
+    assertNotEquals(Biome.PALE_GARDEN, world.getBiome(0, 99, 0));
+    for (int groundY : new int[] {world.getMinHeight() + 1, world.getMaxHeight() - 1}) {
+      boolean bottom = groundY == world.getMinHeight() + 1;
+      Location column = new Location(world, bottom ? 1 : 2, groundY + 1, 0);
+      column.clone().add(0, -1, 0).getBlock().setType(Material.DIRT);
+      assertDoesNotThrow(() -> columnTask("convertGardenColumn", column));
+      int edge = bottom ? world.getMinHeight() : groundY;
+      assertEquals(Biome.PALE_GARDEN, world.getBiome(column.getBlockX(), edge, 0));
+    }
+  }
+
+  @Test
+  void flowersAreSparseSeededUniqueAndIndependentOfTreeDensity() {
+    for (int x = -3; x <= 3; x++) for (int z = -3; z <= 3; z++) origin.getWorld().loadChunk(x, z);
+    long attempts = 0, columns = 0;
+    for (int seed = 0; seed < 16; seed++) {
+      var plan = Terrain.gardenPlan(origin, 48, seed, 16);
+      var flowers = plan.stream().flatMap(b -> b.flowers().stream()).toList();
+      assertEquals(flowers.size(), new HashSet<>(flowers).size());
+      assertEquals(
+          flowers,
+          Terrain.gardenPlan(origin, 48, seed, 0).stream()
+              .flatMap(b -> b.flowers().stream())
+              .toList());
+      assertEquals(
+          flowers,
+          Terrain.gardenPlan(origin, 48, seed, 16).stream()
+              .flatMap(b -> b.flowers().stream())
+              .toList());
+      for (var band : plan) assertTrue(band.columns().containsAll(band.flowers()));
+      attempts += flowers.size();
+      columns += plan.stream().mapToInt(b -> b.columns().size()).sum();
+    }
+    assertEquals(columns / 64.0, attempts, columns / 64.0 * .15);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "0,CLOSED_EYEBLOSSOM",
+    "12999,CLOSED_EYEBLOSSOM",
+    "13000,OPEN_EYEBLOSSOM",
+    "22999,OPEN_EYEBLOSSOM",
+    "23000,CLOSED_EYEBLOSSOM"
+  })
+  void flowersUseDayAndNightVariantsAndReplaceOnlyAllowedPlants(long time, Material flower)
+      throws Exception {
+    origin.getWorld().setTime(time);
+    for (Material replace :
+        List.of(Material.AIR, Material.SHORT_GRASS, Material.PALE_MOSS_CARPET)) {
+      origin.clone().add(0, -1, 0).getBlock().setType(Material.PALE_MOSS_BLOCK);
+      origin.getBlock().setType(replace);
+      columnTask("plantEyeblossom", origin);
+      assertEquals(flower, origin.getBlock().getType());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = Material.class,
+      names = {"WATER", "LAVA", "GLASS", "CHEST", "DANDELION", "FERN", "TALL_GRASS", "OAK_LOG"})
+  void flowersPreserveOccupiedLocations(Material occupied) throws Exception {
+    origin.clone().add(0, -1, 0).getBlock().setType(Material.DIRT);
+    origin.getBlock().setType(occupied);
+    columnTask("plantEyeblossom", origin);
+    assertEquals(occupied, origin.getBlock().getType());
+  }
+
+  @Test
+  void flowersRequireValidSupportHonorProtectionAndSkipUnloadedChunks() throws Exception {
+    origin.clone().add(0, -1, 0).getBlock().setType(Material.STONE);
+    columnTask("plantEyeblossom", origin);
+    assertEquals(Material.AIR, origin.getBlock().getType());
+    origin.clone().add(0, -1, 0).getBlock().setType(Material.DIRT);
+    fixture
+        .plugin
+        .getServer()
+        .getPluginManager()
+        .registerEvents(
+            new Listener() {
+              @EventHandler
+              public void protect(BlockSpreadEvent event) {
+                event.setCancelled(true);
+              }
+            },
+            fixture.plugin);
+    columnTask("plantEyeblossom", origin);
+    assertEquals(Material.AIR, origin.getBlock().getType());
+    origin.getWorld().unloadChunk(0, 0);
+    columnTask("plantEyeblossom", origin);
+    assertFalse(origin.getWorld().isChunkLoaded(0, 0));
+  }
+
+  @Test
+  void flowersCommitAfterTreesBeforeNextBand() throws Exception {
+    long seed = 42;
+    var bands = Terrain.gardenPlan(origin, 16, seed, 16);
+    var expected = new HashSet<Location>();
+    for (var band : bands) {
+      for (Location column : band.columns())
+        column.clone().add(0, -1, 0).getBlock().setType(Material.DIRT);
+      expected.addAll(band.flowers());
+    }
+    assertFalse(expected.isEmpty());
+    when(bridge.feature(anyString(), any(), anyDouble(), anyLong()))
+        .thenAnswer(
+            invocation -> {
+              Location patch = invocation.getArgument(1);
+              int band = (int) Math.hypot(patch.getBlockX(), patch.getBlockZ()) / 4;
+              for (Location flower : expected) {
+                int flowerBand = (int) Math.hypot(flower.getBlockX(), flower.getBlockZ()) / 4;
+                if (flowerBand < band)
+                  assertEquals(Material.CLOSED_EYEBLOSSOM, flower.getBlock().getType());
+                else assertEquals(Material.AIR, flower.getBlock().getType());
+              }
+              return Map.of();
+            });
+    var queue =
+        Terrain.class.getDeclaredMethod(
+            "queueGardenBand", Location.class, int.class, long.class, List.class, int.class);
+    queue.setAccessible(true);
+    queue.invoke(terrain, origin, 16, seed, bands, 0);
+    drain();
+    for (Location flower : expected)
+      assertEquals(Material.CLOSED_EYEBLOSSOM, flower.getBlock().getType());
   }
 
   @Test

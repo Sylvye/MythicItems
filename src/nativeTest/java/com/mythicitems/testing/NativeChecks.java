@@ -32,6 +32,10 @@ public final class NativeChecks extends JavaPlugin {
         .setExecutor(
             (sender, command, label, args) -> {
               try {
+                if (args.length == 2 && args[0].equals("gardenbenchmark")) {
+                  gardenBenchmark(args[1]);
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("selftest")) {
                   selftest(sender);
                   return true;
@@ -66,6 +70,87 @@ public final class NativeChecks extends JavaPlugin {
   }
 
   private final List<net.minecraft.server.level.ServerPlayer> fakes = new ArrayList<>();
+
+  void gardenBenchmark(String label) throws Exception {
+    require(
+        getServer().getOnlinePlayers().isEmpty(), "benchmark requires an empty isolated server");
+    require(label.matches("[a-z]+"), "benchmark label must contain lowercase letters only");
+    require(
+        !new java.io.File(getServer().getWorldContainer(), "mythic-benchmark-" + label).exists(),
+        "benchmark needs fresh terrain; use a new label");
+    World world =
+        new WorldCreator("mythic-benchmark-" + label)
+            .seed(42)
+            .generator(
+                new org.bukkit.generator.ChunkGenerator() {
+                  @Override
+                  public void generateNoise(
+                      org.bukkit.generator.WorldInfo info,
+                      Random random,
+                      int chunkX,
+                      int chunkZ,
+                      ChunkData data) {
+                    data.setRegion(0, 62, 0, 16, 63, 16, Material.STONE);
+                    data.setRegion(0, 63, 0, 16, 64, 16, Material.DIRT);
+                  }
+                })
+            .createWorld();
+    world.setTime(14000);
+    Object terrain = field(field(mythics, "abilities"), "terrain");
+    Deque<?> jobs = (Deque<?>) field(terrain, "jobs");
+    require(jobs.isEmpty(), "benchmark requires an empty terrain queue");
+    for (int radius : new int[] {48, 128}) {
+      Location origin = new Location(world, radius == 48 ? 0 : 512, 64, 0);
+      for (int x = origin.getBlockX() - radius - 18; x <= origin.getBlockX() + radius + 18; x += 16)
+        for (int z = -radius - 18; z <= radius + 18; z += 16) world.loadChunk(x >> 4, z >> 4);
+      int chunks = world.getLoadedChunks().length;
+      long start = System.nanoTime();
+      List<?> bands =
+          (List<?>)
+              call(
+                  terrain,
+                  "gardenPlan",
+                  new Class[] {Location.class, int.class, long.class, int.class},
+                  origin,
+                  radius,
+                  42L,
+                  16);
+      call(
+          terrain,
+          "queueGardenBand",
+          new Class[] {Location.class, int.class, long.class, List.class, int.class},
+          origin,
+          radius,
+          42L,
+          bands,
+          0);
+      long planned = System.nanoTime() - start;
+      int ticks = 0;
+      long work = 0, maximum = 0;
+      while (!jobs.isEmpty() && ticks < 100000) {
+        start = System.nanoTime();
+        call(terrain, "tick", new Class[] {});
+        long elapsed = System.nanoTime() - start;
+        work += elapsed;
+        maximum = Math.max(maximum, elapsed);
+        ticks++;
+      }
+      require(jobs.isEmpty(), "benchmark did not finish");
+      require(world.getLoadedChunks().length == chunks, "benchmark forced chunk loads");
+      getLogger()
+          .info(
+              String.format(
+                  Locale.ROOT,
+                  "GARDEN BENCHMARK %s radius=%d seed=42 density=16 ticks=%d plan-ms=%.3f"
+                      + " work-ms=%.3f max-tick-ms=%.3f",
+                  label,
+                  radius,
+                  ticks,
+                  planned / 1e6,
+                  work / 1e6,
+                  maximum / 1e6));
+    }
+  }
 
   private net.minecraft.server.level.ServerPlayer fake(
       String name, World world, double x, double y, double z) throws Exception {
@@ -220,6 +305,7 @@ public final class NativeChecks extends JavaPlugin {
       heartMainHand(second);
       blueSkullPhysics(p);
       chargeSkulls(p);
+      fixedSkullTiming(p);
       call(bridge, "tick", new Class[] {});
       packets(first);
       first.connection.send(
@@ -931,16 +1017,32 @@ public final class NativeChecks extends JavaPlugin {
     require(
         ((Deque<?>) field(terrain, "jobs")).isEmpty(),
         "expanded garden did not finish bounded jobs");
-    int outerMoss = 0, logs = 0;
+    int outerMoss = 0, logs = 0, flowers = 0;
     for (int x = -48; x <= 48; x++)
       for (int z = -48; z <= 48; z++) {
         var ground = world.getBlockAt(96 + x, 189, 96 + z);
+        Material flower = world.getBlockAt(96 + x, 190, 96 + z).getType();
+        if (flower == Material.OPEN_EYEBLOSSOM || flower == Material.CLOSED_EYEBLOSSOM) {
+          flowers++;
+          require(
+              flower.createBlockData().isSupported(world.getBlockAt(96 + x, 190, 96 + z)),
+              "native eyeblossom has invalid support");
+        }
         if (x * x + z * z > 32 * 32 && ground.getType() == Material.PALE_MOSS_BLOCK) outerMoss++;
         for (int y = 190; y <= 210; y++)
           if (world.getBlockAt(96 + x, y, 96 + z).getType() == Material.PALE_OAK_LOG) logs++;
       }
     require(outerMoss > 100, "expanded native moss coverage stayed near center: " + outerMoss);
     require(logs > 1000, "expanded garden did not produce a dense native forest: " + logs);
+    require(flowers > 0 && flowers < 200, "expanded garden missing sparse eyeblossoms: " + flowers);
+    require(
+        world.getBiome(96, 157, 96) == org.bukkit.block.Biome.PALE_GARDEN
+            && world.getBiome(96, 221, 96) == org.bukkit.block.Biome.PALE_GARDEN,
+        "native garden biome does not cover surface +/-32");
+    require(
+        world.getBiome(96, 152, 96) != org.bukkit.block.Biome.PALE_GARDEN
+            && world.getBiome(96, 224, 96) != org.bukkit.block.Biome.PALE_GARDEN,
+        "native garden biome extends beyond intended cells");
     require(
         chest.getType() == Material.CHEST && bedrock.getType() == Material.BEDROCK,
         "expanded garden replaced protected blocks");
@@ -950,7 +1052,9 @@ public final class NativeChecks extends JavaPlugin {
             "NATIVE PASS expanded-48-block-garden-native-moss-trees-loaded-only outer-moss="
                 + outerMoss
                 + " logs="
-                + logs);
+                + logs
+                + " eyeblossoms="
+                + flowers);
   }
 
   void guardianResume(Player p) throws Exception {
@@ -1427,7 +1531,14 @@ public final class NativeChecks extends JavaPlugin {
         (StateStore.Artifact)
             call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
     packets(fakes.get(1));
-    for (int i = 0; i < 60; i++) call(abilities, "tick", new Class[] {});
+    for (int i = 0; i < 19; i++) call(abilities, "tick", new Class[] {});
+    require(
+        ownedSkulls(p).isEmpty() && artifact.cooldowns.isEmpty(),
+        "skulls fired before the default one-second charge");
+    call(abilities, "tick", new Class[] {});
+    require(
+        ownedSkulls(p).size() == 15 && ownedSkulls(p).stream().allMatch(WitherSkull::isCharged),
+        "default charge did not fire fifteen blue skulls at tick twenty");
     require(
         soundCount(packets(fakes.get(1)), "minecraft:entity.wither.shoot") == 1,
         "skull firing feedback missing or duplicated nearby");
@@ -1506,6 +1617,68 @@ public final class NativeChecks extends JavaPlugin {
             >= 8,
         "charged undead summon count");
     getLogger().info("NATIVE PASS simultaneous-blue-cone-damage-and-summon-charge");
+  }
+
+  List<WitherSkull> ownedSkulls(Player p) {
+    return p.getWorld().getEntitiesByClass(WitherSkull.class).stream()
+        .filter(skull -> skull.getShooter() == p)
+        .toList();
+  }
+
+  void fixedSkullTiming(Player p) throws Exception {
+    Settings settings = (Settings) field(mythics, "settings");
+    var spec =
+        settings.specs(MythicType.BLAZING).stream()
+            .filter(s -> s.key().equals("charge"))
+            .findFirst()
+            .orElseThrow();
+    double previous = settings.value(MythicType.BLAZING, "charge");
+    Object abilities = field(mythics, "abilities");
+    var artifact =
+        (StateStore.Artifact)
+            call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
+    Long cooldown = artifact.cooldowns.remove("active");
+    try {
+      settings.set(MythicType.BLAZING, spec, 2.5);
+      begin(p, false);
+      Object charge = ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId());
+      for (int i = 0; i < 49; i++) call(abilities, "tick", new Class[] {});
+      require(ownedSkulls(p).isEmpty(), "custom skull charge fired early");
+      p.clearActiveItem();
+      call(abilities, "releaseCharge", new Class[] {Player.class, charge.getClass()}, p, charge);
+      require(
+          (boolean) field(charge, "suspended") && !artifact.cooldowns.containsKey("active"),
+          "partial custom charge fired on release");
+      for (int i = 0; i < 20; i++) call(abilities, "tick", new Class[] {});
+      require((double) field(charge, "work") == 24.5, "custom skull charge did not decay");
+      begin(p, false);
+      require(
+          ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId()) == charge,
+          "custom skull charge did not resume same identity");
+      for (int i = 0; i < 25; i++) call(abilities, "tick", new Class[] {});
+      require(ownedSkulls(p).isEmpty(), "resumed skull charge fired early");
+      call(abilities, "tick", new Class[] {});
+      require(
+          ownedSkulls(p).size() == 15 && ownedSkulls(p).stream().allMatch(WitherSkull::isCharged),
+          "resumed custom charge did not fire fifteen blue skulls");
+      ownedSkulls(p).forEach(Entity::remove);
+      artifact.cooldowns.remove("active");
+      begin(p, false);
+      charge = ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId());
+      set(charge, "work", 50d);
+      p.clearActiveItem();
+      call(abilities, "releaseCharge", new Class[] {Player.class, charge.getClass()}, p, charge);
+      require(
+          ownedSkulls(p).size() == 15 && ((Map<?, ?>) field(abilities, "charges")).isEmpty(),
+          "full custom charge failed to fire once on release");
+      getLogger().info("NATIVE PASS fixed-fifteen-blue-skulls-custom-charge-release-decay-resume");
+    } finally {
+      ownedSkulls(p).forEach(Entity::remove);
+      call(abilities, "cancelCharge", new Class[] {Player.class}, p);
+      settings.set(MythicType.BLAZING, spec, previous);
+      artifact.cooldowns.remove("active");
+      if (cooldown != null) artifact.cooldowns.put("active", cooldown);
+    }
   }
 
   void transfers(net.minecraft.server.level.ServerPlayer handle) throws Exception {

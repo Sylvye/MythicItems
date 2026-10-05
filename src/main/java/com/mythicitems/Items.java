@@ -177,10 +177,8 @@ public final class Items {
               "Undead flesh. Smite and sunlight threaten you.",
               "Your kills spread the curse. Hits inflict Wither.",
               "Hold use "
-                  + f(t, "charge-min")
-                  + "–"
                   + f(t, "charge")
-                  + "s: skull cone · "
+                  + "s: 15 blue skulls · "
                   + f(t, "cooldown")
                   + "s cooldown",
               "Sneak + hold use " + f(t, "summon-charge") + "s: undead legion",

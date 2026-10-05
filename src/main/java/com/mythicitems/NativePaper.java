@@ -630,13 +630,13 @@ final class NativePaper implements NativeBridge {
       final Map<net.minecraft.world.level.ChunkPos, net.minecraft.world.level.chunk.ProtoChunk>
           chunks = new HashMap<>();
       boolean incomplete;
+      final Map<Long, Integer> stagedTops = new HashMap<>();
 
       int height(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
         var live = level.getChunkIfLoaded(x >> 4, z >> 4);
         if (live == null) return level.getMinY();
         int top = live.getHeight(type, x & 15, z & 15);
-        for (var position : staged.keySet())
-          if (position.getX() == x && position.getZ() == z) top = Math.max(top, position.getY());
+        top = Math.max(top, stagedTops.getOrDefault(Terrain.columnKey(x, z), level.getMinY()));
         for (int y = Math.min(top, level.getMaxY()); y >= level.getMinY(); y--) {
           var position = new BlockPos(x, y, z);
           var state = staged.get(position);
@@ -751,6 +751,7 @@ final class NativePaper implements NativeBridge {
               && !staged.containsKey(upper)) write(upper, Blocks.AIR.defaultBlockState());
         }
         staged.put(pos.immutable(), state);
+        stagedTops.merge(Terrain.columnKey(pos.getX(), pos.getZ()), pos.getY(), Math::max);
         return true;
       }
 

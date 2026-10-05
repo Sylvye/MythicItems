@@ -3,11 +3,49 @@ package com.mythicitems;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Path;
+import java.util.Set;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 
 class SettingsTest {
   @TempDir Path folder;
+
+  @Test
+  void fixedSkullChargeMigratesOnceAndRemovesScalingControls() throws Exception {
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"),
+        "revision: 3\nblazing:\n  charge: 3\n  charge-min: 0.5\n  skulls: 2\n  skulls-max: 40\n");
+    var settings = new Settings(folder);
+    assertEquals(1, settings.value(MythicType.BLAZING, "charge"));
+    assertTrue(
+        settings.specs(MythicType.BLAZING).stream()
+            .noneMatch(s -> Set.of("charge-min", "skulls", "skulls-max").contains(s.key())));
+    var yaml =
+        org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+            folder.resolve("settings.yml").toFile());
+    assertEquals(4, yaml.getInt("revision"));
+    for (String key : Set.of("charge-min", "skulls", "skulls-max"))
+      assertFalse(yaml.isSet("blazing." + key));
+    var charge =
+        settings.specs(MythicType.BLAZING).stream()
+            .filter(s -> s.key().equals("charge"))
+            .findFirst()
+            .orElseThrow();
+    settings.set(MythicType.BLAZING, charge, 3);
+    settings.close();
+    var restored = new Settings(folder);
+    assertEquals(3, restored.value(MythicType.BLAZING, "charge"));
+    restored.close();
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"), "revision: 3\nblazing:\n  charge: 2.5\n");
+    var custom = new Settings(folder);
+    assertEquals(2.5, custom.value(MythicType.BLAZING, "charge"));
+    custom.close();
+    java.nio.file.Files.delete(folder.resolve("settings.yml"));
+    var fresh = new Settings(folder);
+    assertEquals(1, fresh.value(MythicType.BLAZING, "charge"));
+    fresh.close();
+  }
 
   @Test
   void rejectsInvalidInputAndPersistsExactValues() {

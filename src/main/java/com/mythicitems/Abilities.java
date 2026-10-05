@@ -269,11 +269,8 @@ public final class Abilities implements Listener {
       return;
     }
     if (c.type == MythicType.SCULK && blast(p, c)) cancelCharge(p);
-    else if (c.type == MythicType.BLAZING
-        && !c.summoning
-        && c.work >= v(c.type, "charge-min") * 20) {
-      fireSkulls(p, c, held);
-      cancelCharge(p);
+    else if (c.type == MythicType.BLAZING && !c.summoning && c.work >= chargeSeconds(c) * 20) {
+      finishFixedCharge(p, c, held);
     } else suspend(p);
   }
 
@@ -327,6 +324,7 @@ public final class Abilities implements Listener {
 
   private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
     if (c.activated) return;
+    if (c.type == MythicType.BLAZING && !c.summoning && c.work < chargeSeconds(c) * 20) return;
     if (c.type == MythicType.DIAL) {
       if (!dialReady(p, a)) return;
       long night = p.getWorld().getFullTime() / 24000;
@@ -349,19 +347,9 @@ public final class Abilities implements Listener {
   }
 
   private void fireSkulls(Player p, Charge c, StateStore.Artifact a) {
-    if (c.activated) return;
+    if (c.activated || c.work < chargeSeconds(c) * 20) return;
     c.activated = true;
-    double fraction =
-        Math.max(
-            0,
-            Math.min(
-                1,
-                (c.work / 20 - v(a.type, "charge-min"))
-                    / Math.max(.01, v(a.type, "charge") - v(a.type, "charge-min"))));
-    int minimum = settings.integer(a.type, "skulls"),
-        maximum = Math.max(minimum, settings.integer(a.type, "skulls-max"));
-    int count = minimum + (int) Math.round((maximum - minimum) * fraction);
-    boolean blue = c.work >= v(a.type, "charge") * 20;
+    int count = 15;
     cooldown(a, "active", v(a.type, "cooldown"));
     Vector forward = p.getEyeLocation().getDirection().normalize();
     Vector right = forward.clone().crossProduct(new Vector(0, 1, 0));
@@ -380,8 +368,8 @@ public final class Abilities implements Listener {
               .normalize();
       var skull = p.launchProjectile(WitherSkull.class, direction.clone().multiply(1.4));
       skull.setDirection(direction);
-      skull.setCharged(blue);
-      if (blue) plugin.nativeBridge.skullSpeed(skull, direction, v(a.type, "blue-skull-speed"));
+      skull.setCharged(true);
+      plugin.nativeBridge.skullSpeed(skull, direction, v(a.type, "blue-skull-speed"));
       skull
           .getPersistentDataContainer()
           .set(SKULL, PersistentDataType.STRING, p.getUniqueId().toString());
