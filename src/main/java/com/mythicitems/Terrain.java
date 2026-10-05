@@ -467,14 +467,14 @@ final class Terrain {
         && data instanceof org.bukkit.block.data.type.SculkShrieker shrieker)
       shrieker.setCanSummon(plugin.settings.on(MythicType.SCULK, "wardens"));
     spread(origin.getBlock(), location.getBlock(), data);
-    if (type == MythicType.SCULK && location.getBlock().getBlockData().equals(data))
+    if (location.getBlock().getBlockData().equals(data))
       for (int dy = -4; dy <= 8; dy += 4)
         if (loaded(world, location.getBlockX(), location.getBlockY() + dy, location.getBlockZ()))
           world.setBiome(
               location.getBlockX(),
               location.getBlockY() + dy,
               location.getBlockZ(),
-              Biome.DEEP_DARK);
+              type == MythicType.SCULK ? Biome.DEEP_DARK : Biome.PALE_GARDEN);
   }
 
   static boolean paleMoss(Material material) {

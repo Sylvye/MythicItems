@@ -102,6 +102,7 @@ public final class Settings {
         .05,
         false);
     n(MythicType.SCULK, "blast-rays", "Blast sonic wave rays", 16, 0, 48, 1, true);
+    n(MythicType.SCULK, "blast-pops", "Explosion sculk pop particles", 240, 0, 1200, 20, true);
     n(MythicType.DIAL, "speed", "Speed bonus fraction", .3, 0, 2, .05, false);
     n(MythicType.DIAL, "range", "Stare range", 24, 1, 128, 1, false);
     n(MythicType.DIAL, "resistance", "Pale garden resistance level", 1, 0, 10, 1, true);
@@ -121,7 +122,8 @@ public final class Settings {
     n(MythicType.DIAL, "conversion", "Garden conversion enabled", 1, 0, 1, 1, true);
     n(MythicType.DIAL, "charge", "Summon charge seconds", 2, .1, 30, .1, false);
     n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);
-
+    n(MythicType.DIAL, "summon-particles", "Summon announcement particles", 120, 0, 600, 20, true);
+    n(MythicType.DIAL, "summon-volume", "Summon announcement volume", 1, 0, 4, .1, false);
     n(MythicType.SPYGLASS, "stare", "Stare seconds", 3, .1, 60, .5, false);
     n(MythicType.SPYGLASS, "range", "Stare range", 64, 1, 128, 1, false);
     n(MythicType.SPYGLASS, "freeze", "Crystallization seconds", 5, .1, 60, .5, false);
@@ -169,6 +171,7 @@ public final class Settings {
     yaml = YamlConfiguration.loadConfiguration(file.toFile());
     yaml.set("dial.poison-level", null);
     yaml.set("dial.poison-time", null);
+    yaml.set("dial.decorations", null);
     if (yaml.getInt("revision", 1) < 2) {
       yaml.set("totem.recharge", 1);
       if (yaml.isSet("totem.absorption"))

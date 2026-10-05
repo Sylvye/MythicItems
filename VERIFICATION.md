@@ -1,6 +1,8 @@
-# Verification record — MythicItems 1.2.2
+# Verification record — MythicItems 1.2.3
 
 Checked on 2026-10-05 with Java 25 and Paper 26.2 build 129. Existing server worlds were not opened or changed.
+
+Merge validation on 2026-10-05: the build stopped because the local ConfigurableCrafts dependency lacks `consumeOwnedAllowance(String, OwnedRecipe, UUID)`, which the current grant command requires. The test totals and native acceptance results below are historical records; the combined changes have not yet passed validation.
 
 ## Automated tests
 
@@ -26,6 +28,8 @@ Revision checks prove sculk applies only native feature output, removal recovery
 Six new checks cover stacking Creaking health loss, the precise 60-second inactivity deadline and reset on each hit, reload/offline-expiry restoration, the one-HP capacity floor, preservation of unrelated health modifiers, ordinary damage not delaying recovery, and rejection of natural Creaking, cancelled, or zero-damage hits. Successful summoned hits apply no poison; restoring capacity does not heal existing damage.
 
 Seven sculk checks cover sparse soul particles within the selected radius, the outward sonic wave's progression and termination, radius calculation from the original bank with remaining-XP clamping, passive/hostile damage with owner/pet/team/radius exclusions, rejection of imaginary vein support, placement after support commits, and cleanup of previously floating veins. MockBukkit's existing `MultipleFacingDataMock` supplies the missing sculk-vein interface for these fixtures; native checks validate real Minecraft block shapes separately.
+
+New 1.2.3 regression checks cover the configurable 240-pop explosion, garden placement with moss committed before vegetation, nighttime melee-Wither boundaries, owned recipe removal/restoration with edited ingredients, permanent exhaustion across restart, timed-limit expiry, disabled recipes staying disabled, and undiscovery/restoration. Cached craft events still pass through allowance validation after recipe unregistration.
 
 Retained checks cover rapid clicks, two concurrent editors, unchanged recipe registration during preview updates, custom-setting migration, charge preservation during editing, guardian-only damage interruption, two-second decay/resumption, original-bank retention and spend clamping, Darkness rejection, child right-click routing, primary-overworld daily recharge and restart persistence, offline infection counts/lineage migration, Health Boost and logout cleanup, removal invalidation/reset/cascade, creative ground-copy rejection, confirmed drops, failed pickup delivery, and ItemLock recovery validation immediately before spawning.
 
@@ -53,7 +57,10 @@ Passed checks:
 
 - All three installed configured features produce staged changes: `minecraft:sculk_patch_deep_dark`, `minecraft:pale_moss_patch`, and `minecraft:pale_garden_vegetation`. Vegetation output includes pale oak logs, and the full Dial pipeline creates new trees after converting the surface. Staging leaves actual blocks untouched, preserves chest/bedrock fixtures, and does not load chunks. Feature-only batched sculk conversion produces decorations; generated shriekers can summon Wardens by default.
 - Generated sculk veins retain only faces supported by actual Minecraft collision/support shapes. An existing floating vein fixture is removed; valid native veins remain. Cleanup does not load distant chunks.
-- Charging emits `minecraft:sculk_soul` packets within the blast radius; release emits the outward `minecraft:sonic_boom` wave. The blast damages a passive cow and hostile zombie, spares its owner, and does not hit an entity beyond the displayed radius.
+- Charging emits `minecraft:sculk_soul` packets within the blast radius; release emits the outward `minecraft:sonic_boom` wave plus a dense `minecraft:sculk_charge_pop` burst. The blast damages a passive cow and hostile zombie, spares its owner, and does not hit an entity beyond the displayed radius.
+- Exhausted mythic recipes are absent from the native server registry and return after recovery resets their allowance.
+- Blazing melee hits inflict Wither at night and do not inflict it in daylight.
+- A full Dial charge emits the creaking-heart spawn sound and pale-oak leaf particles. Repeated summon updates emit one activation sound per Creaking, rather than one on every update.
 - Held duplicate item entities are rejected. Native cancelled drops retain inventory/custody; successful drops commit after the entity exists. Dropped items glow and send color-team packets while the player's existing scoreboard team remains intact.
 - `/mythics recover <item>` removes held online copies. Real compressed offline player-data fixtures are cleaned in both `.dat` and `.dat_old`: inventory, ender chest, bundle, and shulker contents lose only the selected mythic. XP and unrelated metadata/items are preserved. Online bundle/shulker copies and a loaded chest copy are also removed.
 - Guardian helpers send two entity-add packets, remain absent from the physical world, and send removal packets on cleanup. The charged attack hits a wild cow, mines an oak-plank fixture, and stops on damage.

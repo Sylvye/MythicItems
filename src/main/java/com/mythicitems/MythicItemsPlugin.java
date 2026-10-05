@@ -78,6 +78,10 @@ public class MythicItemsPlugin extends JavaPlugin {
                     return items.preview(t);
                   }
 
+                  public boolean available() {
+                    return !store.crafted.contains(t);
+                  }
+
                   public String failure(Player player) {
                     return !settings.on(t, "enabled")
                         ? "This mythic is disabled."
@@ -118,6 +122,7 @@ public class MythicItemsPlugin extends JavaPlugin {
                           SoundCategory.MASTER,
                           1,
                           1);
+                    crafts.registry().refreshAvailability();
                   }
                 });
       }
@@ -191,6 +196,7 @@ public class MythicItemsPlugin extends JavaPlugin {
     store.crafted.remove(type);
     store.pendingAllowanceResets.remove(type);
     store.save();
+    crafts.registry().refreshAvailability();
   }
 
   public StateStore states() {

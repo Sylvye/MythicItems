@@ -346,6 +346,21 @@ public final class Abilities implements Listener {
     p.clearActiveItem();
   }
 
+  private void announceGarden(Player player) {
+    dialParticles(player, true);
+    Location origin = player.getLocation().add(0, 1, 0);
+    World world = player.getWorld();
+    float volume = (float) v(MythicType.DIAL, "summon-volume");
+    world.playSound(
+        origin, "minecraft:block.creaking_heart.spawn", SoundCategory.PLAYERS, volume, 1);
+    world.playSound(
+        origin, "minecraft:entity.creaking.activate", SoundCategory.PLAYERS, volume, .7f);
+    world.playSound(origin, "minecraft:block.beacon.activate", SoundCategory.PLAYERS, volume, .6f);
+    int count = settings.integer(MythicType.DIAL, "summon-particles");
+    world.spawnParticle(Particle.PALE_OAK_LEAVES, origin, count, 4, 1.5, 4, .02);
+    world.spawnParticle(Particle.WHITE_SMOKE, origin, count / 3, 3, .5, 3, .03);
+  }
+
   private void fireSkulls(Player p, Charge c, StateStore.Artifact a) {
     if (c.activated || c.work < chargeSeconds(c) * 20) return;
     c.activated = true;
@@ -537,13 +552,6 @@ public final class Abilities implements Listener {
               0,
               new Particle.DustOptions(Color.fromRGB(190, 200, 177), activation ? 1.5f : 1f));
     }
-  }
-
-  private void announceGarden(Player player) {
-    dialParticles(player, true);
-    World world = player.getWorld();
-    world.playSound(player.getLocation(), "minecraft:entity.creaking.activate", 2, .7f);
-    world.playSound(player.getLocation(), "minecraft:block.beacon.activate", 2, .6f);
   }
 
   void tick() {
@@ -1159,6 +1167,7 @@ public final class Abilities implements Listener {
             .add(source.getUniqueId());
       if (e.getDamager() instanceof Player
           && passive(source, MythicType.BLAZING)
+          && isNight(source.getWorld())
           && settings.on(MythicType.BLAZING, "wither-level"))
         target.addPotionEffect(
             new PotionEffect(
@@ -1180,6 +1189,10 @@ public final class Abilities implements Listener {
         && e.getDamager() instanceof Creaking
         && e.getEntity() instanceof LivingEntity target
         && e.getFinalDamage() > 0) creakingDrain.hit(target);
+  }
+
+  static boolean isNight(World world) {
+    return world.getTime() >= 13000 && world.getTime() < 23000;
   }
 
   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

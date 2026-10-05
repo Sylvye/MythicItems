@@ -300,6 +300,7 @@ public final class NativeChecks extends JavaPlugin {
           "recover kept online item");
       purge(MythicType.GUARDIAN);
       grant(p, MythicType.BLAZING);
+      nightWither(p);
       infect(victim);
       heartMainHand(first);
       heartMainHand(second);
@@ -382,14 +383,37 @@ public final class NativeChecks extends JavaPlugin {
       dialFeedback(first);
       gaze(p);
       getLogger().info("NATIVE PASS creaking-owner-gaze-filter");
-      call(
-          field(field(mythics, "abilities"), "summons"),
-          "spawn",
-          new Class[] {Player.class, boolean.class, int.class, double.class},
-          p,
-          true,
-          8,
-          0.0);
+      world.setTime(18000);
+      packets(first);
+      begin(p, true);
+      for (int i = 0; i < 40; i++) call(field(mythics, "abilities"), "tick", new Class[] {});
+      var dialPackets = packets(first);
+      require(
+          dialPackets.stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                          && sound
+                              .getSound()
+                              .value()
+                              .location()
+                              .toString()
+                              .equals("minecraft:block.creaking_heart.spawn")),
+          "missing Dial announcement sound");
+      require(
+          dialPackets.stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                  particle
+                          && particle.getParticle().getType()
+                              == net.minecraft.core.particles.ParticleTypes.PALE_OAK_LEAVES),
+          "missing Dial announcement particles");
+      getLogger().info("NATIVE PASS dial-charge-announcement-sound-and-particles");
       int invulnerable = 0;
       for (Creaking c : world.getEntitiesByClass(Creaking.class))
         if (c.getPersistentDataContainer().has(new NamespacedKey("mythicitems", "summoner"))) {
@@ -399,6 +423,31 @@ public final class NativeChecks extends JavaPlugin {
         }
       require(invulnerable == 8, "creaking count");
       getLogger().info("NATIVE PASS invulnerable-spread-creakings");
+      Object summoned = field(field(mythics, "abilities"), "summons");
+      call(
+          summoned,
+          "assist",
+          new Class[] {Player.class, org.bukkit.entity.LivingEntity.class},
+          p,
+          victim);
+      packets(first);
+      for (int i = 0; i < 10; i++) call(summoned, "tick", new Class[] {});
+      var watches =
+          packets(first).stream()
+              .filter(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                          && sound
+                              .getSound()
+                              .value()
+                              .location()
+                              .toString()
+                              .equals("minecraft:entity.creaking.activate"))
+              .count();
+      require(watches == 8, "creaking activation repeats while already active: " + watches);
+      getLogger().info("NATIVE PASS creaking-activation-sound-once-per-summon");
       purge(MythicType.DIAL);
       grant(p, MythicType.TOTEM);
       packets(second);
@@ -1495,8 +1544,9 @@ public final class NativeChecks extends JavaPlugin {
       call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
       owner.clearActiveItem();
       for (int i = 0; i < 8; i++) call(abilities, "tick", new Class[] {});
+      var release = packets(first);
       long sonic =
-          packets(first).stream()
+          release.stream()
               .filter(
                   packet ->
                       packet
@@ -1507,6 +1557,18 @@ public final class NativeChecks extends JavaPlugin {
                               == net.minecraft.core.particles.ParticleTypes.SONIC_BOOM)
               .count();
       require(sonic > 16, "missing outward sonic_boom wave packets");
+      long pops =
+          release.stream()
+              .filter(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                  particle
+                          && particle.getParticle().getType()
+                              == net.minecraft.core.particles.ParticleTypes.SCULK_CHARGE_POP)
+              .count();
+      require(pops >= 100, "missing dense sculk_charge_pop explosion: " + pops);
       require(cow.isDead() || cow.getHealth() < before, "sculk blast excluded passive cow");
       require(
           zombie.isDead() || zombie.getHealth() < zombieBefore,
@@ -1783,6 +1845,12 @@ public final class NativeChecks extends JavaPlugin {
     artifact.holder = offline;
     mythics.states().crafted.add(MythicType.SCULK);
     mythics.states().save();
+    var crafts =
+        (com.bountysmp.configurablecrafts.ConfigurableCraftsPlugin)
+            getServer().getPluginManager().getPlugin("ConfigurableCrafts");
+    crafts.registry().refreshAvailability();
+    var recipeKey = crafts.registry().byId("mythic_sculk").managedKey(crafts);
+    require(getServer().getRecipe(recipeKey) == null, "exhausted mythic recipe still registered");
     var server = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer();
     var ops =
         net.minecraft.resources.RegistryOps.create(
@@ -1852,6 +1920,8 @@ public final class NativeChecks extends JavaPlugin {
       net.minecraft.nbt.NbtIo.writeCompressed(root, file);
       net.minecraft.nbt.NbtIo.writeCompressed(root, backup);
       recover(MythicType.SCULK);
+      require(getServer().getRecipe(recipeKey) != null, "recovery did not restore mythic recipe");
+      getLogger().info("NATIVE PASS exhausted-recipe-removal-and-recovery-restoration");
       for (var path : List.of(file, backup)) {
         var cleaned =
             net.minecraft.nbt.NbtIo.readCompressed(
@@ -2042,7 +2112,7 @@ public final class NativeChecks extends JavaPlugin {
     require(veins > 0, "support validation removed all native veins");
     require(chunks == world.getLoadedChunks().length, "vein cleanup loaded distant chunks");
     getLogger().info("NATIVE PASS sculk-veins-retain-only-real-supported-faces");
-    // Exercise the complete Dial pipeline after its surface conversion, not just the adapter.
+    // Exercise the complete feature-only Dial pipeline, not just the adapter.
     for (int x = -16; x <= 16; x++)
       for (int z = -16; z <= 16; z++) {
         Location ground = origin.clone().add(x, -1, z);
@@ -2058,13 +2128,49 @@ public final class NativeChecks extends JavaPlugin {
       for (int z = -12; z <= 12; z++)
         for (int dy = 0; dy <= 16; dy++)
           trees |= origin.clone().add(x, dy, z).getBlock().getType() == Material.PALE_OAK_LOG;
-    require(trees, "Dial vegetation pipeline produced no trees after surface conversion");
+    require(trees, "Dial vegetation pipeline produced no feature trees");
     require(
         chest.getBlock().getType() == Material.CHEST
             && bedrock.getBlock().getType() == Material.BEDROCK,
         "garden replaced protected blocks");
     require(chunks == world.getLoadedChunks().length, "garden forced chunk load");
-    getLogger().info("NATIVE PASS dial-feature-trees-after-surface-conversion");
+    getLogger().info("NATIVE PASS dial-native-moss-and-trees-without-manual-conversion");
+  }
+
+  void nightWither(Player owner) throws Exception {
+    Cow target = owner.getWorld().spawn(owner.getLocation().add(2, 0, 0), Cow.class);
+    long before = owner.getWorld().getFullTime();
+    try {
+      var hit =
+          new org.bukkit.event.entity.EntityDamageByEntityEvent(
+              owner,
+              target,
+              org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK,
+              1);
+      Object abilities = field(mythics, "abilities");
+      owner.getWorld().setTime(6000);
+      call(
+          abilities,
+          "attacked",
+          new Class[] {org.bukkit.event.entity.EntityDamageByEntityEvent.class},
+          hit);
+      require(
+          !target.hasPotionEffect(org.bukkit.potion.PotionEffectType.WITHER),
+          "daytime Wither applied");
+      owner.getWorld().setTime(18000);
+      call(
+          abilities,
+          "attacked",
+          new Class[] {org.bukkit.event.entity.EntityDamageByEntityEvent.class},
+          hit);
+      require(
+          target.hasPotionEffect(org.bukkit.potion.PotionEffectType.WITHER),
+          "nighttime Wither missing");
+      getLogger().info("NATIVE PASS blazing-wither-night-only");
+    } finally {
+      target.remove();
+      owner.getWorld().setFullTime(before);
+    }
   }
 
   void summons(Player p) throws Exception {

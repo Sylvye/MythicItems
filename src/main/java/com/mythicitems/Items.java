@@ -175,7 +175,7 @@ public final class Items {
       case BLAZING ->
           List.of(
               "Undead flesh. Smite and sunlight threaten you.",
-              "Your kills spread the curse. Hits inflict Wither.",
+              "Your kills spread the curse. Nighttime hits inflict Wither.",
               "Hold use "
                   + f(t, "charge")
                   + "s: 15 blue skulls · "

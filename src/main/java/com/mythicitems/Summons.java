@@ -144,7 +144,8 @@ final class Summons {
               : null;
       if (target != null) {
         mob.setTarget(target);
-        if (mob instanceof Creaking c && target instanceof Player victim) c.activate(victim);
+        if (mob instanceof Creaking c && target instanceof Player victim && !c.isActive())
+          c.activate(victim);
         if (mob instanceof Creaking
             && mob.getLocation().distanceSquared(target.getLocation()) > 16) {
           double angle = formationAngle(mob);

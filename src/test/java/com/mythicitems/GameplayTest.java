@@ -486,12 +486,55 @@ class GameplayTest {
     var listener = craftListener();
     var first = craftEvent(true);
     listener.onOwnedCraft(first);
+    assertNull(
+        Bukkit.getRecipe(plugin.crafts.registry().byId("mythic_totem").managedKey(plugin.crafts)));
     player = server.addPlayer();
     var second = craftEvent(true);
     listener.onOwnedCraft(second);
     assertNull(plugin.protection.carried(player));
     for (var s : second.getInventory().getMatrix()) assertEquals(4, s.getAmount());
     assertEquals(1, plugin.store.artifacts.size());
+  }
+
+  @Test
+  void removalRestoresExhaustedOwnedRecipeWithoutLosingEdits() {
+    var edited = plugin.crafts.registry().byId("mythic_guardian").copy();
+    edited.setIngredient(
+        0,
+        com.bountysmp.configurablecrafts.model.IngredientSpec.fromSample(
+            new ItemStack(Material.DIAMOND)));
+    plugin.crafts.registry().upsert(edited);
+    plugin.store.crafted.add(MythicType.GUARDIAN);
+    plugin.crafts.registry().refreshAvailability();
+    assertNull(Bukkit.getRecipe(edited.managedKey(plugin.crafts)));
+    assertTrue(plugin.crafts.registry().byId(edited.id()).enabled());
+    plugin.resetAllowance(MythicType.GUARDIAN);
+    assertNotNull(Bukkit.getRecipe(edited.managedKey(plugin.crafts)));
+    assertEquals(
+        Material.DIAMOND,
+        plugin.crafts.registry().byId(edited.id()).ingredient(0).sample().getType());
+  }
+
+  @Test
+  void blazingMeleeWitherOnlyAppliesAtNight() {
+    plugin.protection.bind(player, grant(MythicType.BLAZING));
+    var victim =
+        player.getWorld().spawn(player.getLocation().add(2, 0, 0), org.bukkit.entity.Zombie.class);
+    var hit = org.mockito.Mockito.mock(EntityDamageByEntityEvent.class);
+    org.mockito.Mockito.when(hit.getDamager()).thenReturn(player);
+    org.mockito.Mockito.when(hit.getEntity()).thenReturn(victim);
+    org.mockito.Mockito.when(hit.getFinalDamage()).thenReturn(2.0);
+    for (long time : new long[] {0, 12999, 23000, 23999}) {
+      player.getWorld().setTime(time);
+      plugin.abilities.attacked(hit);
+      assertFalse(victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.WITHER));
+    }
+    for (long time : new long[] {13000, 18000, 22999}) {
+      player.getWorld().setTime(time);
+      plugin.abilities.attacked(hit);
+      assertTrue(victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.WITHER));
+      victim.removePotionEffect(org.bukkit.potion.PotionEffectType.WITHER);
+    }
   }
 
   @Test

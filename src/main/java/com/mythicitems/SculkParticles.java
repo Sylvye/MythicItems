@@ -45,6 +45,20 @@ final class SculkParticles {
 
   void explosion(Location origin, double radius) {
     origin.getWorld().spawnParticle(Particle.SONIC_BOOM, origin, 1, 0, 0, 0, 0);
+    var random = java.util.concurrent.ThreadLocalRandom.current();
+    for (int i = 0; i < settings.integer(MythicType.SCULK, "blast-pops"); i++) {
+      double y = random.nextDouble(-1, 1), angle = random.nextDouble(Math.PI * 2);
+      double distance = Math.cbrt(random.nextDouble()) * radius, horizontal = Math.sqrt(1 - y * y);
+      Location point =
+          origin
+              .clone()
+              .add(
+                  Math.cos(angle) * horizontal * distance,
+                  y * distance,
+                  Math.sin(angle) * horizontal * distance);
+      if (visible(point) && !point.getBlock().getType().isSolid())
+        point.getWorld().spawnParticle(Particle.SCULK_CHARGE_POP, point, 1, 0, 0, 0, .04);
+    }
     int rays = settings.integer(MythicType.SCULK, "blast-rays");
     if (radius > 0 && rays > 0) waves.add(new Wave(origin, radius, rays));
   }

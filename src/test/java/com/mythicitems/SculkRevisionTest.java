@@ -75,6 +75,30 @@ class SculkRevisionTest {
     assertTrue(world.getSpawnedParticles().isEmpty());
   }
 
+  @Test
+  void explosionAddsDenseSculkPopsWithinTheRadius() {
+    plugin.abilities.sculkParticles.explosion(origin, 9);
+    var pops =
+        world.getSpawnedParticles().stream()
+            .filter(p -> p.particle() == Particle.SCULK_CHARGE_POP)
+            .toList();
+    assertEquals(240, pops.size());
+    for (var pop : pops)
+      assertTrue(
+          new Location(world, pop.x(), pop.y(), pop.z()).distanceSquared(origin) <= 81.000001);
+    world.clearSpawnedParticles();
+    var spec =
+        plugin.settings.specs(MythicType.SCULK).stream()
+            .filter(s -> s.key().equals("blast-pops"))
+            .findFirst()
+            .orElseThrow();
+    plugin.settings.set(MythicType.SCULK, spec, 0);
+    plugin.abilities.sculkParticles.explosion(origin, 9);
+    assertTrue(
+        world.getSpawnedParticles().stream()
+            .noneMatch(p -> p.particle() == Particle.SCULK_CHARGE_POP));
+  }
+
   private Object charge(StateStore.Artifact artifact, double work) throws Exception {
     plugin.abilities.use(
         new PlayerInteractEvent(
@@ -187,5 +211,37 @@ class SculkRevisionTest {
     assertEquals(Material.AIR, floating.getBlock().getType());
     assertEquals(
         Set.of(BlockFace.DOWN), ((MultipleFacing) anchored.getBlock().getBlockData()).getFaces());
+  }
+
+  @Test
+  void gardenCommitsMossBeforeTreesAndPreservesSurface() {
+    var moss = origin.clone().add(0, -1, 0);
+    var tree = origin.clone().add(0, 0, 0);
+    var untouched = origin.clone().add(2, -1, 0);
+    var oldLog = origin.clone().add(2, 0, 0);
+    moss.getBlock().setType(Material.DIRT);
+    untouched.getBlock().setType(Material.GRASS_BLOCK);
+    oldLog.getBlock().setType(Material.OAK_LOG);
+    var keys = new ArrayList<String>();
+    plugin.nativeBridge =
+        new NativeBridge() {
+          public Map<Location, org.bukkit.block.data.BlockData> feature(
+              String key, Location point, double radius, long seed) {
+            keys.add(key);
+            if (key.equals("minecraft:pale_moss_patch"))
+              return Map.of(moss, Material.PALE_MOSS_BLOCK.createBlockData());
+            assertEquals(Material.PALE_MOSS_BLOCK, moss.getBlock().getType());
+            assertEquals("minecraft:pale_garden_vegetation", key);
+            return Map.of(tree, Material.PALE_OAK_LOG.createBlockData());
+          }
+        };
+    plugin.abilities.terrain.garden(origin, 3);
+    for (int i = 0; i < 100; i++) plugin.abilities.terrain.tick();
+    assertTrue(keys.contains("minecraft:pale_moss_patch"));
+    assertTrue(keys.contains("minecraft:pale_garden_vegetation"));
+    assertEquals(Material.PALE_OAK_LOG, tree.getBlock().getType());
+    assertEquals(Material.GRASS_BLOCK, untouched.getBlock().getType());
+    assertEquals(Material.PALE_OAK_LOG, oldLog.getBlock().getType());
+    assertEquals(org.bukkit.block.Biome.PALE_GARDEN, tree.getBlock().getBiome());
   }
 }
