@@ -110,4 +110,29 @@ class SettingsTest {
     assertEquals(128, restored.value(MythicType.DIAL, "radius"));
     restored.close();
   }
+
+  @Test
+  void treeDensityDefaultsValidatesAndPersistsWithoutChangingExistingValues() {
+    var settings = new Settings(folder);
+    var density =
+        settings.specs(MythicType.DIAL).stream()
+            .filter(s -> s.key().equals("tree-density"))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(16, settings.value(MythicType.DIAL, "tree-density"));
+    assertEquals(1, density.step());
+    assertThrows(IllegalArgumentException.class, () -> settings.set(MythicType.DIAL, density, -1));
+    assertThrows(IllegalArgumentException.class, () -> settings.set(MythicType.DIAL, density, 65));
+    assertThrows(IllegalArgumentException.class, () -> settings.set(MythicType.DIAL, density, 1.5));
+    settings.set(MythicType.DIAL, density, 0);
+    settings.close();
+    var restored = new Settings(folder);
+    assertEquals(0, restored.value(MythicType.DIAL, "tree-density"));
+    assertEquals(48, restored.value(MythicType.DIAL, "radius"));
+    restored.set(MythicType.DIAL, density, 64);
+    restored.close();
+    var maximum = new Settings(folder);
+    assertEquals(64, maximum.value(MythicType.DIAL, "tree-density"));
+    maximum.close();
+  }
 }

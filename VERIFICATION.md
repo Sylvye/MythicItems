@@ -8,10 +8,12 @@ Checked on 2026-10-05 with Java 25 and Paper 26.2 build 129. Existing server wor
 
 | Project | Tests | Failures | Skipped |
 |---|---:|---:|---:|
-| MythicItems | 106 | 0 | 0 |
+| MythicItems | 117 | 0 | 0 |
 | ConfigurableCrafts | 104 | 0 | 0 |
 | ItemLock | 17 | 0 | 0 |
-| Total | 227 | 0 | 0 |
+| Total | 238 | 0 | 0 |
+
+Eleven garden checks cover seeded outward bands, shuffled column order, scattered unique feature positions, area-scaled tree density, zero density, configuration validation/persistence, loaded-area accounting, feature commit sequencing, hanging moss preserving logs, stale-write rejection, chunks unloading after staging, whole-tree boundary rejection, protection cancellation, queue purge, and preservation of log axes and leaf properties. Test classes run in separate JVM workers so large MockBukkit terrain fixtures do not accumulate across classes.
 
 Thirty-one additional checks cover both hearts preserving main-hand food, shields, placement, block access, and entity interactions; ItemLock rejection of ordinary/glow frame, armor stand, Allay, and shelf deposits; explicit item denial; same-identity charge decay/resumption and mode matching; Guardian stop/switch event ordering and deferred release; active-beam cancellation; zero/default/custom knockback without changing Sculk; stale damage rejection; native-only moss with expanded feature coverage; moss commits preceding tree generation; successful-only Dial feedback; charge cleanup on death, logout, and lost custody; and one-time defaults migration plus speed/radius validation and persistence.
 
@@ -36,7 +38,8 @@ Passed checks:
 - Native Guardian charging decays by half after 20 switched ticks, resumes the same charge, and requires the remaining 45 charging ticks to fire. Switching once the beam starts cancels it. Real targets receive zero, 0.15, or custom knockback with proportional lift and no extra vanilla damage impulse.
 - Actual main-hand use packets start food consumption and shield blocking for both bound heart types without starting a heart charge. Specialized ItemLock deposit routes are also covered by the integration tests above.
 - Blue skulls maintain configured air speed over twelve native ticks at 0.1, 1.4, and 5 blocks/tick; displacement matches speed. Bundled spawn packets include the custom acceleration for client prediction. Native explosions destroy terrain when enabled, preserve it when disabled, and respect cancellation by another listener.
-- A full radius-48 native garden produces moss beyond 32 blocks and native pale trees, preserves chest/bedrock fixtures, and loads no additional chunks. Trees generate after native moss writes commit. The queue completes through the bounded terrain tick worker.
+- A full radius-48 native garden produces 3,802 pale oak log blocks and 1,488 moss blocks beyond 32 blocks at default density 16, preserves chest/bedrock fixtures, and loads no additional chunks. Each outward band commits moss before trees, and each feature completes before staging the next. The queue completes through the bounded terrain tick worker.
+- Across 24 native vegetation seeds, all four basal trunk columns retain their first three blocks (logs or a native Creaking Heart), with intact canopies. Staging leaves actual terrain untouched. A vegetation attempt at an actual loaded-area edge returns no clipped tree and loads no adjacent chunk. Staged state/fluid predicates and height queries use staged blocks; decorative moss cannot overwrite logs.
 - Dial charging and activation produce particle packets; successful activation emits exactly one Creaking and one beacon sound packet. Rejected repeat use emits no activation sound.
 
 - All three installed configured features produce staged changes: `minecraft:sculk_patch_deep_dark`, `minecraft:pale_moss_patch`, and `minecraft:pale_garden_vegetation`. Vegetation output includes pale oak logs, and the full Dial pipeline creates new trees after converting the surface. Staging leaves actual blocks untouched, preserves chest/bedrock fixtures, and does not load chunks. Feature-only batched sculk conversion produces decorations; generated shriekers cannot summon Wardens.
@@ -51,7 +54,7 @@ Passed checks:
 - Cursed damage packets are replaced by zombie-hurt sound plus hurt-animation feedback; the ordinary player damage trigger is absent. Death triggers are replaced by zombie-death packets.
 - Totem revival applies Health Boost V, maximum health 40, and no new absorption effect; removal recovery cleans it up.
 
-These checks exercise the actual adapter, native feature placement, saved player data, entity behavior, and packet paths. Capturing replacement sound/render packets is distinct from hearing or viewing them in a graphical client. Native acceptance logs are retained in `test-server/revision-1.2.2-native-check.log`.
+These checks exercise the actual adapter, native feature placement, saved player data, entity behavior, and packet paths. Capturing replacement sound/render packets is distinct from hearing or viewing them in a graphical client. Native acceptance logs are retained in `test-server/revision-1.2.2-native-check.log`; the extended outward-generation and tree-integrity run is in `test-server/pale-garden-native-check.log`.
 
 Reproduce with `bash gradlew nativeChecksJar` or `gradlew.bat nativeChecksJar`, installing its test-only JAR alongside the production JARs in the isolated server, then running `nativechecks selftest` with no connected players. `tools/run_test_server.py` uses `JAVA_HOME` (or Java from PATH) and an isolated `test-server/paper-26.2-129.jar`; its console command queue is `test-server/commands.txt`. This helper creates fixture terrain and deliberately removes test artifacts; it must never be installed on the live server.
 
@@ -64,6 +67,7 @@ Reproduce with `bash gradlew nativeChecksJar` or `gradlew.bat nativeChecksJar`, 
 A graphical Minecraft 26.2 client was unavailable. The available headless client library does not support the 26.2 protocol. These checks remain separate from the passed automated/native checks:
 
 - Pack loading/rendering, glint, animation, all clock/totem states, replacement child texture, native zoom, beam appearance, visible colored outlines, and audible sound replacement without overlapping player sounds.
+- Pale Garden outward animation, canopy appearance, and perceived forest density at default/custom settings.
 - Charge-particle density and sonic-wave appearance as seen in a graphical client; emission, positions, and particle types are checked automatically and on Paper.
 - Real mouse/key release and switching, multiplayer charge/cooldown presentation, rapid menu interaction over the network, repeated skull hits, summon navigation/gaze behavior, and dawn cleanup during actual sleep.
 - End-to-end crafting/pickup/death/respawn and creative inventory actions, chunk-boundary recovery and old-copy removal after removal/recraft, potion delivery routes, protection-plugin compatibility, and terrain appearance around varied terrain/structures.

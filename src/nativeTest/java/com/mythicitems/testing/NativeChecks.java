@@ -162,6 +162,7 @@ public final class NativeChecks extends JavaPlugin {
       Player p = first.getBukkitEntity(), victim = second.getBukkitEntity();
       offlineRemoval();
       features(p);
+      paleTreeIntegrity(p);
       expandedGarden(p);
       getLogger().info("NATIVE PASS feature-staging-and-decorations");
       creakingHealth(p, victim);
@@ -412,6 +413,89 @@ public final class NativeChecks extends JavaPlugin {
     require(p.hasActiveItem(), "native charge input did not start use");
   }
 
+  void paleTreeIntegrity(Player p) throws Exception {
+    World world = p.getWorld();
+    Location origin = new Location(world, -96, 190, -96);
+    for (int x = -8; x <= -4; x++) for (int z = -8; z <= -4; z++) world.loadChunk(x, z);
+    for (int x = -18; x <= 18; x++)
+      for (int z = -18; z <= 18; z++) {
+        world.getBlockAt(-96 + x, 189, -96 + z).setType(Material.DIRT, false);
+        for (int y = 190; y <= 225; y++)
+          world.getBlockAt(-96 + x, y, -96 + z).setType(Material.AIR, false);
+      }
+    int chunks = world.getLoadedChunks().length;
+    Object bridge = field(mythics, "nativeBridge");
+    for (long seed = 0; seed < 24; seed++) {
+      Map<Location, BlockData> result =
+          (Map<Location, BlockData>)
+              call(
+                  bridge,
+                  "feature",
+                  new Class[] {String.class, Location.class, double.class, long.class},
+                  "minecraft:pale_garden_vegetation",
+                  origin,
+                  16.0,
+                  seed);
+      require(!result.isEmpty(), "native tree failed on clear dirt at seed " + seed);
+      for (int x = 0; x <= 1; x++)
+        for (int z = 0; z <= 1; z++)
+          for (int y = 0; y < 3; y++) {
+            var data = result.get(origin.clone().add(x, y, z));
+            require(
+                data != null
+                    && (data.getMaterial() == Material.PALE_OAK_LOG
+                        || data.getMaterial() == Material.CREAKING_HEART),
+                "hanging moss replaced native basal trunk at seed "
+                    + seed
+                    + " position "
+                    + x
+                    + ","
+                    + y
+                    + ","
+                    + z);
+          }
+      require(
+          result.values().stream().filter(d -> d.getMaterial() == Material.PALE_OAK_LOG).count()
+              >= 20,
+          "native tree trunk was truncated at seed " + seed);
+      require(
+          result.values().stream().anyMatch(d -> d.getMaterial() == Material.PALE_OAK_LEAVES),
+          "native tree lost canopy");
+      require(origin.getBlock().getType() == Material.AIR, "tree staging modified live world");
+    }
+    // A feature must not return a clipped tree when its staging view crosses an unloaded chunk.
+    var edgeChunk =
+        Arrays.stream(world.getLoadedChunks())
+            .filter(chunk -> !world.isChunkLoaded(chunk.getX() - 1, chunk.getZ()))
+            .findFirst()
+            .orElseThrow();
+    Location edge = new Location(world, edgeChunk.getX() * 16, 190, edgeChunk.getZ() * 16 + 8);
+    for (int x = 0; x <= 1; x++)
+      for (int z = 0; z <= 1; z++) {
+        edge.clone().add(x, -1, z).getBlock().setType(Material.DIRT, false);
+        for (int y = 0; y <= 16; y++)
+          edge.clone().add(x, y, z).getBlock().setType(Material.AIR, false);
+      }
+    require(
+        !world.isChunkLoaded(edgeChunk.getX() - 1, edgeChunk.getZ()),
+        "unloaded native tree fixture");
+    Map<Location, BlockData> edgeResult =
+        (Map<Location, BlockData>)
+            call(
+                bridge,
+                "feature",
+                new Class[] {String.class, Location.class, double.class, long.class},
+                "minecraft:pale_garden_vegetation",
+                edge,
+                16.0,
+                42L);
+    require(edgeResult.isEmpty(), "tree staged across an unloaded chunk");
+    require(world.getLoadedChunks().length <= chunks, "native trees forced chunk loads");
+    getLogger()
+        .info(
+            "NATIVE PASS pale-tree-staged-predicates-intact-trunks-canopies-24-seeds-loaded-only");
+  }
+
   void expandedGarden(Player p) throws Exception {
     World world = p.getWorld();
     Location origin = new Location(world, 96, 190, 96);
@@ -443,7 +527,7 @@ public final class NativeChecks extends JavaPlugin {
           if (world.getBlockAt(96 + x, y, 96 + z).getType() == Material.PALE_OAK_LOG) logs++;
       }
     require(outerMoss > 100, "expanded native moss coverage stayed near center: " + outerMoss);
-    require(logs > 0, "expanded garden had no native pale trees");
+    require(logs > 1000, "expanded garden did not produce a dense native forest: " + logs);
     require(
         chest.getType() == Material.CHEST && bedrock.getType() == Material.BEDROCK,
         "expanded garden replaced protected blocks");

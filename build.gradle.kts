@@ -18,6 +18,8 @@ java { toolchain.languageVersion.set(JavaLanguageVersion.of(25)) }
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8"; options.release.set(25) }
 tasks.test {
     useJUnitPlatform()
+    // Large terrain fixtures should not accumulate across MockBukkit test classes.
+    forkEvery = 1
     // Native server services must not replace MockBukkit's registry implementation.
     classpath = classpath.filter { it.name != "mappedServerJar.jar" }
 }

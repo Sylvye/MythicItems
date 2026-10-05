@@ -132,67 +132,187 @@ final class Terrain {
             () -> jobs.add(new Job(MythicType.SCULK, () -> queueVeinCleanup(origin, radius)))));
   }
 
-  void garden(Location origin, int radius) {
-    long seed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
-    World world = origin.getWorld();
+  record GardenBand(List<Location> columns, List<Location> moss, List<Location> trees) {}
+
+  // The same seeded plan drives all phases: no feature can race a later band's conversion.
+  static List<GardenBand> gardenPlan(Location origin, int radius, long seed, int density) {
+    var random = new Random(seed);
+    var columns = new ArrayList<Location>();
+    var bands = new ArrayList<GardenBand>();
+    for (int i = 0; i <= radius / 4; i++)
+      bands.add(new GardenBand(new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
     for (int x = -radius; x <= radius; x++)
       for (int z = -radius; z <= radius; z++) {
         if (!inside(x, z, radius, seed)) continue;
-        int bx = origin.getBlockX() + x, bz = origin.getBlockZ() + z;
-        if (!world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
-        jobs.add(
-            new Job(
-                MythicType.DIAL,
-                () -> {
-                  if (!world.isChunkLoaded(bx >> 4, bz >> 4)) return;
-                  int sy = world.getHighestBlockYAt(bx, bz);
-                  for (int n = 0; n < 32 && sy > world.getMinHeight(); n++) {
-                    var material = world.getBlockAt(bx, sy, bz).getType();
-                    if (!Tag.LOGS.isTagged(material)
-                        && !Tag.LEAVES.isTagged(material)
-                        && material.isSolid()) break;
-                    sy--;
-                  }
-                  Block ground = world.getBlockAt(bx, sy, bz);
-                  if (!natural(ground)) return;
-                  for (int y = Math.max(world.getMinHeight(), sy - 4);
-                      y <= Math.min(world.getMaxHeight() - 1, sy + 8);
-                      y += 4) world.setBiome(bx, y, bz, Biome.PALE_GARDEN);
-                  for (int y = Math.max(world.getMinHeight(), sy - 12);
-                      y < Math.min(world.getMaxHeight(), sy + 16);
-                      y++) {
-                    Block block = world.getBlockAt(bx, y, bz);
-                    if (Tag.LOGS.isTagged(block.getType()))
-                      spread(origin.getBlock(), block, Material.PALE_OAK_LOG);
-                    else if (Tag.LEAVES.isTagged(block.getType()))
-                      spread(origin.getBlock(), block, Material.PALE_OAK_LEAVES);
-                  }
-                }));
+        Location column = origin.clone().add(x, 0, z);
+        if (!origin.getWorld().isChunkLoaded(column.getBlockX() >> 4, column.getBlockZ() >> 4))
+          continue;
+        columns.add(column);
+        bands.get(gardenBand(origin, column)).columns.add(column);
       }
-    gardenPatches("minecraft:pale_moss_patch", origin, radius, seed, 8);
-    // Moss feature jobs append their block writes. Queue vegetation only after those writes commit,
-    // so trees see the native moss substrate rather than the original stone or other ground.
+    for (var band : bands) Collections.shuffle(band.columns, random);
+    Collections.shuffle(columns, random);
+    int trees = Math.min(columns.size(), (int) Math.round(columns.size() * density / 256.0));
+    for (int i = 0; i < trees; i++) {
+      Location column = columns.get(i);
+      bands.get(gardenBand(origin, column)).trees.add(column);
+    }
+    // Random, separated patch centers give coverage without a visible grid or tight clusters.
+    var moss = new ArrayList<Location>();
+    int patches = (columns.size() + 63) / 64;
+    if (!columns.isEmpty()) {
+      Location center =
+          Collections.min(columns, java.util.Comparator.comparingDouble(origin::distanceSquared));
+      moss.add(center);
+    }
+    for (Location column : columns) {
+      if (moss.size() >= patches) break;
+      if (moss.stream().noneMatch(p -> p.distanceSquared(column) < 16)) moss.add(column);
+    }
+    for (Location column : moss) bands.get(gardenBand(origin, column)).moss.add(column);
+    return bands;
+  }
+
+  private static int gardenBand(Location origin, Location column) {
+    return (int)
+        (Math.hypot(
+                column.getBlockX() - origin.getBlockX(), column.getBlockZ() - origin.getBlockZ())
+            / 4);
+  }
+
+  void garden(Location origin, int radius) {
+    long seed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
+    var bands =
+        gardenPlan(origin, radius, seed, plugin.settings.integer(MythicType.DIAL, "tree-density"));
+    queueGardenBand(origin.clone(), radius, seed, bands, 0);
+  }
+
+  private void queueGardenBand(
+      Location origin, int radius, long seed, List<GardenBand> bands, int index) {
+    if (index >= bands.size()) return;
+    var band = bands.get(index);
+    for (Location column : band.columns)
+      jobs.add(new Job(MythicType.DIAL, () -> convertGardenColumn(origin, column)));
+    queueGardenFeatures(
+        "minecraft:pale_moss_patch",
+        origin,
+        radius,
+        seed,
+        band.moss.iterator(),
+        () ->
+            queueGardenFeatures(
+                "minecraft:pale_garden_vegetation",
+                origin,
+                radius,
+                seed,
+                band.trees.iterator(),
+                () -> queueGardenBand(origin, radius, seed, bands, index + 1)));
+  }
+
+  private void convertGardenColumn(Location origin, Location column) {
+    World world = origin.getWorld();
+    int x = column.getBlockX(), z = column.getBlockZ();
+    if (!world.isChunkLoaded(x >> 4, z >> 4)) return;
+    int sy = surface(world, x, z, world.getHighestBlockYAt(x, z) + 1) - 1;
+    if (sy < world.getMinHeight() || !natural(world.getBlockAt(x, sy, z))) return;
+    for (int y = Math.max(world.getMinHeight(), sy - 4);
+        y <= Math.min(world.getMaxHeight() - 1, sy + 8);
+        y += 4) world.setBiome(x, y, z, Biome.PALE_GARDEN);
+    for (int y = Math.max(world.getMinHeight(), sy - 12);
+        y < Math.min(world.getMaxHeight(), sy + 16);
+        y++) {
+      Block block = world.getBlockAt(x, y, z);
+      if (Tag.LOGS.isTagged(block.getType()) && block.getType() != Material.PALE_OAK_LOG) {
+        var data = (org.bukkit.block.data.Orientable) Material.PALE_OAK_LOG.createBlockData();
+        if (block.getBlockData() instanceof org.bukkit.block.data.Orientable old)
+          data.setAxis(old.getAxis());
+        spread(origin.getBlock(), block, data);
+      } else if (Tag.LEAVES.isTagged(block.getType())
+          && block.getType() != Material.PALE_OAK_LEAVES) {
+        var data = (org.bukkit.block.data.type.Leaves) Material.PALE_OAK_LEAVES.createBlockData();
+        if (block.getBlockData() instanceof org.bukkit.block.data.type.Leaves old) {
+          data.setDistance(old.getDistance());
+          data.setPersistent(old.isPersistent());
+          data.setWaterlogged(old.isWaterlogged());
+        }
+        spread(origin.getBlock(), block, data);
+      }
+    }
+  }
+
+  private void queueGardenFeatures(
+      String key,
+      Location origin,
+      int radius,
+      long seed,
+      Iterator<Location> patches,
+      Runnable finished) {
     jobs.add(
         new Job(
             MythicType.DIAL,
-            () ->
-                jobs.add(
-                    new Job(
-                        MythicType.DIAL,
-                        () ->
-                            gardenPatches(
-                                "minecraft:pale_garden_vegetation", origin, radius, seed, 16)))));
+            () -> {
+              if (!patches.hasNext()) {
+                finished.run();
+                return;
+              }
+              Location patch = patches.next().clone();
+              World world = origin.getWorld();
+              if (world.isChunkLoaded(patch.getBlockX() >> 4, patch.getBlockZ() >> 4)) {
+                patch.setY(
+                    surface(
+                        world,
+                        patch.getBlockX(),
+                        patch.getBlockZ(),
+                        world.getHighestBlockYAt(patch.getBlockX(), patch.getBlockZ()) + 1));
+                long patchSeed =
+                    seed
+                        ^ ((long) patch.getBlockX() * 341873128712L)
+                        ^ ((long) patch.getBlockZ() * 132897987541L)
+                        ^ key.hashCode();
+                boolean tree = key.equals("minecraft:pale_garden_vegetation");
+                var changes = plugin.nativeBridge.feature(key, patch, tree ? 16 : 7, patchSeed);
+                boolean complete =
+                    !tree
+                        || changes.entrySet().stream()
+                            .noneMatch(
+                                entry ->
+                                    (Tag.LOGS.isTagged(entry.getValue().getMaterial())
+                                            || Tag.LEAVES.isTagged(entry.getValue().getMaterial()))
+                                        && !gardenLocation(origin, entry.getKey(), radius, seed));
+                if (complete) {
+                  for (var entry : changes.entrySet()) {
+                    Location location = entry.getKey().clone();
+                    if (!gardenLocation(origin, location, radius, seed)) continue;
+                    var expected = location.getBlock().getBlockData().clone();
+                    var data = entry.getValue().clone();
+                    jobs.add(
+                        new Job(
+                            MythicType.DIAL,
+                            () -> {
+                              if (loaded(
+                                      world,
+                                      location.getBlockX(),
+                                      location.getBlockY(),
+                                      location.getBlockZ())
+                                  && location.getBlock().getBlockData().equals(expected))
+                                placeFeature(MythicType.DIAL, origin, location, data);
+                            }));
+                  }
+                }
+              }
+              // All this feature's writes commit before the next feature is staged.
+              queueGardenFeatures(key, origin, radius, seed, patches, finished);
+            }));
   }
 
-  private void gardenPatches(String key, Location origin, int radius, long seed, int spacing) {
-    for (int x = -radius / spacing * spacing; x <= radius; x += spacing)
-      for (int z = -radius / spacing * spacing; z <= radius; z += spacing) {
-        if (!inside(x, z, radius, seed)) continue;
-        Location patch = origin.clone().add(x, 0, z);
-        long patchSeed =
-            seed ^ ((long) x * 341873128712L) ^ ((long) z * 132897987541L) ^ key.hashCode();
-        queuePatch(MythicType.DIAL, key, origin, radius, seed, patch, patchSeed);
-      }
+  private static boolean gardenLocation(Location origin, Location location, int radius, long seed) {
+    return loaded(
+            location.getWorld(), location.getBlockX(), location.getBlockY(), location.getBlockZ())
+        && inside(
+            location.getBlockX() - origin.getBlockX(),
+            location.getBlockZ() - origin.getBlockZ(),
+            radius,
+            seed);
   }
 
   private void patches(MythicType type, String key, Location origin, double radius, long seed) {
@@ -258,6 +378,9 @@ final class Terrain {
     World world = location.getWorld();
     if (!loaded(world, location.getBlockX(), location.getBlockY(), location.getBlockZ())
         || !convertible(location.getBlock())) return;
+    if (type == MythicType.DIAL
+        && paleMoss(data.getMaterial())
+        && Tag.LOGS.isTagged(location.getBlock().getType())) return;
     if (data.getMaterial() == Material.SCULK_VEIN) {
       data = supportedVein(location.getBlock(), data);
       if (data == null) {
@@ -277,6 +400,12 @@ final class Terrain {
               location.getBlockY() + dy,
               location.getBlockZ(),
               Biome.DEEP_DARK);
+  }
+
+  static boolean paleMoss(Material material) {
+    return material == Material.PALE_MOSS_BLOCK
+        || material == Material.PALE_MOSS_CARPET
+        || material == Material.PALE_HANGING_MOSS;
   }
 
   private org.bukkit.block.data.BlockData supportedVein(

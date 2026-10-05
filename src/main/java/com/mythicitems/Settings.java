@@ -116,6 +116,7 @@ public final class Settings {
         5,
         false);
     n(MythicType.DIAL, "radius", "Conversion radius", 48, 1, 128, 1, true);
+    n(MythicType.DIAL, "tree-density", "Tree attempts per 256 blocks", 16, 0, 64, 1, true);
     n(MythicType.DIAL, "conversion", "Garden conversion enabled", 1, 0, 1, 1, true);
     n(MythicType.DIAL, "charge", "Summon charge seconds", 2, .1, 30, .1, false);
     n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);

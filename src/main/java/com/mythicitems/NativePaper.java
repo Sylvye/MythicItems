@@ -625,9 +625,26 @@ final class NativePaper implements NativeBridge {
             .getOrThrow(ResourceKey.create(Registries.CONFIGURED_FEATURE, Identifier.parse(key)))
             .value();
     Map<BlockPos, BlockState> staged = new LinkedHashMap<>();
+    boolean vegetation = key.equals("minecraft:pale_garden_vegetation");
     class Stage implements InvocationHandler {
       final Map<net.minecraft.world.level.ChunkPos, net.minecraft.world.level.chunk.ProtoChunk>
           chunks = new HashMap<>();
+      boolean incomplete;
+
+      int height(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+        var live = level.getChunkIfLoaded(x >> 4, z >> 4);
+        if (live == null) return level.getMinY();
+        int top = live.getHeight(type, x & 15, z & 15);
+        for (var position : staged.keySet())
+          if (position.getX() == x && position.getZ() == z) top = Math.max(top, position.getY());
+        for (int y = Math.min(top, level.getMaxY()); y >= level.getMinY(); y--) {
+          var position = new BlockPos(x, y, z);
+          var state = staged.get(position);
+          if (type.isOpaque().test(state == null ? level.getBlockState(position) : state))
+            return y + 1;
+        }
+        return level.getMinY();
+      }
 
       net.minecraft.world.level.chunk.ProtoChunk chunk(int x, int z) {
         if (level.getChunkIfLoaded(x, z) == null) return null;
@@ -659,6 +676,12 @@ final class NativePaper implements NativeBridge {
                   }
 
                   @Override
+                  public int getHeight(
+                      net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) {
+                    return height(type, (key.x() << 4) + x, (key.z() << 4) + z) - 1;
+                  }
+
+                  @Override
                   public void markPosForPostProcessing(BlockPos position) {}
                 });
       }
@@ -666,14 +689,20 @@ final class NativePaper implements NativeBridge {
       boolean inside(BlockPos pos) {
         return pos.getY() >= level.getMinY()
             && pos.getY() <= level.getMaxY()
-            && Math.abs(pos.getY() - origin.getBlockY()) <= 16
-            && Terrain.inside(
-                pos.getX() - origin.getBlockX(), pos.getZ() - origin.getBlockZ(), radius, seed)
+            && Math.abs(pos.getY() - origin.getBlockY()) <= (vegetation ? 32 : 16)
+            && (vegetation
+                ? Math.abs(pos.getX() - origin.getBlockX()) <= radius
+                    && Math.abs(pos.getZ() - origin.getBlockZ()) <= radius
+                : Terrain.inside(
+                    pos.getX() - origin.getBlockX(), pos.getZ() - origin.getBlockZ(), radius, seed))
             && level.getChunkIfLoaded(pos.getX() >> 4, pos.getZ() >> 4) != null;
       }
 
       BlockState read(BlockPos pos) {
-        if (!inside(pos)) return Blocks.BEDROCK.defaultBlockState();
+        if (!inside(pos)) {
+          if (vegetation) incomplete = true;
+          return Blocks.BEDROCK.defaultBlockState();
+        }
         BlockState state = staged.get(pos);
         if (state != null) return state;
         BlockState original = level.getBlockState(pos);
@@ -681,8 +710,16 @@ final class NativePaper implements NativeBridge {
       }
 
       boolean write(BlockPos pos, BlockState state) {
-        if (!inside(pos) || staged.size() >= 4096) return false;
-        if (state.equals(read(pos))) return false;
+        if (!inside(pos) || staged.size() >= 4096) {
+          if (vegetation) incomplete = true;
+          return false;
+        }
+        BlockState current = read(pos);
+        if (state.equals(current)) return false;
+        if ((state.is(Blocks.PALE_MOSS_BLOCK)
+                || state.is(Blocks.PALE_MOSS_CARPET)
+                || state.is(Blocks.PALE_HANGING_MOSS))
+            && current.is(net.minecraft.tags.BlockTags.LOGS)) return false;
         var block = origin.getWorld().getBlockAt(pos.getX(), pos.getY(), pos.getZ());
         if (!Terrain.convertible(block)) return false;
         staged.put(pos.immutable(), state);
@@ -697,7 +734,23 @@ final class NativePaper implements NativeBridge {
           case "equals" -> proxy == args[0];
           case "getBlockState" -> read((BlockPos) args[0]);
           case "getFluidState" -> read((BlockPos) args[0]).getFluidState();
-          case "getBlockEntity" -> null;
+          case "getBlockEntity" -> args.length == 2 ? Optional.empty() : null;
+          case "isStateAtPosition" ->
+              ((java.util.function.Predicate<BlockState>) args[1]).test(read((BlockPos) args[0]));
+          case "isFluidAtPosition" ->
+              ((java.util.function.Predicate<net.minecraft.world.level.material.FluidState>)
+                      args[1])
+                  .test(read((BlockPos) args[0]).getFluidState());
+          case "getHeightmapPos" -> {
+            var position = (BlockPos) args[1];
+            yield new BlockPos(
+                position.getX(),
+                height(
+                    (net.minecraft.world.level.levelgen.Heightmap.Types) args[0],
+                    position.getX(),
+                    position.getZ()),
+                position.getZ());
+          }
           case "isEmptyBlock" -> read((BlockPos) args[0]).isAir();
           case "setBlock" -> write((BlockPos) args[0], (BlockState) args[1]);
           case "removeBlock", "destroyBlock" ->
@@ -710,12 +763,17 @@ final class NativePaper implements NativeBridge {
           }
           case "getHeight" -> {
             if (args.length == 0) yield level.getHeight();
-            int x = (int) args[1], z = (int) args[2];
-            var chunk = level.getChunkIfLoaded(x >> 4, z >> 4);
-            yield chunk == null
-                ? level.getMinY()
-                : chunk.getHeight(
-                    (net.minecraft.world.level.levelgen.Heightmap.Types) args[0], x & 15, z & 15);
+            if (args.length == 2) {
+              var position = (BlockPos) args[1];
+              yield height(
+                  (net.minecraft.world.level.levelgen.Heightmap.Types) args[0],
+                  position.getX(),
+                  position.getZ());
+            }
+            yield height(
+                (net.minecraft.world.level.levelgen.Heightmap.Types) args[0],
+                (int) args[1],
+                (int) args[2]);
           }
           case "getLevel", "getMinecraftWorld" -> level;
           case "addFreshEntity", "addFreshEntityWithPassengers" ->
@@ -740,23 +798,27 @@ final class NativePaper implements NativeBridge {
         };
       }
     }
+    Stage handler = new Stage();
     WorldGenLevel stage =
         (WorldGenLevel)
             Proxy.newProxyInstance(
                 WorldGenLevel.class.getClassLoader(),
                 new Class<?>[] {WorldGenLevel.class},
-                new Stage());
+                handler);
+    boolean placed = false;
     try {
-      feature.place(
-          stage,
-          level.getChunkSource().getGenerator(),
-          RandomSource.create(seed),
-          new BlockPos(origin.getBlockX(), origin.getBlockY(), origin.getBlockZ()));
+      placed =
+          feature.place(
+              stage,
+              level.getChunkSource().getGenerator(),
+              RandomSource.create(seed),
+              new BlockPos(origin.getBlockX(), origin.getBlockY(), origin.getBlockZ()));
     } catch (RuntimeException ex) {
       plugin
           .getLogger()
           .warning("Feature " + key + " could not place at this substrate: " + ex.getMessage());
     }
+    if (vegetation && (!placed || handler.incomplete)) return Map.of();
     Map<Location, BlockData> result = new LinkedHashMap<>();
     staged.forEach(
         (pos, state) ->
