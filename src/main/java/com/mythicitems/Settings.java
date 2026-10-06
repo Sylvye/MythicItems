@@ -124,11 +124,6 @@ public final class Settings {
     n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);
     n(MythicType.DIAL, "summon-particles", "Summon announcement particles", 120, 0, 600, 20, true);
     n(MythicType.DIAL, "summon-volume", "Summon announcement volume", 1, 0, 4, .1, false);
-    n(MythicType.SPYGLASS, "stare", "Stare seconds", 3, .1, 60, .5, false);
-    n(MythicType.SPYGLASS, "range", "Stare range", 64, 1, 128, 1, false);
-    n(MythicType.SPYGLASS, "freeze", "Crystallization seconds", 5, .1, 60, .5, false);
-    n(MythicType.SPYGLASS, "cooldown", "Crystallization cooldown seconds", 30, 0, 600, 5, false);
-    n(MythicType.SPYGLASS, "shards", "Edible amethyst enabled", 1, 0, 1, 1, true);
     n(MythicType.TOTEM, "cap", "Maximum charges", 3, 1, 3, 1, true);
     n(MythicType.TOTEM, "recharge", "Charges per overworld dawn", 1, 1, 3, 1, true);
     n(MythicType.TOTEM, "healing", "Full healing seconds", 3, .1, 60, .5, false);
@@ -169,6 +164,7 @@ public final class Settings {
       n(t, "ambient", "Zombie ambience interval seconds", 15, 2, 120, 1, false);
     }
     yaml = YamlConfiguration.loadConfiguration(file.toFile());
+    yaml.set("spyglass", null);
     yaml.set("dial.poison-level", null);
     yaml.set("dial.poison-time", null);
     yaml.set("dial.decorations", null);

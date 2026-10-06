@@ -102,7 +102,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     }
     MythicType type = args.length == 3 ? MythicType.parse(args[2]) : null;
     if (type == null || type == MythicType.WITHERED) {
-      sender.sendMessage("/mythics give <player> <guardian|sculk|dial|spyglass|totem|blazing>");
+      sender.sendMessage("/mythics give <player> <guardian|sculk|dial|rend|totem|blazing>");
       return;
     }
     Player target = plugin.getServer().getPlayerExact(args[1]);

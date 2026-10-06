@@ -1,9 +1,7 @@
 package com.mythicitems;
 
 import com.destroystokyo.paper.event.player.PlayerPickupExperienceEvent;
-import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.*;
-import io.papermc.paper.datacomponent.item.consumable.ItemUseAnimation;
 import io.papermc.paper.event.entity.EntityEffectTickEvent;
 import io.papermc.paper.event.entity.WardenAngerChangeEvent;
 import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
@@ -23,10 +21,7 @@ import org.bukkit.event.world.*;
 import org.bukkit.inventory.*;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.*;
-import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
 @SuppressWarnings({"UnstableApiUsage", "deprecation"})
 public final class Abilities implements Listener {
@@ -40,8 +35,6 @@ public final class Abilities implements Listener {
   private final Map<UUID, Charge> charges = new HashMap<>();
   private final Map<UUID, BossBar> bars = new HashMap<>();
   private final Map<UUID, Map<String, BossBar>> cooldownBars = new HashMap<>();
-  private final Map<UUID, Stare> stares = new HashMap<>();
-  private final Map<UUID, Freeze> freezes = new HashMap<>();
   private final Map<UUID, Rage> rages = new HashMap<>();
   private final Map<UUID, Set<UUID>> retaliations = new HashMap<>();
   private final Map<UUID, UUID> credit = new HashMap<>();
@@ -53,7 +46,6 @@ public final class Abilities implements Listener {
   private final Map<UUID, PotionEffectType> instantEffects = new HashMap<>();
   private static final NamespacedKey ATTACK = new NamespacedKey("mythicitems", "undead_attack"),
       SPEED = new NamespacedKey("mythicitems", "pale_speed"),
-      SHARD = new NamespacedKey("mythicitems", "edible_shard"),
       SKULL = new NamespacedKey("mythicitems", "skull"),
       SKULL_CREATED = new NamespacedKey("mythicitems", "skull_created"),
       INFECTION = new NamespacedKey("mythicitems", "infection_health"),
@@ -81,10 +73,6 @@ public final class Abilities implements Listener {
       bank = a.xp;
     }
   }
-
-  private record Stare(UUID target, boolean sneak, long start, long last) {}
-
-  private record Freeze(Location anchor, BlockDisplay display, long until) {}
 
   private record Rage(long healUntil, long end, double perTick, double oldAbsorption) {}
 
@@ -159,7 +147,7 @@ public final class Abilities implements Listener {
     if (a == null
         || a.type == MythicType.WITHERED
         || a.type == MythicType.TOTEM
-        || a.type == MythicType.SPYGLASS) return;
+        || a.type == MythicType.REND) return;
     if (!settings.active(a.type) || !p.hasPermission("mythicitems.use")) return;
     if ((a.type == MythicType.GUARDIAN || a.type == MythicType.DIAL) && !p.isSneaking()) return;
     e.setUseInteractedBlock(Event.Result.DENY);
@@ -617,7 +605,7 @@ public final class Abilities implements Listener {
         }
       }
       if (tick % 10 == 0) passives(p);
-      spyglass(p);
+
       Rage rage = rages.get(p.getUniqueId());
       if (rage != null) {
         if (tick < rage.healUntil) {
@@ -643,17 +631,6 @@ public final class Abilities implements Listener {
               a.xp / (double) StateStore.xpAtLevel(settings.integer(a.type, "cap")),
               BossBar.Color.BLUE);
         else hideBar(p);
-      }
-    }
-    for (var it = freezes.entrySet().iterator(); it.hasNext(); ) {
-      var entry = it.next();
-      Player p = plugin.getServer().getPlayer(entry.getKey());
-      if (tick >= entry.getValue().until
-          || p == null
-          || p.isDead()
-          || p.getWorld() != entry.getValue().anchor.getWorld()) {
-        entry.getValue().display.remove();
-        it.remove();
       }
     }
   }
@@ -814,7 +791,6 @@ public final class Abilities implements Listener {
           && p.getLocation().getBlock().getLightFromSky() >= 15)
         p.setFireTicks(Math.max(p.getFireTicks(), 40));
     }
-    edibleShard(p);
   }
 
   private void modifier(
@@ -847,10 +823,6 @@ public final class Abilities implements Listener {
           new PotionEffect(type, (int) Math.ceil(seconds * 20), level - 1, true, false, true));
   }
 
-  private Player look(Player p, double range) {
-    return look(p, range, true);
-  }
-
   private Player look(Player p, double range, boolean offensive) {
     var hit =
         p.getWorld()
@@ -871,160 +843,9 @@ public final class Abilities implements Listener {
     return hit != null && hit.getHitEntity() instanceof Player other ? other : null;
   }
 
-  private void spyglass(Player p) {
-    if (!p.hasActiveItem()
-        || Items.type(p.getActiveItem()) != MythicType.SPYGLASS
-        || !settings.active(MythicType.SPYGLASS)) {
-      stares.remove(p.getUniqueId());
-      return;
-    }
-    Player target = look(p, v(MythicType.SPYGLASS, "range"));
-    if (target == null) {
-      stares.remove(p.getUniqueId());
-      return;
-    }
-    boolean sneak = p.isSneaking();
-    Stare old = stares.get(p.getUniqueId());
-    if (old == null || !old.target.equals(target.getUniqueId()) || old.sneak != sneak) {
-      stares.put(p.getUniqueId(), new Stare(target.getUniqueId(), sneak, tick, Long.MIN_VALUE));
-      return;
-    }
-    if (tick - old.start < v(MythicType.SPYGLASS, "stare") * 20) return;
-    var a = plugin.protection.held(p);
-    if (a == null || a.type != MythicType.SPYGLASS) return;
-    if (sneak) {
-      if (old.last != Long.MIN_VALUE || !readyQuiet(a, "freeze")) return;
-      cooldown(a, "freeze", v(a.type, "cooldown"));
-      freeze(target);
-      stares.put(p.getUniqueId(), new Stare(old.target, true, old.start, tick));
-      ray(p, target, Color.fromRGB(175, 85, 240));
-    } else {
-      for (var effect : target.getActivePotionEffects())
-        if (effect.getType().getEffectCategory() == PotionEffectType.Category.BENEFICIAL)
-          target.removePotionEffect(effect.getType());
-      stares.put(p.getUniqueId(), new Stare(old.target, false, old.start, tick));
-    }
-  }
-
-  private boolean readyQuiet(StateStore.Artifact a, String key) {
-    return a.cooldowns.getOrDefault(key, 0L) <= System.currentTimeMillis();
-  }
-
-  private void ray(Player p, Player target, Color color) {
-    Vector vector =
-        target.getLocation().add(0, .6, 0).toVector().subtract(p.getEyeLocation().toVector());
-    double length = vector.length();
-    vector.normalize();
-    for (double d = 0; d < length; d += .4)
-      p.getWorld()
-          .spawnParticle(
-              Particle.DUST,
-              p.getEyeLocation().add(vector.clone().multiply(d)),
-              1,
-              0,
-              0,
-              0,
-              0,
-              new Particle.DustOptions(color, 1));
-  }
-
-  private void freeze(Player p) {
-    var old = freezes.remove(p.getUniqueId());
-    if (old != null) old.display.remove();
-    Location anchor = p.getLocation();
-    BlockDisplay display =
-        p.getWorld()
-            .spawn(
-                anchor.clone().add(-.65, 0, -.65),
-                BlockDisplay.class,
-                e -> {
-                  e.setBlock(Material.AMETHYST_BLOCK.createBlockData());
-                  e.setPersistent(false);
-                  e.setTransformation(
-                      new Transformation(
-                          new Vector3f(),
-                          new Quaternionf(),
-                          new Vector3f(1.3f, 1.2f, 1.3f),
-                          new Quaternionf()));
-                });
-    freezes.put(
-        p.getUniqueId(),
-        new Freeze(anchor, display, tick + (long) (v(MythicType.SPYGLASS, "freeze") * 20)));
-  }
-
-  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-  public void move(PlayerMoveEvent e) {
-    var frozen = freezes.get(e.getPlayer().getUniqueId());
-    if (frozen == null || e instanceof PlayerTeleportEvent) return;
-    Location to = e.getTo();
-    if (to == null) return;
-    Location anchor = frozen.anchor.clone();
-    anchor.setYaw(to.getYaw());
-    anchor.setPitch(to.getPitch());
-    e.setTo(anchor);
-  }
-
-  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-  public void frozenTeleport(PlayerTeleportEvent e) {
-    if (freezes.containsKey(e.getPlayer().getUniqueId())
-        && e.getCause() != PlayerTeleportEvent.TeleportCause.COMMAND
-        && e.getCause() != PlayerTeleportEvent.TeleportCause.PLUGIN) e.setCancelled(true);
-  }
-
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void teleport(PlayerTeleportEvent e) {
-    var frozen = freezes.remove(e.getPlayer().getUniqueId());
-    if (frozen != null) frozen.display.remove();
     suspend(e.getPlayer());
-  }
-
-  private void edibleShard(Player p) {
-    boolean enabled = passive(p, MythicType.SPYGLASS) && settings.on(MythicType.SPYGLASS, "shards");
-    for (int slot = 0; slot < p.getInventory().getSize(); slot++) {
-      var s = p.getInventory().getItem(slot);
-      if (s == null) continue;
-      boolean hand =
-          s == p.getInventory().getItemInMainHand() || s == p.getInventory().getItemInOffHand();
-      boolean edible =
-          enabled
-              && s.getType() == Material.AMETHYST_SHARD
-              && (slot == p.getInventory().getHeldItemSlot() || slot == 40);
-      if (edible && !s.getPersistentDataContainer().has(SHARD)) {
-        s.editPersistentDataContainer(c -> c.set(SHARD, PersistentDataType.BYTE, (byte) 1));
-        s.setData(
-            DataComponentTypes.FOOD,
-            FoodProperties.food().nutrition(4).saturation(9.6f).canAlwaysEat(true).build());
-        s.setData(
-            DataComponentTypes.CONSUMABLE,
-            Consumable.consumable().consumeSeconds(1.6f).animation(ItemUseAnimation.EAT).build());
-      } else if (!edible) stripShard(s);
-    }
-  }
-
-  private void stripShard(ItemStack s) {
-    if (s != null && s.getPersistentDataContainer().has(SHARD)) {
-      s.editPersistentDataContainer(c -> c.remove(SHARD));
-      s.unsetData(DataComponentTypes.CONSUMABLE);
-      s.unsetData(DataComponentTypes.FOOD);
-    }
-  }
-
-  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-  public void eat(PlayerItemConsumeEvent e) {
-    if (e.getItem().getType() != Material.AMETHYST_SHARD
-        || !e.getItem().getPersistentDataContainer().has(SHARD)) return;
-    Player p = e.getPlayer();
-    if (!passive(p, MythicType.SPYGLASS) || !settings.on(MythicType.SPYGLASS, "shards")) {
-      e.setCancelled(true);
-      return;
-    }
-    effect(p, PotionEffectType.REGENERATION, 2, 5);
-    effect(p, PotionEffectType.ABSORPTION, 1, 120);
-  }
-
-  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-  public void shardDrop(PlayerDropItemEvent e) {
-    stripShard(e.getItemDrop().getItemStack());
   }
 
   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -1417,10 +1238,6 @@ public final class Abilities implements Listener {
     cancelCharge(p);
     hideBar(p);
     hideCooldowns(p);
-    stares.remove(p.getUniqueId());
-    var f = freezes.remove(p.getUniqueId());
-    if (f != null) f.display.remove();
-    for (var s : p.getInventory().getContents()) stripShard(s);
     clearUndead(p);
     clearRage(p);
     modifier(p, Attribute.MOVEMENT_SPEED, SPEED, 0, AttributeModifier.Operation.ADD_SCALAR);
@@ -1577,7 +1394,7 @@ public final class Abilities implements Listener {
       case GUARDIAN -> BossBar.Color.GREEN;
       case SCULK -> BossBar.Color.BLUE;
       case DIAL -> BossBar.Color.WHITE;
-      case SPYGLASS -> BossBar.Color.PINK;
+      case REND -> BossBar.Color.PINK;
       case TOTEM -> BossBar.Color.YELLOW;
       case BLAZING -> BossBar.Color.RED;
       case WITHERED -> BossBar.Color.PURPLE;
@@ -1600,8 +1417,6 @@ public final class Abilities implements Listener {
       clearUndead(p);
       clearRage(p);
       modifier(p, Attribute.MOVEMENT_SPEED, SPEED, 0, AttributeModifier.Operation.ADD_SCALAR);
-      for (var s : p.getInventory().getContents()) stripShard(s);
     }
-    for (var f : freezes.values()) f.display.remove();
   }
 }

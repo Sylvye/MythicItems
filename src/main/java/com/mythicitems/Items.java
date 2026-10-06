@@ -23,6 +23,16 @@ public final class Items {
     this.settings = settings;
   }
 
+  static ItemStack retireEdibleShard(ItemStack stack) {
+    var key = new NamespacedKey("mythicitems", "edible_shard");
+    if (empty(stack) || !stack.getPersistentDataContainer().has(key)) return stack;
+    var result = stack.clone();
+    result.editPersistentDataContainer(c -> c.remove(key));
+    result.unsetData(DataComponentTypes.FOOD);
+    result.unsetData(DataComponentTypes.CONSUMABLE);
+    return result;
+  }
+
   public static MythicType type(ItemStack stack) {
     return empty(stack)
         ? null
@@ -101,7 +111,8 @@ public final class Items {
     if (!settings.on(t, "enabled")) lore.add(text("Abilities disabled", NamedTextColor.RED));
     meta.lore(lore);
     stack.setItemMeta(meta);
-    if (t == MythicType.GUARDIAN
+    if (t == MythicType.REND
+        || t == MythicType.GUARDIAN
         || t == MythicType.SCULK
         || t == MythicType.DIAL
         || t == MythicType.BLAZING)
@@ -120,6 +131,10 @@ public final class Items {
     var a = state(stack);
     if (a == null) return;
     var made = make(a);
+    if (a.type == MythicType.REND) {
+      stack.setType(Material.PAPER);
+      stack.setData(DataComponentTypes.CONSUMABLE, made.getData(DataComponentTypes.CONSUMABLE));
+    }
     stack.setItemMeta(made.getItemMeta());
   }
 
@@ -160,12 +175,13 @@ public final class Items {
                   + f(t, "health-recovery")
                   + "s after last summon hit",
               "Once each night · Garden conversion is permanent");
-      case SPYGLASS ->
+      case REND ->
           List.of(
-              "Eat amethyst from your other hand.",
-              "Zoom at a player for " + f(t, "stare") + "s to strip boons",
-              "Sneak + zoom: crystallize for " + f(t, "freeze") + "s",
-              f(t, "cooldown") + "s crystallization cooldown");
+              "Sneak + hold use 2s: open a persistent pocket portal",
+              "Sneak + hold use 1s at a portal: close it if empty",
+              "Hold use 1s: blink four blocks and surge forward",
+              "Your dimension: Resistance II & Regeneration II",
+              "Boons linger for 5s after leaving");
       case TOTEM ->
           List.of(
               "A held charge prevents a fatal blow.",

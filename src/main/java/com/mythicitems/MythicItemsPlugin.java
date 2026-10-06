@@ -20,6 +20,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   Protection protection;
   Abilities abilities;
   Menus menus;
+  PocketDimensions pockets;
   ConfigurableCraftsPlugin crafts;
   com.bountysmp.itemlock.ItemLockPlugin locks;
   NativeBridge nativeBridge;
@@ -35,10 +36,13 @@ public class MythicItemsPlugin extends JavaPlugin {
       crafts =
           (ConfigurableCraftsPlugin) getServer().getPluginManager().getPlugin("ConfigurableCrafts");
       locks = (ItemLockPlugin) getServer().getPluginManager().getPlugin("ItemLock");
+      crafts.registry().removeOrRevert("mythic_spyglass");
+      locks.registry().remove("mythic_spyglass");
       protection = new Protection(this);
       nativeBridge = NativeBridge.create(this);
       abilities = new Abilities(this);
       menus = new Menus(this);
+      pockets = new PocketDimensions(this);
       for (var t : MythicType.values()) {
         var def = locks.registry().byId("mythic_" + t.key);
         if (def == null) {
@@ -128,7 +132,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       }
       locks.registry().flush();
       for (var type : List.copyOf(store.pendingAllowanceResets)) resetAllowance(type);
-      for (var listener : List.of(protection, abilities, menus))
+      for (var listener : List.of(protection, abilities, menus, pockets))
         getServer().getPluginManager().registerEvents(listener, this);
       Objects.requireNonNull(getCommand("mythics")).setExecutor(menus);
       Objects.requireNonNull(getCommand("mythics")).setTabCompleter(menus);
@@ -139,6 +143,7 @@ public class MythicItemsPlugin extends JavaPlugin {
               () -> {
                 protection.tick();
                 abilities.tick();
+                pockets.tick();
                 if (store.clockWorld == null)
                   getServer().getWorlds().stream()
                       .filter(w -> w.getEnvironment() == World.Environment.NORMAL)
@@ -170,6 +175,7 @@ public class MythicItemsPlugin extends JavaPlugin {
 
   @Override
   public void onDisable() {
+    if (pockets != null) pockets.save();
     if (abilities != null) abilities.shutdown();
     if (nativeBridge != null) nativeBridge.close();
     if (store != null) store.save();

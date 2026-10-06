@@ -119,7 +119,7 @@ class RevisionTest {
     var console = fixture.server.getConsoleSender();
     var cmd = plugin.getCommand("mythics");
     assertEquals(
-        List.of("sculk", "spyglass"),
+        List.of("sculk"),
         plugin.menus.onTabComplete(console, cmd, "mythics", new String[] {"recover", "s"}));
     assertEquals(
         List.of("withered"),

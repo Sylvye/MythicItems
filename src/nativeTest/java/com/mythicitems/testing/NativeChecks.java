@@ -36,6 +36,29 @@ public final class NativeChecks extends JavaPlugin {
                   gardenBenchmark(args[1]);
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("pocketsreload")) {
+                  Object pockets = field(mythics, "pockets");
+                  var portals = (List<?>) field(pockets, "portals");
+                  require(!portals.isEmpty(), "saved portal restored");
+                  Location inside = (Location) call(portals.getLast(), "inside", new Class[] {});
+                  World w = inside.getWorld();
+                  w.loadChunk(0, 0);
+                  require(
+                      w.getBlockAt(8, 64, 8).getType() == Material.DIAMOND_BLOCK,
+                      "stored construction survives restart");
+                  require(
+                      w.getEntities().stream()
+                          .anyMatch(e -> "PocketPersistence".equals(e.getCustomName())),
+                      "stored entity survives restart");
+                  sender.sendMessage(
+                      "NATIVE PASS pocketsreload: portal, building and entity restored");
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("pockets")) {
+                  pocketChecks();
+                  sender.sendMessage("NATIVE PASS pockets");
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("selftest")) {
                   selftest(sender);
                   return true;
@@ -229,6 +252,139 @@ public final class NativeChecks extends JavaPlugin {
           .finishAndReleaseAll();
     }
     fakes.clear();
+  }
+
+  private void pocketChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World outside = getServer().getWorlds().getFirst();
+    for (int x = -8; x <= 8; x++)
+      for (int z = -8; z <= 8; z++) {
+        outside.getBlockAt(x, 98, z).setType(Material.STONE);
+        for (int y = 99; y < 110; y++) outside.getBlockAt(x, y, z).setType(Material.AIR);
+      }
+    Object pockets = field(mythics, "pockets");
+    ((List<?>) field(pockets, "portals")).clear();
+    call(pockets, "save", new Class[] {});
+    try {
+      var first = fake("PocketHolder", outside, .5, 99, .5);
+      Player p = first.getBukkitEntity();
+      p.setOp(true);
+      p.teleport(new Location(outside, .5, 99, .5, 0, 90));
+      purge(MythicType.REND);
+      grant(p, MythicType.REND);
+      var a =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
+      var bottom = Material.STONE_SLAB.createBlockData();
+      outside.getBlockAt(1, 98, 1).setBlockData(bottom);
+      require(
+          !(boolean)
+              call(
+                  pockets,
+                  "valid",
+                  new Class[] {Location.class},
+                  new Location(outside, .5, 99, .5)),
+          "partial floor rejected");
+      outside.getBlockAt(1, 98, 1).setType(Material.STONE);
+      p.setSneaking(true);
+      var event =
+          new org.bukkit.event.player.PlayerInteractEvent(
+              p,
+              org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
+              p.getInventory().getItemInMainHand(),
+              null,
+              null,
+              EquipmentSlot.HAND);
+      event.setUseItemInHand(org.bukkit.event.Event.Result.ALLOW);
+      call(pockets, "use", new Class[] {org.bukkit.event.player.PlayerInteractEvent.class}, event);
+      first.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
+      for (int t = 0; t < 39; t++) call(pockets, "tick", new Class[] {});
+      require(
+          ((List<?>) field(pockets, "portals")).isEmpty(),
+          "two-second charge must not activate early");
+      call(pockets, "tick", new Class[] {});
+      p.setSneaking(false);
+      List<?> list = (List<?>) field(pockets, "portals");
+      require(!list.isEmpty(), "portal creation");
+      Object portal = list.getLast();
+      Location in = (Location) call(portal, "inside", new Class[] {}),
+          out = (Location) call(portal, "outside", new Class[] {});
+      require(
+          in.getWorld().getBlockAt(0, 63, 0).getType() == Material.WHITE_CONCRETE,
+          "white terrain generator");
+      require(in.getWorld().getBlockAt(0, 64, 0).getType() == Material.AIR, "clear pocket surface");
+      Pig pig = outside.spawn(out, Pig.class);
+      pig.setAI(false);
+      call(
+          pockets,
+          "cross",
+          new Class[] {portal.getClass(), Location.class, Location.class, boolean.class},
+          portal,
+          out,
+          in,
+          true);
+      require(pig.getWorld() == in.getWorld(), "non-player dimension crossing");
+      require(
+          pig.getLocation().getBlockX() == 0 && pig.getLocation().getBlockZ() == 0,
+          "origin arrival");
+      pig.teleport(in);
+      call(
+          pockets,
+          "cross",
+          new Class[] {portal.getClass(), Location.class, Location.class, boolean.class},
+          portal,
+          in,
+          out,
+          false);
+      require(pig.getWorld() == in.getWorld(), "portal cooldown");
+      ((Map<?, ?>) field(pockets, "cooldowns")).clear();
+      call(
+          pockets,
+          "cross",
+          new Class[] {portal.getClass(), Location.class, Location.class, boolean.class},
+          portal,
+          in,
+          out,
+          false);
+      require(pig.getWorld() == outside, "paired return portal");
+      pig.remove();
+      p.teleport(in);
+      call(pockets, "tick", new Class[] {});
+      require(
+          p.getPotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE).getAmplifier() == 1,
+          "Resistance II");
+      require(
+          p.getPotionEffect(org.bukkit.potion.PotionEffectType.REGENERATION).getAmplifier() == 1,
+          "Regeneration II");
+      p.teleport(new Location(outside, .5, 99, .5, 0, 90));
+      call(
+          pockets,
+          "close",
+          new Class[] {Player.class, UUID.class},
+          p,
+          (UUID) call(portal, "id", new Class[] {}));
+      require(!list.contains(portal), "empty portal closes");
+      Location before = p.getLocation();
+      p.setRotation(0, 0);
+      call(pockets, "blink", new Class[] {Player.class}, p);
+      require(p.getLocation().distance(before) > 3.9, "four-block blink");
+      require(p.getVelocity().length() > .7, "blink boost");
+      in.getWorld().getBlockAt(8, 64, 8).setType(Material.DIAMOND_BLOCK);
+      Pig stored = in.getWorld().spawn(new Location(in.getWorld(), 8.5, 64, 10.5), Pig.class);
+      stored.setAI(false);
+      stored.setCustomName("PocketPersistence");
+      stored.setPersistent(true);
+      p.setRotation(0, 90);
+      call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
+      require(!list.isEmpty(), "portal retained for restart");
+      in.getWorld().save();
+      getLogger()
+          .info(
+              "NATIVE PASS pockets: white world, entity transit, origin, cooldown, return, boons,"
+                  + " closure, blink");
+    } finally {
+      clearFakes();
+    }
   }
 
   private void selftest(CommandSender sender) throws Exception {

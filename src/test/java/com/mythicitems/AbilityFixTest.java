@@ -369,10 +369,14 @@ class AbilityFixTest {
     assertTrue(a.nights.isEmpty());
     world.setTime(14000);
     call("finishFixedCharge", c, a);
-    assertEquals(48, world.getSpawnedParticles().size());
+    var particles = List.copyOf(world.getSpawnedParticles());
+    assertEquals(50, particles.size());
+    assertEquals(48, particles.stream().filter(p -> p.particle() == Particle.DUST).count());
+    assertEquals(1, particles.stream().filter(p -> p.particle() == Particle.PALE_OAK_LEAVES).count());
+    assertEquals(1, particles.stream().filter(p -> p.particle() == Particle.WHITE_SMOKE).count());
     assertTrue(charges().isEmpty());
     call("finishFixedCharge", c, a);
-    assertEquals(48, world.getSpawnedParticles().size());
+    assertEquals(particles, world.getSpawnedParticles());
     assertEquals(1, a.nights.size());
   }
 

@@ -268,6 +268,7 @@ public final class Protection implements Listener {
   private ItemStack scrub(
       ItemStack stack, java.util.function.Predicate<ItemStack> remove, int depth) {
     if (Items.empty(stack)) return stack;
+    stack = Items.retireEdibleShard(stack);
     if (remove.test(stack)) return null;
     if (depth >= 64) return stack;
     var meta = stack.getItemMeta();
@@ -369,6 +370,11 @@ public final class Protection implements Listener {
     boolean ordinary = false;
     for (int slot = 0; slot < p.getInventory().getSize(); slot++) {
       ItemStack stack = p.getInventory().getItem(slot);
+      var retired = Items.retireEdibleShard(stack);
+      if (retired != stack) {
+        p.getInventory().setItem(slot, retired);
+        stack = retired;
+      }
       if (Items.type(stack) == null) continue;
       var a = plugin.items.state(stack);
       if (a == null || (a.holder != null && !a.holder.equals(p.getUniqueId())) || !seen.add(a.id)) {

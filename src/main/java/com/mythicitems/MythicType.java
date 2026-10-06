@@ -25,13 +25,13 @@ public enum MythicType {
       Material.PALE_OAK_LOG,
       Material.RESIN_BLOCK,
       Material.CREAKING_HEART),
-  SPYGLASS(
-      "spyglass",
-      "Rose Gold Spyglass",
+  REND(
+      "rend",
+      "Dimension’s Rend",
       0xe8a7bc,
       Material.GOLD_BLOCK,
       Material.AMETHYST_CLUSTER,
-      Material.SPYGLASS),
+      Material.NETHER_STAR),
   TOTEM(
       "totem",
       "Hexed Totem",
@@ -65,10 +65,11 @@ public enum MythicType {
   }
 
   public Material base() {
-    return this == SPYGLASS ? Material.SPYGLASS : Material.PAPER;
+    return Material.PAPER;
   }
 
   public static MythicType parse(String key) {
+    if ("spyglass".equalsIgnoreCase(key)) return REND;
     for (var type : values()) if (type.key.equalsIgnoreCase(key)) return type;
     return null;
   }
