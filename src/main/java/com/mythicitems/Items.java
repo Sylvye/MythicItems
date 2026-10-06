@@ -106,7 +106,7 @@ public final class Items {
           text(
               "Bank: " + String.format(Locale.ROOT, "%.1f", StateStore.levelAtXp(a.xp)) + " levels",
               t.color));
-    if (a != null && t == MythicType.TOTEM)
+    if (a != null && (t == MythicType.TOTEM || t == MythicType.REND))
       lore.add(text("Charges: " + a.charges + " / " + settings.integer(t, "cap"), t.color));
     if (!settings.on(t, "enabled")) lore.add(text("Abilities disabled", NamedTextColor.RED));
     meta.lore(lore);
@@ -177,11 +177,25 @@ public final class Items {
               "Once each night · Garden conversion is permanent");
       case REND ->
           List.of(
-              "Sneak + hold use 2s: open a persistent pocket portal",
-              "Sneak + hold use 1s at a portal: close it if empty",
-              "Hold use 1s: blink four blocks and surge forward",
-              "Your dimension: Resistance II & Regeneration II",
-              "Boons linger for 5s after leaving");
+              "Sneak + hold use " + f(t, "portal-charge") + "s: open or replace a pocket portal",
+              "Sneak + hold use " + f(t, "close-charge") + "s at a portal: close it if empty",
+              "Hold use "
+                  + f(t, "charge")
+                  + "s: blink "
+                  + f(t, "distance")
+                  + " blocks; boost "
+                  + f(t, "boost"),
+              "Through players: "
+                  + f(t, "damage")
+                  + " true damage & "
+                  + f(t, "blindness")
+                  + "s blindness",
+              "Recover one blink charge every " + f(t, "recharge") + "s",
+              "Pocket boons: Resistance "
+                  + f(t, "resistance")
+                  + " & Regeneration "
+                  + f(t, "regeneration"),
+              "Boons linger for " + f(t, "linger") + "s after leaving");
       case TOTEM ->
           List.of(
               "A held charge prevents a fatal blow.",

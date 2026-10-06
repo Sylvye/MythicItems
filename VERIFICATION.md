@@ -1,34 +1,42 @@
-# Verification record — MythicItems 1.3.0
+# Verification record — MythicItems 1.3.3
 
-Checked on 2026-10-05 with Java 25 and Paper 26.2 build 129. Only the isolated acceptance server was used; existing production worlds were not opened or changed.
+Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
 
 ## Automated tests
 
-`gradlew.bat build nativeChecksJar` compiles and tests all three projects.
+`gradlew.bat build nativeChecksJar` builds all three projects and runs their regression suites.
 
 | Project | Tests | Failures | Skipped |
 |---|---:|---:|---:|
-| MythicItems | 189 | 0 | 0 |
+| MythicItems | 209 | 0 | 0 |
 | ConfigurableCrafts | 109 | 0 | 0 |
 | ItemLock | 17 | 0 | 0 |
-| Total | 315 | 0 | 0 |
+| Total | 335 | 0 | 0 |
 
-The seven pocket-dimension tests cover invalid floors and obstructions, durable paired portal anchors, floor/headroom placement, bucket, liquid and piston protection, safe arrivals sized for the entity, occupied versus empty closure, legacy spyglass identity/model migration, and removal of old edible-amethyst components. Existing gameplay, terrain, grants, recovery, custody, configuration and curse tests also pass. MockBukkit uses distinct world keys for the persistence fixtures, and its missing block passability implementation is supplied by the arrival fixture.
+Rend coverage includes bossbar fading, release/resume, sneak changes, damage, dropped custody, recovery, death, logout, invalid identities, disabled abilities and shutdown. Config tests validate every Rend setting, exact persisted values and resets. Artifact state tests exercise sequential 20-second recharge, holder changes, reload, offline elapsed time and no banking at full capacity.
+
+Pocket tests cover invalid placement, protection against obstruction, entity-sized arrivals, occupied closure, portal replacement, invalid replacement preservation, online/offline occupancy, inventory storage, recovery/regrant, stale closure targets, restart persistence, newest legacy portal selection, retired portals, archived blocks, consolidated offline occupancy and preservation of stronger unrelated effects. MockBukkit's missing block passability implementation is supplied by the arrival fixture; native checks verify the actual Paper behavior.
 
 ## Native Paper acceptance
 
-`nativechecks pockets` on the isolated loopback-only server verifies full-floor validation (lower slabs are rejected), the full two-second held-use creation gate, a white-concrete-only terrain generator with clear space above, live non-player dimension travel, origin arrival, a three-second portal cooldown, paired return travel, Resistance II and Regeneration II, empty-dimension closure, a four-block blink, and the forward boost.
+`nativechecks renddash` checks a straight line of both end-rod and totem particles; one hit per intersected entity; the fangs attack sound; and exact 2 HP damage through full enchanted netherite armour, Resistance V, absorption and an active hurt cooldown. Absorption remains intact. Crossed players receive 60 ticks of Blindness I; missed players and contacted non-player mobs take no damage. Cancelled teleports cause no particles, damage or blindness. Cancelled damage and disabled PvP prevent harmful effects.
 
-`nativechecks pocketsreload`, after stopping and restarting the server, verifies that a saved open portal, a placed diamond block, and a named stored pig survive restart. This exposed and fixed Bukkit YAML location resolution occurring before the saved worlds were loaded. Portal anchors now store explicit world names and coordinates. World-change and entity-crossing saves are coalesced on the next tick to avoid redundant writes; opening, closing and shutdown flush state immediately.
+`nativechecks pockets` verifies rotating end-rod/totem charging particles around the player and Blink bossbar naming; replacement at a new target retires the old entrance, retains the shared world, and rejects stale closure attempts. It also verifies the shared two-second creation charge, full-floor validation, one portal pair, origin arrival, live entity transit, cooldown and paired return. It checks 0.6 upward and 0.35 horizontal velocity; Resistance II; and exactly four HP healed over 100 native potion-effect ticks by Regeneration II, including renewal near expiry. Owned exit effects remain until the five-second deadline and then end.
 
-World blocks/entities remain ordinary Minecraft world saves. Portal pairs, return routes and offline player occupancy are saved atomically in `plugins/MythicItems/pockets.yml`. Closing removes portal protection/particles without resetting the world.
+The blink checks prove blocked paths and cancelled teleports consume nothing; successful six-block blinks apply a 1.6 boost and spend one charge; capacity is three; an empty pool cannot teleport; and twenty seconds restores one charge. Recovery and replacement grants preserve the world and portal pair.
+
+World checks verify fixed noon, clear weather, disabled natural spawning/daylight/weather cycles, the centered 1,000-block border, bedrock at minimum height and repair of an existing loaded chunk. Natural, patrol and raid spawns are rejected. Spawn eggs, breeding, spawners and custom/mythic summons are accepted.
+
+`nativechecks pocketsreload`, after a clean stop/restart, verifies the saved pair, a diamond-block construction and a named stored pig. Newly generated chunks retain white concrete over bedrock. A player returning from an archived dimension moves into the canonical world with inventory intact.
+
+`nativechecks selftest` also passes all existing server acceptance checks for grants/recovery, inventory transfers, offline removal, Guardian beams, Sculk, Blazing/Withered Hearts, Dial summons and Totem revival. The Dial fixture advances beyond its recorded used night before testing a second activation.
+
+World blocks and entities remain ordinary Minecraft saves. `pockets.yml` stores one canonical world, at most one active pair, archived world references and online/offline player occupancy. Legacy worlds retain their blocks/entities without an automatic merge. Opening/closing and shutdown flush state immediately; transit and occupancy writes are coalesced.
 
 ## Resource pack and release
 
-`tools/build_pack.py` verifies that the supplied Dimension’s Rend sprite pixels are preserved exactly and validates every custom model/texture reference. Spyglass models, textures and source sprite are removed.
-
-`tools/package_release.py` creates the plugin/resource-pack release and editable source archives. `tools/verify_release.py` checks JAR contents, release hashes, the resource-pack SHA-1, sprite sources, and source archive contents.
+`tools/build_pack.py` verifies the supplied Rend sprite pixels remain unchanged and validates all custom model/texture references. `tools/package_release.py` builds the release and editable-source archives. `tools/verify_release.py` verifies JAR contents, release hashes, pack SHA-1, sprites and source archive contents.
 
 ## Limits
 
-A graphical Minecraft client was not used for this revision. Particle appearance, sound mix and the in-client sprite have server-side/pixel validation, but no new graphical-client acceptance run.
+No graphical Minecraft client was used. Bossbars, sounds, particles and item models have server/pixel checks; their visual appearance and sound mix have not had a new graphical-client acceptance run.

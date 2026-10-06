@@ -190,4 +190,48 @@ class SettingsTest {
     assertFalse(restored.on(MythicType.SCULK, "wardens"));
     restored.close();
   }
+
+  @Test
+  void rendConfigurationValidatesPersistsAndResetsAllDefaults() {
+    var settings = new Settings(folder);
+    var defaults =
+        java.util.Map.ofEntries(
+            java.util.Map.entry("portal-charge", 2d),
+            java.util.Map.entry("close-charge", 1d),
+            java.util.Map.entry("charge", .5),
+            java.util.Map.entry("distance", 6d),
+            java.util.Map.entry("boost", 1.6),
+            java.util.Map.entry("damage", 2d),
+            java.util.Map.entry("blindness", 3d),
+            java.util.Map.entry("cap", 3d),
+            java.util.Map.entry("recharge", 20d),
+            java.util.Map.entry("decay", 2d),
+            java.util.Map.entry("range", 32d),
+            java.util.Map.entry("portal-cooldown", 3d),
+            java.util.Map.entry("exit-up", .6),
+            java.util.Map.entry("exit-forward", .35),
+            java.util.Map.entry("resistance", 2d),
+            java.util.Map.entry("regeneration", 2d),
+            java.util.Map.entry("linger", 5d),
+            java.util.Map.entry("border-radius", 500d));
+    defaults.forEach((key, value) -> assertEquals(value, settings.value(MythicType.REND, key)));
+    for (var spec : settings.specs(MythicType.REND)) {
+      assertThrows(
+          IllegalArgumentException.class, () -> settings.set(MythicType.REND, spec, Double.NaN));
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> settings.set(MythicType.REND, spec, spec.min() - 1));
+      settings.set(MythicType.REND, spec, spec.max());
+    }
+    settings.close();
+    var restored = new Settings(folder);
+    for (var spec : restored.specs(MythicType.REND))
+      assertEquals(spec.max(), restored.value(MythicType.REND, spec.key()));
+    restored.reset(MythicType.REND);
+    restored.close();
+    restored = new Settings(folder);
+    for (var entry : defaults.entrySet())
+      assertEquals(entry.getValue(), restored.value(MythicType.REND, entry.getKey()));
+    restored.close();
+  }
 }

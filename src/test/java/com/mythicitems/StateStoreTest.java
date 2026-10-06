@@ -82,4 +82,29 @@ class StateStoreTest {
     assertEquals(0, a.charges);
     assertEquals(5000, a.recharge);
   }
+
+  @Test
+  void rendSequentialRechargeSurvivesRestartTransferAndOfflineTime() {
+    var store = new StateStore(folder);
+    var a = store.create(MythicType.REND);
+    a.charges = 0;
+    a.recharge = 1000;
+    a.holder = UUID.randomUUID();
+    store.save();
+    a = new StateStore(folder).artifacts.get(a.id);
+    a.recharge(3, 20000, 20999);
+    assertEquals(0, a.charges);
+    a.recharge(3, 20000, 21000);
+    assertEquals(1, a.charges);
+    a.holder = UUID.randomUUID();
+    a.recharge(3, 20000, 40999);
+    assertEquals(1, a.charges);
+    a.recharge(3, 20000, 41000);
+    assertEquals(2, a.charges);
+    a.recharge(3, 20000, 1000000);
+    assertEquals(3, a.charges);
+    a.charges--;
+    a.recharge(3, 20000, 1000001);
+    assertEquals(2, a.charges);
+  }
 }

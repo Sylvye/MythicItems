@@ -38,9 +38,9 @@ public final class NativeChecks extends JavaPlugin {
                 }
                 if (args.length == 1 && args[0].equals("pocketsreload")) {
                   Object pockets = field(mythics, "pockets");
-                  var portals = (List<?>) field(pockets, "portals");
-                  require(!portals.isEmpty(), "saved portal restored");
-                  Location inside = (Location) call(portals.getLast(), "inside", new Class[] {});
+                  Object portal = field(pockets, "portal");
+                  require(portal != null, "saved portal restored");
+                  Location inside = (Location) call(portal, "inside", new Class[] {});
                   World w = inside.getWorld();
                   w.loadChunk(0, 0);
                   require(
@@ -50,8 +50,48 @@ public final class NativeChecks extends JavaPlugin {
                       w.getEntities().stream()
                           .anyMatch(e -> "PocketPersistence".equals(e.getCustomName())),
                       "stored entity survives restart");
+                  require(
+                      w.getBlockAt(320, w.getMinHeight(), 320).getType() == Material.BEDROCK,
+                      "new chunks have a bedrock bottom");
+                  require(
+                      w.getBlockAt(320, 63, 320).getType() == Material.WHITE_CONCRETE,
+                      "new chunks retain white terrain");
+                  var archived = (Set<String>) field(pockets, "archives");
+                  if (!archived.isEmpty()) {
+                    try {
+                      Player returning =
+                          fake(
+                                  "ArchivedGuest",
+                                  getServer().getWorld(archived.iterator().next()),
+                                  4.5,
+                                  64,
+                                  4.5)
+                              .getBukkitEntity();
+                      returning.getInventory().setItem(4, new ItemStack(Material.DIAMOND, 7));
+                      call(
+                          pockets,
+                          "join",
+                          new Class[] {org.bukkit.event.player.PlayerJoinEvent.class},
+                          new org.bukkit.event.player.PlayerJoinEvent(
+                              returning, net.kyori.adventure.text.Component.empty()));
+                      require(
+                          returning.getWorld() == w, "archived player joins canonical dimension");
+                      require(
+                          returning.getInventory().getItem(4).getAmount() == 7,
+                          "redirection preserves inventory");
+                      returning.teleport(
+                          new Location(getServer().getWorlds().getFirst(), 20, 99, 20));
+                    } finally {
+                      clearFakes();
+                    }
+                  }
                   sender.sendMessage(
                       "NATIVE PASS pocketsreload: portal, building and entity restored");
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("renddash")) {
+                  rendDashChecks();
+                  sender.sendMessage("NATIVE PASS renddash");
                   return true;
                 }
                 if (args.length == 1 && args[0].equals("pockets")) {
@@ -243,6 +283,16 @@ public final class NativeChecks extends JavaPlugin {
     var server = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer();
     var list = server.getPlayerList();
     for (var player : fakes) {
+      var bukkit = player.getBukkitEntity();
+      if (bukkit.getWorld().getName().startsWith("mythic_pocket_"))
+        require(
+            bukkit.teleport(new Location(getServer().getWorlds().getFirst(), 20, 99, 20)),
+            "fake exits pocket before cleanup");
+      getServer()
+          .getPluginManager()
+          .callEvent(
+              new org.bukkit.event.player.PlayerQuitEvent(
+                  bukkit, net.kyori.adventure.text.Component.empty()));
       ((List) field(list, "players")).remove(player);
       ((Map) field(list, "playersByUUID")).remove(player.getUUID());
       ((Map) field(list, "playersByName"))
@@ -254,6 +304,182 @@ public final class NativeChecks extends JavaPlugin {
     fakes.clear();
   }
 
+  private void rendDashChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World w = getServer().getWorlds().getFirst();
+    w.setPVP(true);
+    for (int x = -4; x <= 4; x++)
+      for (int z = -4; z <= 12; z++) {
+        w.getBlockAt(x, 98, z).setType(Material.STONE);
+        for (int y = 99; y < 110; y++) w.getBlockAt(x, y, z).setType(Material.AIR);
+      }
+    Object pockets = field(mythics, "pockets");
+    try {
+      var attacker = fake("DashAttacker", w, .5, 99, .5);
+      Player p = attacker.getBukkitEntity();
+      p.setOp(true);
+      p.setRotation(0, 0);
+      var victimHandle = fake("DashVictim", w, .5, 99, 3.5);
+      Player victim = victimHandle.getBukkitEntity();
+      var missed = fake("DashMissed", w, 2.5, 99, 3.5).getBukkitEntity();
+      Pig pig = w.spawn(new Location(w, .5, 99, 4.5), Pig.class);
+      pig.setAI(false);
+      try {
+        ItemStack[] armour = {
+          new ItemStack(Material.NETHERITE_BOOTS),
+          new ItemStack(Material.NETHERITE_LEGGINGS),
+          new ItemStack(Material.NETHERITE_CHESTPLATE),
+          new ItemStack(Material.NETHERITE_HELMET)
+        };
+        for (var piece : armour)
+          piece.addUnsafeEnchantment(org.bukkit.enchantments.Enchantment.PROTECTION, 4);
+        victim.getInventory().setArmorContents(armour);
+        victimHandle.doTick();
+        victimHandle.connection.handleAcceptPlayerLoad(
+            new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        require(
+            victim.getAttribute(Attribute.ARMOR).getValue() == 20, "full armour fixture active");
+        victim.addPotionEffect(
+            new org.bukkit.potion.PotionEffect(
+                org.bukkit.potion.PotionEffectType.RESISTANCE, 200, 4));
+        victim.addPotionEffect(
+            new org.bukkit.potion.PotionEffect(
+                org.bukkit.potion.PotionEffectType.ABSORPTION, 200, 1));
+        victim.setAbsorptionAmount(8);
+        victim.setNoDamageTicks(20);
+        packets(victimHandle);
+        var teleports = new org.bukkit.event.Listener() {};
+        getServer()
+            .getPluginManager()
+            .registerEvent(
+                org.bukkit.event.player.PlayerTeleportEvent.class,
+                teleports,
+                org.bukkit.event.EventPriority.HIGHEST,
+                (listener, e) -> {
+                  if (((org.bukkit.event.player.PlayerTeleportEvent) e).getPlayer().equals(p))
+                    ((org.bukkit.event.player.PlayerTeleportEvent) e).setCancelled(true);
+                },
+                this);
+        try {
+          require(
+              !(boolean) call(pockets, "blink", new Class[] {Player.class}, p),
+              "cancelled dash fails");
+        } finally {
+          org.bukkit.event.HandlerList.unregisterAll(teleports);
+        }
+        require(
+            victim.getHealth() == 20
+                && !victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS),
+            "cancelled teleport cannot damage or blind");
+        require(
+            packets(victimHandle).stream()
+                .noneMatch(
+                    packet ->
+                        packet
+                            instanceof
+                            net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket),
+            "cancelled teleport has no trail");
+        require((boolean) call(pockets, "blink", new Class[] {Player.class}, p), "successful dash");
+        require(
+            Math.abs(victim.getHealth() - 18) < .001,
+            "exact two HP through armour, resistance, enchantments and hurt cooldown");
+        require(victim.getAbsorptionAmount() == 8, "true damage does not consume absorption");
+        require(
+            victim.getPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS).getDuration()
+                == 60,
+            "three seconds of blindness");
+        require(
+            missed.getHealth() == 20
+                && !missed.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS),
+            "near miss is unaffected");
+        require(pig.getHealth() == 10, "non-player contact only plays the sound");
+        var output = packets(victimHandle);
+        for (var type :
+            List.of(
+                net.minecraft.core.particles.ParticleTypes.END_ROD,
+                net.minecraft.core.particles.ParticleTypes.TOTEM_OF_UNDYING)) {
+          var line =
+              output.stream()
+                  .filter(
+                      packet ->
+                          packet
+                                  instanceof
+                                  net.minecraft.network.protocol.game
+                                          .ClientboundLevelParticlesPacket
+                                      particles
+                              && particles.getParticle().getType() == type)
+                  .toList();
+          require(line.size() == 25, "particle line samples: " + type);
+          for (Object packet : line) {
+            var particles =
+                (net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket) packet;
+            require(
+                Math.abs(particles.getX() - .5) < .001
+                    && particles.getZ() >= .5
+                    && particles.getZ() <= 6.5,
+                "straight teleport trail");
+          }
+        }
+        require(
+            output.stream()
+                    .filter(
+                        packet ->
+                            packet
+                                    instanceof
+                                    net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                                && sound
+                                    .getSound()
+                                    .value()
+                                    .location()
+                                    .toString()
+                                    .equals("minecraft:entity.evoker_fangs.attack"))
+                    .count()
+                == 2,
+            "one fangs sound per crossed entity");
+        pig.remove();
+        p.teleport(new Location(w, .5, 99, .5, 0, 0));
+        victim.removePotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS);
+        var protectedHit = new org.bukkit.event.Listener() {};
+        getServer()
+            .getPluginManager()
+            .registerEvent(
+                org.bukkit.event.entity.EntityDamageEvent.class,
+                protectedHit,
+                org.bukkit.event.EventPriority.HIGHEST,
+                (listener, e) -> {
+                  if (((org.bukkit.event.entity.EntityDamageEvent) e).getEntity().equals(victim))
+                    ((org.bukkit.event.entity.EntityDamageEvent) e).setCancelled(true);
+                },
+                this);
+        try {
+          require(
+              (boolean) call(pockets, "blink", new Class[] {Player.class}, p),
+              "dash still moves when damage is protected");
+          require(
+              victim.getHealth() == 18
+                  && !victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS),
+              "protected damage prevents blindness");
+        } finally {
+          org.bukkit.event.HandlerList.unregisterAll(protectedHit);
+        }
+        p.teleport(new Location(w, .5, 99, .5, 0, 0));
+        w.setPVP(false);
+        require(
+            (boolean) call(pockets, "blink", new Class[] {Player.class}, p),
+            "dash works with PvP disabled");
+        require(
+            victim.getHealth() == 18
+                && !victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS),
+            "PvP rules preserved");
+      } finally {
+        pig.remove();
+      }
+    } finally {
+      w.setPVP(true);
+      clearFakes();
+    }
+  }
+
   private void pocketChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World outside = getServer().getWorlds().getFirst();
@@ -263,7 +489,10 @@ public final class NativeChecks extends JavaPlugin {
         for (int y = 99; y < 110; y++) outside.getBlockAt(x, y, z).setType(Material.AIR);
       }
     Object pockets = field(mythics, "pockets");
-    ((List<?>) field(pockets, "portals")).clear();
+    var pairField = pockets.getClass().getDeclaredField("portal");
+    pairField.setAccessible(true);
+    pairField.set(pockets, null);
+    ((Map<?, ?>) field(pockets, "occupants")).clear();
     call(pockets, "save", new Class[] {});
     try {
       var first = fake("PocketHolder", outside, .5, 99, .5);
@@ -296,23 +525,89 @@ public final class NativeChecks extends JavaPlugin {
               null,
               EquipmentSlot.HAND);
       event.setUseItemInHand(org.bukkit.event.Event.Result.ALLOW);
-      call(pockets, "use", new Class[] {org.bukkit.event.player.PlayerInteractEvent.class}, event);
+      call(
+          field(mythics, "abilities"),
+          "use",
+          new Class[] {org.bukkit.event.player.PlayerInteractEvent.class},
+          event);
       first.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
-      for (int t = 0; t < 39; t++) call(pockets, "tick", new Class[] {});
-      require(
-          ((List<?>) field(pockets, "portals")).isEmpty(),
-          "two-second charge must not activate early");
-      call(pockets, "tick", new Class[] {});
+      for (int t = 0; t < 39; t++) call(field(mythics, "abilities"), "tick", new Class[] {});
+      require(field(pockets, "portal") == null, "two-second charge must not activate early");
+      call(field(mythics, "abilities"), "tick", new Class[] {});
       p.setSneaking(false);
-      List<?> list = (List<?>) field(pockets, "portals");
-      require(!list.isEmpty(), "portal creation");
-      Object portal = list.getLast();
+      Object portal = field(pockets, "portal");
+      require(portal != null, "portal creation");
       Location in = (Location) call(portal, "inside", new Class[] {}),
           out = (Location) call(portal, "outside", new Class[] {});
       require(
           in.getWorld().getBlockAt(0, 63, 0).getType() == Material.WHITE_CONCRETE,
           "white terrain generator");
       require(in.getWorld().getBlockAt(0, 64, 0).getType() == Material.AIR, "clear pocket surface");
+      require(in.getWorld().getWorldBorder().getSize() == 1000, "500-block radius border");
+      require(
+          in.getWorld().getTime() == 6000 && !in.getWorld().hasStorm(),
+          "fixed noon and clear weather");
+      require(!in.getWorld().getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE), "daylight frozen");
+      require(!in.getWorld().getGameRuleValue(GameRule.DO_WEATHER_CYCLE), "weather frozen");
+      require(
+          !in.getWorld().getGameRuleValue(GameRule.DO_MOB_SPAWNING), "natural spawning disabled");
+      require(
+          in.getWorld().getBlockAt(0, in.getWorld().getMinHeight(), 0).getType()
+              == Material.BEDROCK,
+          "bedrock floor");
+      in.getWorld().getBlockAt(0, in.getWorld().getMinHeight(), 0).setType(Material.STONE);
+      call(pockets, "refresh", new Class[] {});
+      require(
+          in.getWorld().getBlockAt(0, in.getWorld().getMinHeight(), 0).getType()
+              == Material.BEDROCK,
+          "legacy bedrock repair");
+      Object oldPortal = portal;
+      p.teleport(new Location(outside, 4.5, 99, .5, 0, 90));
+      call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
+      portal = field(pockets, "portal");
+      require(portal != oldPortal, "second opening replaces the pair");
+      Location previousOut = out;
+      out = (Location) call(portal, "outside", new Class[] {});
+      require(out.getBlockX() == 4, "replacement entrance at new target");
+      require(
+          !(boolean)
+              call(
+                  pockets,
+                  "protectedBlock",
+                  new Class[] {org.bukkit.block.Block.class},
+                  previousOut.getBlock()),
+          "retired entrance no longer protected");
+      require(
+          ((Location) call(portal, "inside", new Class[] {})).getWorld() == in.getWorld(),
+          "replacement retains shared world");
+      call(
+          pockets,
+          "close",
+          new Class[] {Player.class, UUID.class},
+          p,
+          call(oldPortal, "id", new Class[] {}));
+      require(field(pockets, "portal") == portal, "stale closure cannot close replacement");
+      in.getWorld().loadChunk(1, 1);
+      for (var reason :
+          List.of(
+              org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.NATURAL,
+              org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.PATROL,
+              org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.RAID)) {
+        Pig unwanted =
+            in.getWorld().spawn(new Location(in.getWorld(), 20, 64, 20), Pig.class, reason);
+        require(!unwanted.isValid(), "unsolicited spawn rejected: " + reason);
+      }
+      for (var reason :
+          List.of(
+              org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.SPAWNER_EGG,
+              org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.BREEDING,
+              org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.SPAWNER,
+              org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM)) {
+        Pig deliberate =
+            in.getWorld().spawn(new Location(in.getWorld(), 20, 64, 20), Pig.class, reason);
+        require(deliberate.isValid(), "deliberate spawn allowed: " + reason);
+        deliberate.remove();
+      }
       Pig pig = outside.spawn(out, Pig.class);
       pig.setAI(false);
       call(
@@ -327,6 +622,10 @@ public final class NativeChecks extends JavaPlugin {
       require(
           pig.getLocation().getBlockX() == 0 && pig.getLocation().getBlockZ() == 0,
           "origin arrival");
+      require(Math.abs(pig.getVelocity().getY() - .6) < .001, "portal upward velocity");
+      require(
+          Math.abs(pig.getVelocity().clone().setY(0).length() - .35) < .001,
+          "portal horizontal momentum");
       pig.teleport(in);
       call(
           pockets,
@@ -348,7 +647,7 @@ public final class NativeChecks extends JavaPlugin {
           false);
       require(pig.getWorld() == outside, "paired return portal");
       pig.remove();
-      p.teleport(in);
+      p.teleport(new Location(in.getWorld(), 4.5, 64, 4.5));
       call(pockets, "tick", new Class[] {});
       require(
           p.getPotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE).getAmplifier() == 1,
@@ -356,19 +655,158 @@ public final class NativeChecks extends JavaPlugin {
       require(
           p.getPotionEffect(org.bukkit.potion.PotionEffectType.REGENERATION).getAmplifier() == 1,
           "Regeneration II");
-      p.teleport(new Location(outside, .5, 99, .5, 0, 90));
+      p.setFoodLevel(0);
+      p.setHealth(10);
+      for (int elapsed = 0; elapsed < 100; elapsed++) {
+        call(pockets, "tick", new Class[] {});
+        // Tick the native active-effect container, including its own remaining duration.
+        var effects = first.getActiveEffectsMap();
+        for (var entry : new ArrayList<>(effects.entrySet())) {
+          if (!entry
+              .getValue()
+              .tickServer((net.minecraft.server.level.ServerLevel) first.level(), first, () -> {}))
+            effects.remove(entry.getKey());
+        }
+      }
+      require(
+          p.getHealth() >= 13.9 && p.getHealth() <= 14.1,
+          "Regeneration II heals four HP over 100 native effect ticks");
+      p.teleport(out.clone().setDirection(new org.bukkit.util.Vector(0, -1, 0)));
       call(
           pockets,
           "close",
           new Class[] {Player.class, UUID.class},
           p,
           (UUID) call(portal, "id", new Class[] {}));
-      require(!list.contains(portal), "empty portal closes");
+      require(field(pockets, "portal") == null, "empty portal closes");
+      for (int elapsed = 0; elapsed < 99; elapsed++) call(pockets, "tick", new Class[] {});
+      require(
+          p.hasPotionEffect(org.bukkit.potion.PotionEffectType.REGENERATION),
+          "exit boon lasts just under five seconds");
+      call(pockets, "tick", new Class[] {});
+      require(
+          !p.hasPotionEffect(org.bukkit.potion.PotionEffectType.REGENERATION),
+          "owned exit boon ends at five seconds");
       Location before = p.getLocation();
       p.setRotation(0, 0);
-      call(pockets, "blink", new Class[] {Player.class}, p);
-      require(p.getLocation().distance(before) > 3.9, "four-block blink");
-      require(p.getVelocity().length() > .7, "blink boost");
+      Object abilities = field(mythics, "abilities");
+      packets(first);
+      event =
+          new org.bukkit.event.player.PlayerInteractEvent(
+              p,
+              org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
+              p.getInventory().getItemInMainHand(),
+              null,
+              null,
+              EquipmentSlot.HAND);
+      event.setUseItemInHand(org.bukkit.event.Event.Result.ALLOW);
+      call(
+          abilities, "use", new Class[] {org.bukkit.event.player.PlayerInteractEvent.class}, event);
+      first.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
+      for (int t = 0; t < 9; t++) call(abilities, "tick", new Class[] {});
+      var bar =
+          (net.kyori.adventure.bossbar.BossBar)
+              ((Map<?, ?>) field(abilities, "bars")).get(p.getUniqueId());
+      require(
+          net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+              .serialize(bar.name())
+              .equals("Rend blink charge"),
+          "blink charging bossbar name");
+      var chargingPackets = packets(first);
+      for (var type :
+          List.of(
+              net.minecraft.core.particles.ParticleTypes.END_ROD,
+              net.minecraft.core.particles.ParticleTypes.TOTEM_OF_UNDYING)) {
+        var ring =
+            chargingPackets.stream()
+                .filter(
+                    packet ->
+                        packet
+                                instanceof
+                                net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                    particle
+                            && particle.getParticle().getType() == type)
+                .toList();
+        require(ring.size() >= 8, "both particles while charging blink");
+        for (Object packet : ring) {
+          var particle =
+              (net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket) packet;
+          double dx = particle.getX() - p.getLocation().getX();
+          double dz = particle.getZ() - p.getLocation().getZ();
+          require(Math.abs(dx * dx + dz * dz - .49) < .001, "particles surround charging player");
+        }
+      }
+      call(abilities, "cancelCharge", new Class[] {Player.class}, p);
+      Object dash = call(pockets, "action", new Class[] {Player.class}, p);
+      var canceller = new org.bukkit.event.Listener() {};
+      getServer()
+          .getPluginManager()
+          .registerEvent(
+              org.bukkit.event.player.PlayerTeleportEvent.class,
+              canceller,
+              org.bukkit.event.EventPriority.HIGHEST,
+              (listener, e) -> {
+                if (((org.bukkit.event.player.PlayerTeleportEvent) e).getPlayer().equals(p))
+                  ((org.bukkit.event.player.PlayerTeleportEvent) e).setCancelled(true);
+              },
+              this);
+      try {
+        call(
+            pockets,
+            "activate",
+            new Class[] {Player.class, UUID.class, dash.getClass()},
+            p,
+            a.id,
+            dash);
+        require(
+            a.charges == 3 && p.getLocation().distance(before) < .001,
+            "cancelled dash consumes nothing");
+      } finally {
+        org.bukkit.event.HandlerList.unregisterAll(canceller);
+      }
+      p.setRotation(0, 90);
+      call(
+          pockets,
+          "activate",
+          new Class[] {Player.class, UUID.class, dash.getClass()},
+          p,
+          a.id,
+          dash);
+      require(a.charges == 3, "obstructed dash consumes nothing");
+      p.setRotation(0, 0);
+      call(
+          pockets,
+          "activate",
+          new Class[] {Player.class, UUID.class, dash.getClass()},
+          p,
+          a.id,
+          dash);
+      require(
+          a.charges == 2 && p.getLocation().distance(before) > 5.9,
+          "six-block dash spends one charge");
+      require(p.getVelocity().length() > 1.5, "dash boost");
+      for (int spent = 0; spent < 2; spent++)
+        call(
+            pockets,
+            "activate",
+            new Class[] {Player.class, UUID.class, dash.getClass()},
+            p,
+            a.id,
+            dash);
+      require(a.charges == 0, "three dash capacity");
+      Location empty = p.getLocation();
+      call(
+          pockets,
+          "activate",
+          new Class[] {Player.class, UUID.class, dash.getClass()},
+          p,
+          a.id,
+          dash);
+      require(empty.distance(p.getLocation()) < .001, "empty dash pool cannot teleport");
+      a.recharge = System.currentTimeMillis() - 20001;
+      call(pockets, "recharge", new Class[] {StateStore.Artifact.class}, a);
+      require(a.charges == 1, "one sequential recharge after twenty seconds");
+      p.teleport(new Location(outside, .5, 99, .5, 0, 90));
       in.getWorld().getBlockAt(8, 64, 8).setType(Material.DIAMOND_BLOCK);
       Pig stored = in.getWorld().spawn(new Location(in.getWorld(), 8.5, 64, 10.5), Pig.class);
       stored.setAI(false);
@@ -376,7 +814,26 @@ public final class NativeChecks extends JavaPlugin {
       stored.setPersistent(true);
       p.setRotation(0, 90);
       call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
-      require(!list.isEmpty(), "portal retained for restart");
+      require(field(pockets, "portal") != null, "portal retained for restart");
+      Object retained = field(pockets, "portal");
+      String canonical = (String) field(pockets, "sharedWorld");
+      purge(MythicType.REND);
+      require(field(pockets, "portal") == retained, "recovery preserves pair");
+      grant(p, MythicType.REND);
+      require(field(pockets, "sharedWorld").equals(canonical), "regrant preserves canonical world");
+      var replacement =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
+      call(pockets, "open", new Class[] {Player.class, UUID.class}, p, replacement.id);
+      require(field(pockets, "portal") != retained, "replacement item can replace the pair");
+      require(
+          field(pockets, "sharedWorld").equals(canonical), "replacement retains canonical world");
+      var saved =
+          org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+              new java.io.File(mythics.getDataFolder(), "pockets.yml"));
+      require(
+          saved.getConfigurationSection("portals").getKeys(false).size() == 1,
+          "replacement saves exactly one pair");
       in.getWorld().save();
       getLogger()
           .info(
@@ -539,7 +996,12 @@ public final class NativeChecks extends JavaPlugin {
       dialFeedback(first);
       gaze(p);
       getLogger().info("NATIVE PASS creaking-owner-gaze-filter");
-      world.setTime(18000);
+      // The preceding feedback fixture already spent this artifact's use for the night.
+      var usedDial =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
+      long usedNight = usedDial.nights.getOrDefault(world.getUID().toString(), Long.MIN_VALUE);
+      world.setFullTime((Math.max(world.getFullTime() / 24000, usedNight) + 1) * 24000 + 18000);
       packets(first);
       begin(p, true);
       for (int i = 0; i < 40; i++) call(field(mythics, "abilities"), "tick", new Class[] {});

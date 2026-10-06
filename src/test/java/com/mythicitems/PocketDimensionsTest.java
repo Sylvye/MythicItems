@@ -25,8 +25,7 @@ class PocketDimensionsTest {
     id = fixture.grant(MythicType.REND).id;
     outside = fixture.player.getWorld();
     var pocketWorld =
-        new org.mockbukkit.mockbukkit.world.WorldMock(
-            new WorldCreator("mythic_pocket_" + id.toString().replace("-", "")));
+        new org.mockbukkit.mockbukkit.world.WorldMock(new WorldCreator("mythic_pocket_shared"));
     fixture.server.addWorld(pocketWorld);
     inside = pocketWorld;
     floor(outside);
@@ -53,11 +52,15 @@ class PocketDimensionsTest {
   }
 
   org.bukkit.entity.Player aim() {
+    return aim(0);
+  }
+
+  org.bukkit.entity.Player aim(int x) {
     var p = spy(fixture.player);
     doReturn(
             new RayTraceResult(
-                new org.bukkit.util.Vector(.5, 64, .5),
-                outside.getBlockAt(0, 63, 0),
+                new org.bukkit.util.Vector(x + .5, 64, .5),
+                outside.getBlockAt(x, 63, 0),
                 org.bukkit.block.BlockFace.UP))
         .when(p)
         .rayTraceBlocks(32, FluidCollisionMode.NEVER);
@@ -216,5 +219,219 @@ class PocketDimensionsTest {
     assertEquals(Material.PAPER, stack.getType());
     assertEquals("rend", stack.getItemMeta().getItemModel().getKey());
     assertTrue(stack.hasData(io.papermc.paper.datacomponent.DataComponentTypes.CONSUMABLE));
+  }
+
+  Object pair() throws Exception {
+    var field = PocketDimensions.class.getDeclaredField("portal");
+    field.setAccessible(true);
+    return field.get(pockets);
+  }
+
+  @Test
+  void sequentialOpeningReplacesPairWhileStorageAndRecoveryPreserveIt() throws Exception {
+    open();
+    Object first = pair();
+    invoke(
+        "open",
+        new Class[] {org.bukkit.entity.Player.class, UUID.class},
+        aim(6),
+        UUID.randomUUID());
+    assertNotSame(first, pair());
+    Object replacement = pair();
+    assertFalse(pockets.protectedBlock(outside.getBlockAt(0, 64, 0)));
+    assertTrue(pockets.protectedBlock(outside.getBlockAt(6, 64, 0)));
+    fixture.player.getInventory().setItemInMainHand(null);
+    pockets.tick();
+    assertSame(replacement, pair());
+    fixture.plugin.protection.recover(MythicType.REND);
+    id = fixture.grant(MythicType.REND).id;
+    assertSame(replacement, pair());
+    assertEquals(
+        1,
+        fixture.server.getWorlds().stream()
+            .filter(w -> w.getName().startsWith("mythic_pocket_"))
+            .count());
+    pockets = new PocketDimensions(fixture.plugin);
+    assertNotNull(pair());
+    assertTrue(pockets.protectedBlock(inside.getBlockAt(0, 64, 0)));
+    var saved =
+        org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+            new java.io.File(fixture.plugin.getDataFolder(), "pockets.yml"));
+    assertEquals(1, saved.getConfigurationSection("portals").getKeys(false).size());
+    assertTrue(pockets.protectedBlock(outside.getBlockAt(6, 64, 0)));
+  }
+
+  @Test
+  void invalidReplacementRetainsExistingPair() throws Exception {
+    open();
+    Object first = pair();
+    outside.getBlockAt(7, 63, 1).setType(Material.AIR);
+    invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(6), id);
+    assertSame(first, pair());
+    assertTrue(pockets.protectedBlock(outside.getBlockAt(0, 64, 0)));
+  }
+
+  @Test
+  void onlineAndOfflineOccupancyPreventReplacement() throws Exception {
+    open();
+    Object first = pair();
+    var guest = fixture.server.addPlayer();
+    guest.teleport(new Location(inside, 5, 64, 5));
+    invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(6), id);
+    assertSame(first, pair());
+    guest.teleport(new Location(outside, 5, 64, 5));
+    var occupants = PocketDimensions.class.getDeclaredField("occupants");
+    occupants.setAccessible(true);
+    ((java.util.Map<UUID, String>) occupants.get(pockets)).put(UUID.randomUUID(), inside.getName());
+    invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(6), id);
+    assertSame(first, pair());
+  }
+
+  @Test
+  void staleClosureCannotCloseReplacement() throws Exception {
+    open();
+    var idMethod = pair().getClass().getDeclaredMethod("id");
+    idMethod.setAccessible(true);
+    UUID old = (UUID) idMethod.invoke(pair());
+    open();
+    Object replacement = pair();
+    invoke("close", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(), old);
+    assertSame(replacement, pair());
+  }
+
+  @Test
+  void newestLegacyPairWinsAndOfflineOccupantsAreConsolidated() throws Exception {
+    open();
+    var file = new java.io.File(fixture.plugin.getDataFolder(), "pockets.yml");
+    var y = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
+    String old = y.getConfigurationSection("portals").getKeys(false).iterator().next();
+    var extra =
+        new org.mockbukkit.mockbukkit.world.WorldMock(new WorldCreator("mythic_pocket_legacy"));
+    fixture.server.addWorld(extra);
+    floor(extra);
+    extra.getBlockAt(9, 64, 9).setType(Material.DIAMOND_BLOCK);
+    UUID newest = UUID.randomUUID(), offline = UUID.randomUUID();
+    y.set("worlds", java.util.List.of(inside.getName(), extra.getName()));
+    String root = "portals." + newest;
+    y.set(root + ".artifact", UUID.randomUUID().toString());
+    y.set(root + ".outside.world", outside.getName());
+    y.set(root + ".outside.x", 10.5);
+    y.set(root + ".outside.y", 64);
+    y.set(root + ".outside.z", 10.5);
+    y.set(root + ".inside.world", extra.getName());
+    y.set(root + ".inside.x", .5);
+    y.set(root + ".inside.y", 64);
+    y.set(root + ".inside.z", .5);
+    y.set("occupants." + offline, inside.getName());
+    y.save(file);
+    pockets = new PocketDimensions(fixture.plugin);
+    y = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
+    assertEquals(extra.getName(), y.getString("shared-world"));
+    assertEquals(
+        java.util.Set.of(newest.toString()), y.getConfigurationSection("portals").getKeys(false));
+    assertEquals(extra.getName(), y.getString("occupants." + offline));
+    assertTrue(y.getStringList("archives").contains(inside.getName()));
+    assertFalse(pockets.protectedBlock(outside.getBlockAt(0, 64, 0)));
+    assertEquals(Material.DIAMOND_BLOCK, extra.getBlockAt(9, 64, 9).getType());
+    pockets = new PocketDimensions(fixture.plugin);
+    assertNotNull(pair());
+  }
+
+  @Test
+  void strongerExternalEffectsAreNeverShortenedOrRemoved() throws Exception {
+    var type = org.bukkit.potion.PotionEffectType.REGENERATION;
+    fixture.player.addPotionEffect(new org.bukkit.potion.PotionEffect(type, 600, 3));
+    invoke(
+        "boon",
+        new Class[] {
+          org.bukkit.entity.Player.class,
+          org.bukkit.potion.PotionEffectType.class,
+          int.class,
+          int.class
+        },
+        fixture.player,
+        type,
+        2,
+        125);
+    invoke(
+        "boon",
+        new Class[] {
+          org.bukkit.entity.Player.class,
+          org.bukkit.potion.PotionEffectType.class,
+          int.class,
+          int.class
+        },
+        fixture.player,
+        type,
+        2,
+        0);
+    assertEquals(3, fixture.player.getPotionEffect(type).getAmplifier());
+    assertEquals(600, fixture.player.getPotionEffect(type).getDuration());
+  }
+
+  @Test
+  void sweptDashDetectsBodyIntersectionsAndRejectsNearMisses() throws Exception {
+    var owner = mock(org.bukkit.entity.Player.class);
+    when(owner.getWidth()).thenReturn(.6);
+    when(owner.getHeight()).thenReturn(1.8);
+    var target = mock(Entity.class);
+    Location start = new Location(outside, 0, 64, 0), end = new Location(outside, 0, 64, 6);
+    for (double x : new double[] {0, .55}) {
+      when(target.getBoundingBox())
+          .thenReturn(new org.bukkit.util.BoundingBox(x - .3, 64, 2.7, x + .3, 65.8, 3.3));
+      assertTrue(
+          (boolean)
+              invoke(
+                  "intersects",
+                  new Class[] {
+                    org.bukkit.entity.Player.class, Entity.class, Location.class, Location.class
+                  },
+                  owner,
+                  target,
+                  start,
+                  end));
+    }
+    for (var box :
+        java.util.List.of(
+            new org.bukkit.util.BoundingBox(1.7, 64, 2.7, 2.3, 65.8, 3.3),
+            new org.bukkit.util.BoundingBox(-.3, 64, 7.7, .3, 65.8, 8.3),
+            new org.bukkit.util.BoundingBox(-.3, 67, 2.7, .3, 68.8, 3.3))) {
+      when(target.getBoundingBox()).thenReturn(box);
+      assertFalse(
+          (boolean)
+              invoke(
+                  "intersects",
+                  new Class[] {
+                    org.bukkit.entity.Player.class, Entity.class, Location.class, Location.class
+                  },
+                  owner,
+                  target,
+                  start,
+                  end));
+    }
+  }
+
+  @Test
+  void trueDamageIgnoresAbsorptionAndRespectsCancellation() {
+    var target = fixture.server.addPlayer();
+    target.setAbsorptionAmount(8);
+    assertTrue(fixture.plugin.nativeBridge.trueDamage(fixture.player, target, 2));
+    assertEquals(18, target.getHealth());
+    assertEquals(8, target.getAbsorptionAmount());
+    var listener =
+        new org.bukkit.event.Listener() {
+          @org.bukkit.event.EventHandler
+          public void damage(org.bukkit.event.entity.EntityDamageEvent e) {
+            if (e.getEntity().equals(target)) e.setCancelled(true);
+          }
+        };
+    fixture.server.getPluginManager().registerEvents(listener, fixture.plugin);
+    try {
+      assertFalse(fixture.plugin.nativeBridge.trueDamage(fixture.player, target, 2));
+      assertEquals(18, target.getHealth());
+      assertEquals(8, target.getAbsorptionAmount());
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(listener);
+    }
   }
 }

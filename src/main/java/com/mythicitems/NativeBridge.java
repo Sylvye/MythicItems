@@ -25,6 +25,22 @@ interface NativeBridge {
     skull.setVelocity(direction.clone().normalize().multiply(speed));
   }
 
+  /** API-only fallback; Paper uses its native damage pipeline below. */
+  default boolean trueDamage(Player owner, Player victim, double damage) {
+    var event =
+        new org.bukkit.event.entity.EntityDamageByEntityEvent(
+            owner,
+            victim,
+            org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK,
+            damage);
+    org.bukkit.Bukkit.getPluginManager().callEvent(event);
+    if (event.isCancelled()) return false;
+    double amount = Math.max(0, event.getFinalDamage());
+    victim.setLastDamageCause(event);
+    victim.setHealth(Math.max(0, victim.getHealth() - amount));
+    return amount > 0;
+  }
+
   default void adoptSkull(org.bukkit.entity.WitherSkull skull) {}
 
   default void tick() {}

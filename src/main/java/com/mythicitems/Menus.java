@@ -154,6 +154,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     boolean consumed = false;
     try {
       artifact = plugin.store.create(type);
+      if (type == MythicType.REND) artifact.charges = plugin.settings.integer(type, "cap");
       var item = plugin.items.make(artifact);
       String recipe = "mythic_" + type.key;
       String failure =

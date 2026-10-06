@@ -98,6 +98,7 @@ public class MythicItemsPlugin extends JavaPlugin {
 
                   public ItemStack create(Player player) {
                     var a = store.create(t);
+                    if (t == MythicType.REND) a.charges = settings.integer(t, "cap");
                     // Keep the staged identity out of custody until the durable allowance and
                     // result delivery commit. An interrupted attempt cannot restore a free item.
                     return items.make(a);
@@ -193,6 +194,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       }
     menus.refreshViews();
     abilities.refresh();
+    if (pockets != null) pockets.refresh();
   }
 
   void resetAllowance(MythicType type) {

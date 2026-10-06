@@ -44,7 +44,10 @@ public final class Settings {
       add(t, "enabled", "Enabled", 1, 0, 1, 1, true);
       add(t, "passives", "Passives enabled", 1, 0, 1, 1, true);
       add(t, "active", "Actives enabled", 1, 0, 1, 1, true);
-      if (t == MythicType.SCULK || t == MythicType.DIAL || t == MythicType.BLAZING)
+      if (t == MythicType.SCULK
+          || t == MythicType.DIAL
+          || t == MythicType.BLAZING
+          || t == MythicType.REND)
         add(t, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     }
     n(MythicType.GUARDIAN, "strength", "Water strength level", 3, 0, 10, 1, true);
@@ -124,6 +127,31 @@ public final class Settings {
     n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);
     n(MythicType.DIAL, "summon-particles", "Summon announcement particles", 120, 0, 600, 20, true);
     n(MythicType.DIAL, "summon-volume", "Summon announcement volume", 1, 0, 4, .1, false);
+    n(MythicType.REND, "portal-charge", "Portal opening seconds", 2, 0.1, 60, 0.1, false);
+    n(MythicType.REND, "close-charge", "Portal closing seconds", 1, 0.1, 60, 0.1, false);
+    n(MythicType.REND, "charge", "Blink charge seconds", 0.5, 0.05, 60, 0.05, false);
+    n(MythicType.REND, "distance", "Blink distance", 6, 0.25, 32, 0.25, false);
+    n(MythicType.REND, "boost", "Blink boost", 1.6, 0, 4, 0.1, false);
+    n(MythicType.REND, "damage", "Blink true damage (HP)", 2, 0, 100, .5, false);
+    n(MythicType.REND, "blindness", "Blink blindness seconds", 3, 0, 60, .5, false);
+    n(MythicType.REND, "cap", "Maximum blink charges", 3, 1, 10, 1, true);
+    n(MythicType.REND, "recharge", "Sequential blink recharge seconds", 20, 1, 600, 1, false);
+    n(MythicType.REND, "range", "Portal targeting range", 32, 1, 128, 1, false);
+    n(
+        MythicType.REND,
+        "portal-cooldown",
+        "Portal transit cooldown seconds",
+        3,
+        0.1,
+        60,
+        0.1,
+        false);
+    n(MythicType.REND, "exit-up", "Portal upward velocity", 0.6, 0, 4, 0.05, false);
+    n(MythicType.REND, "exit-forward", "Portal horizontal velocity", 0.35, 0, 4, 0.05, false);
+    n(MythicType.REND, "resistance", "Pocket resistance level", 2, 0, 10, 1, true);
+    n(MythicType.REND, "regeneration", "Pocket regeneration level", 2, 0, 10, 1, true);
+    n(MythicType.REND, "linger", "Exit boon linger seconds", 5, 0, 120, 1, false);
+    n(MythicType.REND, "border-radius", "Pocket border radius", 500, 32, 10000, 32, true);
     n(MythicType.TOTEM, "cap", "Maximum charges", 3, 1, 3, 1, true);
     n(MythicType.TOTEM, "recharge", "Charges per overworld dawn", 1, 1, 3, 1, true);
     n(MythicType.TOTEM, "healing", "Full healing seconds", 3, .1, 60, .5, false);

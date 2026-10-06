@@ -11,7 +11,6 @@ import org.bukkit.event.entity.*;
 import org.bukkit.event.player.*;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.generator.WorldInfo;
-import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.potion.*;
 import org.bukkit.util.Vector;
 
@@ -19,17 +18,65 @@ import org.bukkit.util.Vector;
 final class PocketDimensions implements Listener {
   private final MythicItemsPlugin plugin;
   private final java.io.File file;
-  private final List<Portal> portals = new ArrayList<>();
-  private final Map<UUID, Charge> charges = new HashMap<>();
+  private Portal portal;
+  private String sharedWorld;
+  private final Set<String> archives = new LinkedHashSet<>();
+  private final Map<UUID, Long> linger = new HashMap<>();
+  private final Map<UUID, Set<PotionEffectType>> owned = new HashMap<>();
+  private boolean applying;
   private final Map<UUID, Long> cooldowns = new HashMap<>();
-  private final Map<UUID, UUID> routes = new HashMap<>();
   private final Map<UUID, String> occupants = new HashMap<>();
   private boolean saveQueued;
   private long tick;
 
   private record Portal(UUID id, UUID artifact, Location outside, Location inside) {}
 
-  private record Charge(UUID artifact, boolean sneak, UUID closing, int start) {}
+  record Action(boolean sneak, UUID closing) {}
+
+  Action action(Player p) {
+    Portal aimed = p.isSneaking() ? aimed(p) : null;
+    return new Action(p.isSneaking(), aimed == null ? null : aimed.id);
+  }
+
+  private double v(String key) {
+    return plugin.settings.value(MythicType.REND, key);
+  }
+
+  void activate(Player p, UUID id, Action action) {
+    var held = plugin.protection.held(p);
+    if (held == null
+        || !held.id.equals(id)
+        || held.type != MythicType.REND
+        || !p.getUniqueId().equals(held.holder)
+        || !p.hasPermission("mythicitems.use")
+        || !plugin.settings.active(MythicType.REND)) return;
+    if (action.sneak) {
+      if (action.closing == null) open(p, id);
+      else close(p, action.closing);
+    } else {
+      recharge(held);
+      if (held.charges <= 0) {
+        tell(p, "No blink charges available.");
+        return;
+      }
+      if (blink(p)) {
+        if (held.charges == plugin.settings.integer(MythicType.REND, "cap"))
+          held.recharge = System.currentTimeMillis();
+        held.charges--;
+        plugin.store.save();
+        plugin.items.refresh(p.getInventory().getItemInMainHand());
+      }
+    }
+  }
+
+  void recharge(StateStore.Artifact a) {
+    int before = a.charges;
+    a.recharge(
+        plugin.settings.integer(MythicType.REND, "cap"),
+        (long) (v("recharge") * 1000),
+        System.currentTimeMillis());
+    if (before != a.charges) plugin.store.save();
+  }
 
   PocketDimensions(MythicItemsPlugin plugin) {
     this.plugin = plugin;
@@ -41,7 +88,11 @@ final class PocketDimensions implements Listener {
       } catch (Exception ex) {
         throw new IllegalStateException("Cannot read pocket portals", ex);
       }
-    for (String name : y.getStringList("worlds")) world(name);
+    archives.addAll(y.getStringList("worlds"));
+    archives.addAll(y.getStringList("archives"));
+    sharedWorld = y.getString("shared-world");
+    for (String name : archives) world(name);
+    if (sharedWorld != null) world(sharedWorld);
     // Bukkit resolves Location worlds during YAML deserialization. Read again after loading
     // every pocket world so saved anchors have live world references on server restart.
     if (file.exists())
@@ -57,26 +108,34 @@ final class PocketDimensions implements Listener {
         Location in = readLocation(y, "portals." + id + ".inside");
         if (out == null || in == null || out.getWorld() == null || in.getWorld() == null)
           throw new IllegalStateException("Missing world for saved portal " + id);
-        portals.add(
+        portal =
             new Portal(
                 UUID.fromString(id),
                 UUID.fromString(y.getString("portals." + id + ".artifact")),
                 out,
-                in));
+                in);
+        sharedWorld = in.getWorld().getName();
+        archives.add(sharedWorld);
       }
     var players = y.getConfigurationSection("occupants");
     if (players != null)
       for (String id : players.getKeys(false))
         occupants.put(UUID.fromString(id), players.getString(id));
-    var r = y.getConfigurationSection("routes");
-    if (r != null)
-      for (String id : r.getKeys(false))
-        routes.put(UUID.fromString(id), UUID.fromString(r.getString(id)));
+    if (sharedWorld == null && !archives.isEmpty())
+      sharedWorld = new ArrayList<>(archives).get(archives.size() - 1);
+    archives.remove(sharedWorld);
+    occupants.replaceAll((id, name) -> archives.contains(name) ? sharedWorld : name);
+    refresh();
+    for (Player p : Bukkit.getOnlinePlayers()) redirect(p);
+    save();
   }
 
   private World world(String name) {
     World w = Bukkit.getWorld(name);
-    if (w != null) return w;
+    if (w != null) {
+      rules(w);
+      return w;
+    }
     w =
         Bukkit.createWorld(
             new WorldCreator(name)
@@ -124,34 +183,92 @@ final class PocketDimensions implements Listener {
                         for (int bx = 0; bx < 16; bx++)
                           for (int bz = 0; bz < 16; bz++)
                             for (int y = data.getMinHeight(); y < 64; y++)
-                              data.setBlock(bx, y, bz, Material.WHITE_CONCRETE);
+                              data.setBlock(
+                                  bx,
+                                  y,
+                                  bz,
+                                  y == data.getMinHeight()
+                                      ? Material.BEDROCK
+                                      : Material.WHITE_CONCRETE);
                       }
                     }));
     if (w == null) throw new IllegalStateException("Cannot create pocket world " + name);
     w.setSpawnLocation(0, 64, 0);
+    rules(w);
     return w;
   }
 
-  private String name(UUID artifact) {
-    return "mythic_pocket_" + artifact.toString().replace("-", "");
+  private World shared() {
+    if (sharedWorld == null) sharedWorld = "mythic_pocket_shared";
+    return world(sharedWorld);
+  }
+
+  void refresh() {
+    if (sharedWorld != null) {
+      World w = world(sharedWorld);
+      for (Chunk c : w.getLoadedChunks()) bedrock(c);
+    }
+  }
+
+  private void rules(World w) {
+    w.setTime(6000);
+    w.setStorm(false);
+    w.setThundering(false);
+    w.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, false);
+    w.setGameRule(GameRule.DO_WEATHER_CYCLE, false);
+    w.setGameRule(GameRule.DO_MOB_SPAWNING, false);
+    w.setGameRule(GameRule.DO_PATROL_SPAWNING, false);
+    w.setGameRule(GameRule.DO_TRADER_SPAWNING, false);
+    w.setGameRule(GameRule.DO_WARDEN_SPAWNING, false);
+    w.setGameRule(GameRule.DISABLE_RAIDS, true);
+    w.getWorldBorder().setCenter(0, 0);
+    w.getWorldBorder().setSize(v("border-radius") * 2);
+  }
+
+  private void bedrock(Chunk c) {
+    int y = c.getWorld().getMinHeight();
+    for (int x = 0; x < 16; x++)
+      for (int z = 0; z < 16; z++)
+        if (c.getBlock(x, y, z).getType() != Material.BEDROCK)
+          c.getBlock(x, y, z).setType(Material.BEDROCK, false);
+  }
+
+  @EventHandler
+  public void loaded(org.bukkit.event.world.ChunkLoadEvent e) {
+    if (e.getWorld().getName().equals(sharedWorld)) bedrock(e.getChunk());
+  }
+
+  @EventHandler(ignoreCancelled = true)
+  public void spawn(CreatureSpawnEvent e) {
+    if (!e.getLocation().getWorld().getName().equals(sharedWorld)) return;
+    switch (e.getSpawnReason()) {
+      case NATURAL,
+          CHUNK_GEN,
+          PATROL,
+          RAID,
+          VILLAGE_INVASION,
+          VILLAGE_DEFENSE,
+          REINFORCEMENTS,
+          NETHER_PORTAL,
+          LIGHTNING,
+          TRAP,
+          JOCKEY ->
+          e.setCancelled(true);
+      default -> {}
+    }
   }
 
   void save() {
     var y = new YamlConfiguration();
-    y.set(
-        "worlds",
-        Bukkit.getWorlds().stream()
-            .map(World::getName)
-            .filter(n -> n.startsWith("mythic_pocket_"))
-            .toList());
-    for (Portal p : portals) {
-      String root = "portals." + p.id + ".";
-      y.set(root + "artifact", p.artifact.toString());
-      writeLocation(y, root + "outside", p.outside);
-      writeLocation(y, root + "inside", p.inside);
+    y.set("shared-world", sharedWorld);
+    y.set("archives", new ArrayList<>(archives));
+    if (portal != null) {
+      String root = "portals." + portal.id + ".";
+      y.set(root + "artifact", portal.artifact.toString());
+      writeLocation(y, root + "outside", portal.outside);
+      writeLocation(y, root + "inside", portal.inside);
     }
     occupants.forEach((id, world) -> y.set("occupants." + id, world));
-    routes.forEach((id, portal) -> y.set("routes." + id, portal.toString()));
     Settings.atomic(y, file.toPath());
     saveQueued = false;
   }
@@ -193,127 +310,146 @@ final class PocketDimensions implements Listener {
   }
 
   boolean protectedBlock(Block b) {
-    return portals.stream()
-        .anyMatch(
-            p ->
-                occupies(b.getLocation(), p.outside, 1, 1)
-                    || occupies(b.getLocation(), p.inside, 1, 1));
+    return portal != null
+        && (occupies(b.getLocation(), portal.outside, 1, 1)
+            || occupies(b.getLocation(), portal.inside, 1, 1));
   }
 
   private Portal aimed(Player player) {
-    var hit = player.rayTraceBlocks(32, FluidCollisionMode.NEVER);
+    var hit = player.rayTraceBlocks(v("range"), FluidCollisionMode.NEVER);
     if (hit == null || hit.getHitBlock() == null) return null;
-    Location at = hit.getHitBlock().getLocation().add(0, 1, 0);
-    return portals.stream()
-        .filter(p -> occupies(at, p.outside, 0, 0) || occupies(at, p.inside, 0, 0))
-        .findFirst()
-        .orElse(null);
+    Location at = hit.getHitBlock().getLocation().clone().add(0, 1, 0);
+    return portal != null
+            && (occupies(at, portal.outside, 0, 0) || occupies(at, portal.inside, 0, 0))
+        ? portal
+        : null;
   }
 
-  @EventHandler(priority = EventPriority.HIGH)
-  public void use(PlayerInteractEvent e) {
-    if (!e.getAction().isRightClick()
-        || e.getHand() != EquipmentSlot.HAND
-        || e.useItemInHand() == Event.Result.DENY
-        || (e.getAction() == Action.RIGHT_CLICK_BLOCK
-            && e.useInteractedBlock() == Event.Result.DENY)) return;
-    var a = plugin.items.state(e.getItem());
-    if (a == null
-        || a.type != MythicType.REND
-        || !plugin.settings.active(a.type)
-        || !e.getPlayer().hasPermission("mythicitems.use")) return;
-    Player p = e.getPlayer();
-    e.setUseInteractedBlock(Event.Result.DENY);
-    if (!charges.containsKey(p.getUniqueId())) {
-      Portal close = p.isSneaking() ? aimed(p) : null;
-      charges.put(
-          p.getUniqueId(),
-          new Charge(a.id, p.isSneaking(), close == null ? null : close.id, (int) tick));
+  private void track(Player p) {
+    if (p.getWorld().getName().equals(sharedWorld) || archives.contains(p.getWorld().getName()))
+      occupants.put(p.getUniqueId(), sharedWorld);
+    else occupants.remove(p.getUniqueId());
+  }
+
+  private void redirect(Player p) {
+    if (archives.contains(p.getWorld().getName()) && sharedWorld != null) {
+      Location dest = landing(p, new Location(shared(), .5, 64, .5));
+      if (dest != null) {
+        dest.setYaw(p.getLocation().getYaw());
+        dest.setPitch(p.getLocation().getPitch());
+        p.teleport(dest);
+      }
     }
-  }
-
-  @EventHandler
-  public void release(io.papermc.paper.event.player.PlayerStopUsingItemEvent e) {
-    charges.remove(e.getPlayer().getUniqueId());
+    track(p);
   }
 
   @EventHandler
   public void quit(PlayerQuitEvent e) {
-    charges.remove(e.getPlayer().getUniqueId());
     track(e.getPlayer());
     queueSave();
   }
 
   @EventHandler
-  public void changed(PlayerItemHeldEvent e) {
-    charges.remove(e.getPlayer().getUniqueId());
-  }
-
-  private void track(Player p) {
-    if (p.getWorld().getName().startsWith("mythic_pocket_"))
-      occupants.put(p.getUniqueId(), p.getWorld().getName());
-    else occupants.remove(p.getUniqueId());
-  }
-
-  @EventHandler
   public void join(PlayerJoinEvent e) {
-    track(e.getPlayer());
+    redirect(e.getPlayer());
     queueSave();
   }
 
   @EventHandler
   public void worldChange(PlayerChangedWorldEvent e) {
-    charges.remove(e.getPlayer().getUniqueId());
-    track(e.getPlayer());
+    Player p = e.getPlayer();
+    if (e.getFrom().getName().equals(sharedWorld) && eligible(p))
+      linger.put(p.getUniqueId(), tick + (long) (v("linger") * 20));
+    track(p);
     queueSave();
+  }
+
+  private boolean eligible(Player p) {
+    var a = plugin.protection.held(p);
+    return !p.isDead()
+        && a != null
+        && a.type == MythicType.REND
+        && p.hasPermission("mythicitems.use")
+        && plugin.settings.passive(MythicType.REND);
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void effect(EntityPotionEffectEvent e) {
+    if (!applying
+        && !(e.getAction() == EntityPotionEffectEvent.Action.CHANGED && !e.isOverride())) {
+      var effects = owned.get(e.getEntity().getUniqueId());
+      if (effects != null) effects.remove(e.getModifiedType());
+    }
+  }
+
+  private void boon(Player p, PotionEffectType type, int level, int duration) {
+    var effects = owned.computeIfAbsent(p.getUniqueId(), id -> new HashSet<>());
+    PotionEffect current = p.getPotionEffect(type);
+    if (level == 0 || duration <= 0) {
+      if (effects.remove(type)) {
+        applying = true;
+        try {
+          p.removePotionEffect(type);
+        } finally {
+          applying = false;
+        }
+      }
+      return;
+    }
+    if (current != null
+        && !effects.contains(type)
+        && (current.getAmplifier() >= level - 1 || current.getDuration() > duration)) return;
+    if (current != null && current.getAmplifier() > level - 1) return;
+    if (current != null && current.getAmplifier() == level - 1 && current.getDuration() > 30)
+      return;
+    // Extend by whole healing periods; duration modulo 25 stays unchanged for Regen II.
+    int period = Math.max(1, 50 >> Math.min(30, level - 1));
+    int remaining = current == null ? 0 : Math.max(0, current.getDuration());
+    int renewed = remaining + Math.max(0, (duration - remaining) / period) * period;
+    if (renewed <= remaining) return;
+    applying = true;
+    try {
+      if (p.addPotionEffect(new PotionEffect(type, renewed, level - 1, true, false)))
+        effects.add(type);
+    } finally {
+      applying = false;
+    }
   }
 
   void tick() {
     tick++;
+    if (tick % 10 == 0) {
+      for (var a : plugin.store.artifacts.values()) if (a.type == MythicType.REND) recharge(a);
+    }
     for (Player p : Bukkit.getOnlinePlayers()) {
-      Charge c = charges.get(p.getUniqueId());
-      if (c != null) {
-        var a = plugin.protection.held(p);
-        if (a == null
-            || !a.id.equals(c.artifact)
-            || p.isDead()
-            || p.isSneaking() != c.sneak
-            || !p.hasPermission("mythicitems.use")
-            || !plugin.settings.active(MythicType.REND)
-            || (!p.hasActiveItem() && tick - c.start > 3)) charges.remove(p.getUniqueId());
-        else {
-          int needed = c.sneak && c.closing == null ? 40 : 20;
-          p.sendActionBar(
-              Items.text(
-                  "Rending space " + Math.min(100, (tick - c.start) * 100 / needed) + "%",
-                  MythicType.REND.color));
-          if (tick - c.start >= needed) {
-            charges.remove(p.getUniqueId());
-            p.clearActiveItem();
-            if (!c.sneak) blink(p);
-            else if (c.closing != null) close(p, c.closing);
-            else open(p, c.artifact);
-          }
-        }
-      }
-      var a = plugin.protection.held(p);
-      if (a != null
-          && a.type == MythicType.REND
-          && p.getWorld().getName().equals(name(a.id))
-          && p.hasPermission("mythicitems.use")
-          && plugin.settings.passive(a.type)) {
-        p.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 100, 1, true, false));
-        p.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 100, 1, true, false));
-      }
+      if (tick % 20 == 0 && archives.contains(p.getWorld().getName())) redirect(p);
+      int duration =
+          eligible(p)
+              ? p.getWorld().getName().equals(sharedWorld)
+                  ? 125
+                  : (int) Math.max(0, linger.getOrDefault(p.getUniqueId(), 0L) - tick)
+              : 0;
+      boon(
+          p,
+          PotionEffectType.RESISTANCE,
+          plugin.settings.integer(MythicType.REND, "resistance"),
+          duration);
+      boon(
+          p,
+          PotionEffectType.REGENERATION,
+          plugin.settings.integer(MythicType.REND, "regeneration"),
+          duration);
     }
     if (tick % 4 != 0) return;
-    for (Portal p : List.copyOf(portals)) {
+    Portal p = portal;
+    if (p != null) {
       particles(p.outside);
       particles(p.inside);
       cross(p, p.outside, p.inside, true);
       cross(p, p.inside, p.outside, false);
     }
     cooldowns.entrySet().removeIf(e -> e.getValue() < tick);
+    linger.entrySet().removeIf(e -> e.getValue() < tick);
   }
 
   private boolean fullFloor(Block floor) {
@@ -332,7 +468,7 @@ final class PocketDimensions implements Listener {
     for (int x = -1; x <= 1; x++)
       for (int z = -1; z <= 1; z++) {
         Location b = at.clone().add(x, 0, z);
-        if (protectedBlock(b.getBlock())
+        if (!w.getWorldBorder().isInside(b)
             || !fullFloor(b.clone().subtract(0, 1, 0).getBlock())
             || !b.getBlock().getType().isAir()
             || !b.add(0, 1, 0).getBlock().getType().isAir()) return false;
@@ -354,48 +490,60 @@ final class PocketDimensions implements Listener {
   }
 
   private void open(Player player, UUID artifact) {
+    if (portal != null && occupied(portal)) {
+      tell(player, "Cannot replace a portal while a player is inside.");
+      return;
+    }
     if (player.getWorld().getName().startsWith("mythic_pocket_")) {
       tell(player, "Open portals from outside the pocket dimension.");
       return;
     }
-    var hit = player.rayTraceBlocks(32, FluidCollisionMode.NEVER);
+    var hit = player.rayTraceBlocks(v("range"), FluidCollisionMode.NEVER);
     if (hit == null
         || hit.getHitBlock() == null
         || hit.getHitBlockFace() != org.bukkit.block.BlockFace.UP) {
       tell(player, "Target a flat, clear 3×3 floor.");
       return;
     }
-    Location outside = hit.getHitBlock().getLocation().add(.5, 1, .5);
+    Location outside = hit.getHitBlock().getLocation().clone().add(.5, 1, .5);
     if (!valid(outside)) {
       tell(player, "Portal needs a solid 3×3 floor and two clear blocks above it.");
       return;
     }
-    Location inside = pad(world(name(artifact)));
+    Location inside = pad(shared());
     if (inside == null) {
       tell(player, "No valid portal space near the pocket origin.");
       return;
     }
-    Portal portal = new Portal(UUID.randomUUID(), artifact, outside, inside);
-    portals.add(portal);
+    Portal previous = portal;
+    portal = new Portal(UUID.randomUUID(), artifact, outside, inside);
     save();
+    if (previous != null) closingSounds(previous);
     sound(outside, "block.amethyst_block.resonate", 1);
     sound(inside, "block.beacon.activate", 1.5f);
   }
 
   private void close(Player player, UUID id) {
-    Portal p = portals.stream().filter(v -> v.id.equals(id)).findFirst().orElse(null);
+    Portal p = portal != null && portal.id.equals(id) ? portal : null;
     if (p == null || aimed(player) != p) {
       tell(player, "Keep looking at the portal to close it.");
       return;
     }
-    if (!p.inside.getWorld().getPlayers().isEmpty()
-        || occupants.containsValue(p.inside.getWorld().getName())) {
+    if (occupied(p)) {
       tell(player, "Cannot close a portal while a player is inside.");
       return;
     }
-    portals.remove(p);
-    routes.entrySet().removeIf(e -> e.getValue().equals(id));
+    portal = null;
     save();
+    closingSounds(p);
+  }
+
+  private boolean occupied(Portal p) {
+    return !p.inside.getWorld().getPlayers().isEmpty()
+        || occupants.containsValue(p.inside.getWorld().getName());
+  }
+
+  private void closingSounds(Portal p) {
     sound(p.outside, "block.beacon.deactivate", 1.5f);
     sound(p.inside, "block.amethyst_block.break", .7f);
   }
@@ -403,6 +551,8 @@ final class PocketDimensions implements Listener {
   private boolean clear(Entity entity, Location at) {
     if (!at.getWorld().getWorldBorder().isInside(at)) return false;
     double half = entity.getWidth() / 2 + .05;
+    if (!at.getWorld().getWorldBorder().isInside(at.clone().add(half, 0, half))
+        || !at.getWorld().getWorldBorder().isInside(at.clone().add(-half, 0, -half))) return false;
     for (int x = (int) Math.floor(at.getX() - half); x <= (int) Math.floor(at.getX() + half); x++)
       for (int z = (int) Math.floor(at.getZ() - half); z <= (int) Math.floor(at.getZ() + half); z++)
         for (int y = at.getBlockY(); y <= Math.floor(at.getY() + entity.getHeight()); y++) {
@@ -432,11 +582,6 @@ final class PocketDimensions implements Listener {
       if (e.isDead()
           || cooldowns.getOrDefault(e.getUniqueId(), 0L) > tick
           || e.getVehicle() != null) continue;
-      UUID route = routes.get(e.getUniqueId());
-      if (!entering
-          && route != null
-          && !route.equals(p.id)
-          && portals.stream().anyMatch(v -> v.id.equals(route))) continue;
       Location dest = landing(e, entering ? new Location(to.getWorld(), .5, 64, .5) : to);
       if (dest == null) continue;
       dest.setYaw(e.getLocation().getYaw());
@@ -456,11 +601,12 @@ final class PocketDimensions implements Listener {
       // Paper retains passenger trees when explicitly requested.
       if (e.teleport(dest, io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_PASSENGERS)) {
         for (Entity member : tree) {
-          cooldowns.put(member.getUniqueId(), tick + 60);
-          if (entering) routes.put(member.getUniqueId(), p.id);
-          else routes.remove(member.getUniqueId());
+          cooldowns.put(member.getUniqueId(), tick + (long) (v("portal-cooldown") * 20));
           if (member instanceof Player player) track(player);
         }
+        double yaw = Math.toRadians(dest.getYaw());
+        Vector forward = new Vector(-Math.sin(yaw), 0, Math.cos(yaw)).multiply(v("exit-forward"));
+        e.setVelocity(forward.setY(v("exit-up")));
         sound(from, "block.amethyst_block.chime", .8f);
         sound(dest, "block.beacon.power_select", 1.8f);
         queueSave();
@@ -473,23 +619,75 @@ final class PocketDimensions implements Listener {
     for (Entity passenger : entity.getPassengers()) collect(passenger, tree);
   }
 
-  private void blink(Player p) {
+  private boolean blink(Player p) {
     Location start = p.getLocation(), dest = start.clone();
     Vector direction = p.getEyeLocation().getDirection();
-    for (double d = .25; d <= 4; d += .25) {
+    for (int step = 1; step <= Math.ceil(v("distance") / .25); step++) {
+      double d = Math.min(v("distance"), step * .25);
       Location next = start.clone().add(direction.clone().multiply(d));
-      if (!clear(p, next)) break;
+      if (!clear(p, next)) {
+        tell(p, "The blink path is obstructed.");
+        return false;
+      }
       dest = next;
     }
     if (dest.distanceSquared(start) < .1) {
       tell(p, "No clear space to blink.");
-      return;
+      return false;
     }
     if (p.teleport(dest)) {
-      p.setVelocity(direction.multiply(.8));
+      dashTrail(p, start, dest);
+      p.setVelocity(direction.multiply(v("boost")));
       sound(start, "block.amethyst_block.chime", 1.7f);
       sound(dest, "entity.allay.ambient_without_item", 1.4f);
+      return true;
     }
+    return false;
+  }
+
+  private void dashTrail(Player owner, Location start, Location end) {
+    Vector from = start.toVector().add(new Vector(0, owner.getHeight() / 2, 0));
+    Vector to = end.toVector().add(new Vector(0, owner.getHeight() / 2, 0));
+    Vector delta = to.clone().subtract(from);
+    double distance = delta.length();
+    int steps = Math.max(1, (int) Math.ceil(distance / .25));
+    for (int i = 0; i <= steps; i++) {
+      Location at =
+          from.clone().add(delta.clone().multiply(i / (double) steps)).toLocation(start.getWorld());
+      start.getWorld().spawnParticle(Particle.END_ROD, at, 1, 0, 0, 0, 0);
+      start.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, at, 1, 0, 0, 0, 0);
+    }
+    var bounds =
+        org.bukkit.util.BoundingBox.of(from, to)
+            .expand(owner.getWidth() / 2, owner.getHeight() / 2, owner.getWidth() / 2);
+    for (Entity entity : start.getWorld().getNearbyEntities(bounds)) {
+      if (!(entity instanceof LivingEntity)
+          || entity.equals(owner)
+          || entity.isDead()
+          || !intersects(owner, entity, start, end)) continue;
+      if (entity instanceof Player victim) {
+        if (!plugin.abilities.eligible(owner, victim)) continue;
+        if (v("damage") > 0 && !plugin.nativeBridge.trueDamage(owner, victim, v("damage")))
+          continue;
+        int ticks = (int) Math.round(v("blindness") * 20);
+        if (ticks > 0 && !victim.isDead())
+          victim.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, ticks, 0));
+      }
+      sound(entity.getLocation(), "entity.evoker_fangs.attack", 1);
+    }
+  }
+
+  private boolean intersects(Player owner, Entity target, Location start, Location end) {
+    Vector from = start.toVector().add(new Vector(0, owner.getHeight() / 2, 0));
+    Vector delta = end.toVector().subtract(start.toVector());
+    var box =
+        target
+            .getBoundingBox()
+            .clone()
+            .expand(owner.getWidth() / 2, owner.getHeight() / 2, owner.getWidth() / 2);
+    return box.contains(from)
+        || delta.lengthSquared() > 0
+            && box.rayTrace(from, delta.clone().normalize(), delta.length()) != null;
   }
 
   private void particles(Location center) {

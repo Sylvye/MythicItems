@@ -44,6 +44,36 @@ import org.bukkit.entity.Player;
 /** Native presentation and bounded world generation for the pinned Paper baseline. */
 @SuppressWarnings({"unchecked", "rawtypes"})
 final class NativePaper implements NativeBridge {
+  @Override
+  public boolean trueDamage(Player owner, Player victim, double damage) {
+    var attacker = ((CraftPlayer) owner).getHandle();
+    var target = ((CraftPlayer) victim).getHandle();
+    var source =
+        new net.minecraft.world.damagesource.DamageSource(
+            attacker.damageSources().playerAttack(attacker).typeHolder(), attacker) {
+          @Override
+          public boolean is(
+              net.minecraft.tags.TagKey<net.minecraft.world.damagesource.DamageType> tag) {
+            return tag == net.minecraft.tags.DamageTypeTags.BYPASSES_ARMOR
+                || tag == net.minecraft.tags.DamageTypeTags.BYPASSES_SHIELD
+                || tag == net.minecraft.tags.DamageTypeTags.BYPASSES_RESISTANCE
+                || tag == net.minecraft.tags.DamageTypeTags.BYPASSES_EFFECTS
+                || tag == net.minecraft.tags.DamageTypeTags.BYPASSES_ENCHANTMENTS
+                || tag == net.minecraft.tags.DamageTypeTags.BYPASSES_COOLDOWN
+                || tag == net.minecraft.tags.DamageTypeTags.NO_KNOCKBACK
+                || super.is(tag);
+          }
+        };
+    // Ignore absorption without consuming it. Keep native damage events, attribution and revival.
+    float absorption = target.getAbsorptionAmount();
+    target.setAbsorptionAmount(0);
+    try {
+      return target.hurtServer((ServerLevel) target.level(), source, (float) damage);
+    } finally {
+      target.setAbsorptionAmount(Math.max(absorption, target.getAbsorptionAmount()));
+    }
+  }
+
   private static final String HANDLER = "mythicitems_sounds";
   private final MythicItemsPlugin plugin;
   private final Field sensorsField, eventEntityId;

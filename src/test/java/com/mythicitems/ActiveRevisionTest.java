@@ -167,7 +167,14 @@ class ActiveRevisionTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"GUARDIAN,false", "SCULK,false", "DIAL,false", "BLAZING,false", "BLAZING,true"})
+  @CsvSource({
+    "GUARDIAN,false",
+    "SCULK,false",
+    "DIAL,false",
+    "BLAZING,false",
+    "BLAZING,true",
+    "REND,false"
+  })
   void earlyReleaseDecaysAndResumesWithoutSpending(MythicType type, boolean summons)
       throws Exception {
     Object c = begin(type, summons);
@@ -194,7 +201,7 @@ class ActiveRevisionTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"GUARDIAN,false", "DIAL,false", "BLAZING,true", "BLAZING,false"})
+  @CsvSource({"GUARDIAN,false", "DIAL,false", "BLAZING,true", "BLAZING,false", "REND,false"})
   void changingSneakModePausesWithoutChangingActivationMode(MythicType type, boolean summons)
       throws Exception {
     Object c = begin(type, summons);
@@ -273,7 +280,14 @@ class ActiveRevisionTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"GUARDIAN,false", "SCULK,false", "DIAL,false", "BLAZING,false", "BLAZING,true"})
+  @CsvSource({
+    "GUARDIAN,false",
+    "SCULK,false",
+    "DIAL,false",
+    "BLAZING,false",
+    "BLAZING,true",
+    "REND,false"
+  })
   void suspendedChargesEmitNoChargingParticles(MythicType type, boolean summons) throws Exception {
     Object c = begin(type, summons);
     field(c, "work", type == MythicType.SCULK ? 1d : 10d);
@@ -312,6 +326,25 @@ class ActiveRevisionTest {
   }
 
   @Test
+  void blinkChargingParticlesSurroundPlayerAndStopDuringSuspension() throws Exception {
+    Object c = begin(MythicType.REND, false);
+    WorldMock world = (WorldMock) fixture.player.getWorld();
+    world.clearSpawnedParticles();
+    field(plugin.abilities, "tick", 5L);
+    invoke("chargeFeedback", c, true);
+    assertEquals(16, world.getSpawnedParticles().size());
+    world.clearSpawnedParticles();
+    field(c, "work", 8d);
+    stop();
+    for (int i = 0; i < 10; i++) plugin.abilities.tick();
+    assertTrue(world.getSpawnedParticles().isEmpty());
+    use();
+    field(plugin.abilities, "tick", 5L);
+    invoke("chargeFeedback", c, true);
+    assertEquals(16, world.getSpawnedParticles().size());
+  }
+
+  @Test
   void disablingAbilityClearsSuspendedProgress() throws Exception {
     Object c = begin(MythicType.GUARDIAN, false);
     field(c, "work", 20d);
@@ -323,6 +356,63 @@ class ActiveRevisionTest {
             .orElseThrow();
     plugin.settings.set(MythicType.GUARDIAN, active, 0);
     plugin.abilities.tick();
+    assertNull(charge());
+  }
+
+  @Test
+  void rendDropDamageAndTransferFadeWhileRecoveryClears() throws Exception {
+    Object c = begin(MythicType.REND, false);
+    field(c, "work", 8d);
+    plugin.abilities.damaged(
+        new EntityDamageEvent(fixture.player, EntityDamageEvent.DamageCause.CUSTOM, 1));
+    assertTrue((boolean) field(c, "suspended"));
+    use();
+    fixture.player.getInventory().setItemInMainHand(null);
+    artifact.holder = null;
+    plugin.abilities.tick();
+    assertSame(c, charge());
+    assertTrue((boolean) field(c, "suspended"));
+    for (int i = 0; i < 20; i++) plugin.abilities.tick();
+    assertEquals(4d, (double) field(c, "work"), .001);
+    assertFalse(((Map<?, ?>) field(plugin.abilities, "bars")).isEmpty());
+    artifact.holder = fixture.player.getUniqueId();
+    fixture.player.getInventory().setItemInMainHand(plugin.items.make(artifact));
+    use();
+    assertSame(c, charge());
+    assertFalse((boolean) field(c, "suspended"));
+    plugin.protection.recover(MythicType.REND);
+    assertNull(charge());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"identity", "logout", "disabled", "shutdown", "death"})
+  void rendHardLifecycleEventsClearSuspendedProgress(String reason) throws Exception {
+    Object c = begin(MythicType.REND, false);
+    field(c, "work", 8d);
+    stop();
+    switch (reason) {
+      case "identity" -> {
+        plugin.store.artifacts.remove(artifact.id);
+        plugin.abilities.tick();
+      }
+      case "logout" ->
+          plugin.abilities.quit(
+              new PlayerQuitEvent(fixture.player, net.kyori.adventure.text.Component.empty()));
+      case "disabled" -> {
+        var spec =
+            plugin.settings.specs(MythicType.REND).stream()
+                .filter(v -> v.key().equals("active"))
+                .findFirst()
+                .orElseThrow();
+        plugin.settings.set(MythicType.REND, spec, 0);
+        plugin.abilities.tick();
+      }
+      case "shutdown" -> plugin.abilities.shutdown();
+      case "death" -> {
+        fixture.player.setHealth(0);
+        plugin.abilities.tick();
+      }
+    }
     assertNull(charge());
   }
 }
