@@ -11,6 +11,19 @@ class StateStoreTest {
   @TempDir Path folder;
 
   @Test
+  void levelSpendingPreservesTheRemainingLevelValue() {
+    assertEquals(StateStore.xpAtLevel(10), StateStore.spendLevels(StateStore.xpAtLevel(100), 90));
+    assertEquals(0, StateStore.spendLevels(StateStore.xpAtLevel(100), 100));
+    assertEquals(0, StateStore.spendLevels(StateStore.xpAtLevel(100), 101));
+    for (int xp = 0; xp < 40000; xp += 37) {
+      double current = StateStore.levelAtXp(xp), spend = current * .6;
+      int remaining = StateStore.spendLevels(xp, spend);
+      assertEquals(current - spend, StateStore.levelAtXp(remaining), .09);
+      assertEquals(xp, StateStore.spendLevels(xp, 0));
+    }
+  }
+
+  @Test
   void vanillaXpCurveAndSmoothSelection() {
     assertEquals(160, StateStore.xpAtLevel(10));
     assertEquals(352, StateStore.xpAtLevel(16));

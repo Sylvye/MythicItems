@@ -11,6 +11,42 @@ class SettingsTest {
   @TempDir Path folder;
 
   @Test
+  void sculkDamageAndRendDefaultMigrationPreserveCustomSettings() throws Exception {
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"),
+        "revision: 5\n"
+            + "rend:\n"
+            + "  portal-charge: 2\n"
+            + "sculk:\n"
+            + "  damage-min: 5\n"
+            + "  damage-max: 80\n"
+            + "  damage-per-level: 3\n");
+    var settings = new Settings(folder);
+    assertEquals(10, settings.value(MythicType.REND, "portal-charge"));
+    assertEquals(0, settings.value(MythicType.SCULK, "base-damage"));
+    assertEquals(3, settings.value(MythicType.SCULK, "damage-per-level"));
+    assertFalse(
+        settings.specs(MythicType.SCULK).stream()
+            .anyMatch(s -> s.key().equals("damage-min") || s.key().equals("damage-max")));
+    settings.close();
+    var yaml =
+        org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+            folder.resolve("settings.yml").toFile());
+    assertFalse(yaml.isSet("sculk.damage-min"));
+    assertFalse(yaml.isSet("sculk.damage-max"));
+    yaml.set("revision", 5);
+    yaml.set("rend.portal-charge", 4);
+    yaml.save(folder.resolve("settings.yml").toFile());
+    settings = new Settings(folder);
+    assertEquals(4, settings.value(MythicType.REND, "portal-charge"));
+    settings.close();
+    java.nio.file.Files.delete(folder.resolve("settings.yml"));
+    settings = new Settings(folder);
+    assertEquals(2, settings.value(MythicType.SCULK, "damage-per-level"));
+    settings.close();
+  }
+
+  @Test
   void fixedSkullChargeMigratesOnceAndRemovesScalingControls() throws Exception {
     java.nio.file.Files.writeString(
         folder.resolve("settings.yml"),
@@ -23,7 +59,7 @@ class SettingsTest {
     var yaml =
         org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
             folder.resolve("settings.yml").toFile());
-    assertEquals(4, yaml.getInt("revision"));
+    assertEquals(6, yaml.getInt("revision"));
     for (String key : Set.of("charge-min", "skulls", "skulls-max"))
       assertFalse(yaml.isSet("blazing." + key));
     var charge =
@@ -125,6 +161,24 @@ class SettingsTest {
   }
 
   @Test
+  void guardianPulseMigrationPreservesCustomIntervalsAndGeyserDefaults() throws Exception {
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"), "revision: 4\nguardian:\n  pulse: 0.5\n");
+    var settings = new Settings(folder);
+    assertEquals(1.0 / 3, settings.value(MythicType.GUARDIAN, "pulse"));
+    assertEquals(64, settings.value(MythicType.GUARDIAN, "geyser-range"));
+    assertEquals(30, settings.value(MythicType.GUARDIAN, "geyser-cooldown"));
+    assertEquals(20, settings.value(MythicType.GUARDIAN, "geyser-damage"));
+    assertEquals(10, settings.value(MythicType.GUARDIAN, "geyser-pressure-damage"));
+    settings.close();
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"), "revision: 4\nguardian:\n  pulse: 0.7\n");
+    settings = new Settings(folder);
+    assertEquals(.7, settings.value(MythicType.GUARDIAN, "pulse"));
+    settings.close();
+  }
+
+  @Test
   void newSpeedAndExpandedRadiusValidateAndPersist() {
     var settings = new Settings(folder);
     var speed =
@@ -196,7 +250,7 @@ class SettingsTest {
     var settings = new Settings(folder);
     var defaults =
         java.util.Map.ofEntries(
-            java.util.Map.entry("portal-charge", 2d),
+            java.util.Map.entry("portal-charge", 10d),
             java.util.Map.entry("close-charge", 1d),
             java.util.Map.entry("portal-create-cooldown", 10d),
             java.util.Map.entry("charge", .5),

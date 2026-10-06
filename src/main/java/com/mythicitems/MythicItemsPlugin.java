@@ -96,6 +96,10 @@ public class MythicItemsPlugin extends JavaPlugin {
                                 : null;
                   }
 
+                  public ItemStack preview(Player viewer) {
+                    return items.preview(t, viewer);
+                  }
+
                   public ItemStack create(Player player) {
                     var a = store.create(t);
                     if (t == MythicType.REND) a.charges = settings.integer(t, "cap");

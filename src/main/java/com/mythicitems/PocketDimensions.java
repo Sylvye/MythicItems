@@ -9,6 +9,7 @@ import org.bukkit.event.*;
 import org.bukkit.event.block.*;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.*;
+import org.bukkit.event.world.PortalCreateEvent;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.generator.WorldInfo;
 import org.bukkit.potion.*;
@@ -504,16 +505,42 @@ final class PocketDimensions implements Listener {
     launches.remove(e.getEntity().getUniqueId());
   }
 
-  @EventHandler
-  public void clientLoaded(io.papermc.paper.event.player.PlayerClientLoadedWorldEvent e) {
-    Player p = e.getPlayer();
-    Launch launch = launches.remove(p.getUniqueId());
-    if (launch != null && !p.isDead() && p.getWorld().getUID().equals(launch.world))
-      plugin.nativeBridge.portalLaunch(p, launch.velocity);
+  @EventHandler(ignoreCancelled = true)
+  public void netherPortalCreated(PortalCreateEvent e) {
+    if (pocketWorld(e.getWorld()) && e.getReason() != PortalCreateEvent.CreateReason.END_PLATFORM)
+      e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void netherPortalTravel(EntityPortalEvent e) {
+    if (pocketWorld(e.getFrom().getWorld()) && e.getPortalType() == PortalType.NETHER)
+      e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void netherPortalTravel(PlayerPortalEvent e) {
+    if (pocketWorld(e.getFrom().getWorld())
+        && e.getCause() == PlayerTeleportEvent.TeleportCause.NETHER_PORTAL) e.setCancelled(true);
+  }
+
+  private void pendingLaunches() {
+    for (var entry : new ArrayList<>(launches.entrySet())) {
+      Player player = Bukkit.getPlayer(entry.getKey());
+      Launch launch = entry.getValue();
+      if (player == null
+          || !player.isOnline()
+          || player.isDead()
+          || !player.getWorld().getUID().equals(launch.world)) {
+        launches.remove(entry.getKey());
+      } else if (plugin.nativeBridge.portalLaunchReady(player)) {
+        launches.remove(entry.getKey());
+        plugin.nativeBridge.portalLaunch(player, launch.velocity.clone());
+      }
+    }
   }
 
   private boolean eligible(Player p) {
-    var a = plugin.protection.held(p);
+    var a = plugin.protection.inventory(p);
     return !p.isDead()
         && a != null
         && a.type == MythicType.REND
@@ -566,6 +593,7 @@ final class PocketDimensions implements Listener {
 
   void tick() {
     tick++;
+    pendingLaunches();
     if (tick % 10 == 0) {
       for (var a : plugin.store.artifacts.values()) if (a.type == MythicType.REND) recharge(a);
     }
@@ -754,6 +782,8 @@ final class PocketDimensions implements Listener {
                               0,
                               Math.max(0, member.getLocation().getY() - e.getLocation().getY()),
                               0)))) continue;
+      for (Entity member : tree)
+        if (member instanceof Player player) plugin.nativeBridge.preparePortalLaunch(player);
       // Paper retains passenger trees when explicitly requested.
       if (e.teleport(dest, io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_PASSENGERS)) {
         for (Entity member : tree) {
@@ -763,9 +793,9 @@ final class PocketDimensions implements Listener {
           Vector velocity = new Vector(-Math.sin(yaw), v("exit-up"), Math.cos(yaw));
           velocity.setX(velocity.getX() * v("exit-forward"));
           velocity.setZ(velocity.getZ() * v("exit-forward"));
-          plugin.nativeBridge.portalLaunch(member, velocity);
           if (member instanceof Player)
             launches.put(member.getUniqueId(), new Launch(member.getWorld().getUID(), velocity));
+          else plugin.nativeBridge.portalLaunch(member, velocity);
         }
         sound(from, "block.amethyst_block.chime", .8f);
         sound(dest, "block.beacon.power_select", 1.8f);

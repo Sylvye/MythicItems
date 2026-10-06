@@ -202,7 +202,7 @@ class ActiveRevisionTest {
 
   @ParameterizedTest
   @CsvSource({"GUARDIAN,false", "DIAL,false", "BLAZING,true", "BLAZING,false", "REND,false"})
-  void changingSneakModePausesWithoutChangingActivationMode(MythicType type, boolean summons)
+  void sneakChangesPauseUntilInputSelectsAnAllowedAttack(MythicType type, boolean summons)
       throws Exception {
     Object c = begin(type, summons);
     field(c, "work", 10d);
@@ -212,6 +212,16 @@ class ActiveRevisionTest {
     assertTrue(artifact.cooldowns.isEmpty());
     use();
     assertTrue((boolean) field(c, "suspended"));
+    if (type == MythicType.GUARDIAN) {
+      assertNotSame(c, charge());
+      assertTrue((boolean) field(charge(), "geyser"));
+      fixture.player.setSneaking(true);
+      use();
+      assertNotSame(c, charge());
+      assertFalse((boolean) field(charge(), "geyser"));
+      assertEquals(0d, (double) field(charge(), "work"));
+      return;
+    }
     fixture.player.setSneaking(type == MythicType.GUARDIAN || type == MythicType.DIAL || summons);
     use();
     assertFalse((boolean) field(c, "suspended"));
@@ -270,12 +280,12 @@ class ActiveRevisionTest {
     field(c, "work", 50d);
     stop();
     assertNull(charge());
-    assertEquals(1000, artifact.xp);
+    assertEquals(127, artifact.xp);
     assertTrue(artifact.cooldowns.containsKey("active"));
     WorldMock world = (WorldMock) fixture.player.getWorld();
     int particles = world.getSpawnedParticles().size();
     invoke("releaseCharge", c, false);
-    assertEquals(1000, artifact.xp);
+    assertEquals(127, artifact.xp);
     assertEquals(particles, world.getSpawnedParticles().size());
   }
 

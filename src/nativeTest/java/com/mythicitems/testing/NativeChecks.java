@@ -120,6 +120,11 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS guardiansplash");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("tomus")) {
+                  tomusChecks();
+                  sender.sendMessage("NATIVE PASS tomus");
+                  return true;
+                }
                 if (args.length < 2)
                   throw new IllegalArgumentException(
                       "nativechecks <grant|features|summons|gaze|dupe|infect|cure|pop|skulls>"
@@ -384,6 +389,336 @@ public final class NativeChecks extends JavaPlugin {
                   + " guardian-wider-ray-ground-splash-no-double-hit-wall-and-radius-exclusions-water-steam");
     } finally {
       targets.forEach(Entity::remove);
+      purge(MythicType.GUARDIAN);
+      clearFakes();
+    }
+  }
+
+  void tomusChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    List<Entity> spawned = new ArrayList<>();
+    Object abilities = field(mythics, "abilities");
+    Settings settings = (Settings) field(mythics, "settings");
+    Map<String, Double> previousSettings = new HashMap<>();
+    long originalTick = (long) field(abilities, "tick");
+    boolean previousPvp = world.getPVP();
+    org.bukkit.scoreboard.Team launchTeam = null;
+    try {
+      for (var entry :
+          Map.of("pulse", 1.0 / 3, "damage", 4d, "charge", 3d, "duration", 5d).entrySet()) {
+        previousSettings.put(entry.getKey(), settings.value(MythicType.GUARDIAN, entry.getKey()));
+        settings.set(
+            MythicType.GUARDIAN,
+            settings.specs(MythicType.GUARDIAN).stream()
+                .filter(s -> s.key().equals(entry.getKey()))
+                .findFirst()
+                .orElseThrow(),
+            entry.getValue());
+      }
+      world.setPVP(true);
+      for (int x = -8; x <= 8; x++)
+        for (int z = -2; z <= 12; z++) {
+          world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+          for (int y = 99; y <= 132; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+        }
+      purge(MythicType.GUARDIAN);
+      var holder = fake("TomusHolder", world, .5, 99, .5);
+      holder.connection.handleAcceptPlayerLoad(
+          new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+      Player owner = holder.getBukkitEntity();
+      owner.setOp(true);
+      owner.setRotation(0, 0);
+      grant(owner, MythicType.GUARDIAN);
+      Cow target = world.spawn(new Location(world, .5, 99, 5.5), Cow.class);
+      spawned.add(target);
+      target.setAI(false);
+      target.getAttribute(Attribute.MAX_HEALTH).setBaseValue(100);
+      target.setHealth(100);
+      begin(owner, true);
+      Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
+      set(charge, "work", 60d);
+      var artifact = mythics.states().artifacts.get((UUID) field(charge, "id"));
+      packets(holder);
+      call(
+          abilities,
+          "beam",
+          new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+          owner,
+          charge,
+          artifact);
+      var firstPackets = packets(holder);
+      int teamIndex = -1, spawnIndex = -1;
+      String teamName = null;
+      for (int i = 0; i < firstPackets.size(); i++) {
+        Object packet = firstPackets.get(i);
+        if (packet
+                instanceof net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket team
+            && team.getName().startsWith("mi_beam_")) {
+          teamIndex = i;
+          teamName = team.getName();
+          require(
+              team.getPlayers().size() == 2, "beam collision team contains both visual entities");
+          require(
+              team.getParameters().orElseThrow().collisionRule()
+                  == net.minecraft.world.scores.Team.CollisionRule.NEVER,
+              "beam team disables client collision");
+        }
+        if (spawnIndex < 0
+            && packet instanceof net.minecraft.network.protocol.game.ClientboundAddEntityPacket)
+          spawnIndex = i;
+      }
+      require(
+          teamIndex >= 0 && spawnIndex > teamIndex, "collision membership sent before beam spawn");
+      require(target.getHealth() == 96, "initial beam pulse damage");
+      long fired = (long) field(charge, "fired");
+      int pulses = 1;
+      for (int age = 1; age < 100; age++) {
+        double before = target.getHealth();
+        target.setNoDamageTicks(20);
+        set(abilities, "tick", fired + age);
+        call(
+            abilities,
+            "beam",
+            new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+            owner,
+            charge,
+            artifact);
+        if (target.getHealth() < before) pulses++;
+      }
+      require(
+          pulses == 15 && target.getHealth() == 40,
+          "fifteen full pulses through active hurt cooldown in five seconds");
+      packets(holder);
+      call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
+      final String removedTeam = teamName;
+      require(
+          packets(holder).stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket
+                                  team
+                          && team.getName().equals(removedTeam)
+                          && team.getTeamAction()
+                              == net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket
+                                  .Action.REMOVE),
+          "beam collision team removed on end");
+      owner.clearActiveItem();
+
+      // Verify normal armour, resistance, absorption, shields and event cancellation remain active.
+      var victimHandle = fake("TomusVictim", world, .5, 99, 3.5);
+      Player victim = victimHandle.getBukkitEntity();
+      victim
+          .getInventory()
+          .setArmorContents(
+              new ItemStack[] {
+                new ItemStack(Material.NETHERITE_BOOTS),
+                new ItemStack(Material.NETHERITE_LEGGINGS),
+                new ItemStack(Material.NETHERITE_CHESTPLATE),
+                new ItemStack(Material.NETHERITE_HELMET)
+              });
+      victimHandle.doTick();
+      victimHandle.connection.handleAcceptPlayerLoad(
+          new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+      victim.addPotionEffect(
+          new org.bukkit.potion.PotionEffect(
+              org.bukkit.potion.PotionEffectType.RESISTANCE, 100, 1));
+      victim.addPotionEffect(
+          new org.bukkit.potion.PotionEffect(
+              org.bukkit.potion.PotionEffectType.ABSORPTION, 100, 1));
+      victim.setAbsorptionAmount(8);
+      victim.setNoDamageTicks(20);
+      Object bridge = field(mythics, "nativeBridge");
+      call(
+          bridge,
+          "guardianDamage",
+          new Class[] {Player.class, LivingEntity.class, double.class},
+          owner,
+          victim,
+          10d);
+      require(
+          victim.getHealth() == 20
+              && victim.getAbsorptionAmount() < 8
+              && victim.getAbsorptionAmount() > 0,
+          "armour resistance and absorption mitigate iframe-bypassing damage: health="
+              + victim.getHealth()
+              + " absorption="
+              + victim.getAbsorptionAmount());
+      victim.getInventory().setArmorContents(new ItemStack[4]);
+      victim.removePotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+      victim.setAbsorptionAmount(0);
+      victim.getInventory().setItemInOffHand(new ItemStack(Material.SHIELD));
+      victim.setRotation(180, 0);
+      victim.startUsingItem(EquipmentSlot.OFF_HAND);
+      for (int i = 0; i < 10; i++) victimHandle.doTick();
+      victimHandle.setYHeadRot(180);
+      require(victimHandle.isBlocking(), "shield fixture finished its blocking delay");
+      call(
+          bridge,
+          "guardianDamage",
+          new Class[] {Player.class, LivingEntity.class, double.class},
+          owner,
+          victim,
+          4d);
+      require(victim.getHealth() == 20, "shield still blocks guardian damage");
+      victim.clearActiveItem();
+      var canceller = new org.bukkit.event.Listener() {};
+      getServer()
+          .getPluginManager()
+          .registerEvent(
+              org.bukkit.event.entity.EntityDamageEvent.class,
+              canceller,
+              org.bukkit.event.EventPriority.HIGHEST,
+              (listener, event) -> {
+                if (((org.bukkit.event.entity.EntityDamageEvent) event).getEntity().equals(victim))
+                  ((org.bukkit.event.entity.EntityDamageEvent) event).setCancelled(true);
+              },
+              this);
+      try {
+        call(
+            bridge,
+            "guardianDamage",
+            new Class[] {Player.class, LivingEntity.class, double.class},
+            owner,
+            victim,
+            4d);
+        require(victim.getHealth() == 20, "cancelled guardian damage preserves health");
+      } finally {
+        org.bukkit.event.HandlerList.unregisterAll(canceller);
+      }
+      victim.teleport(new Location(world, 15, 99, .5));
+
+      // All five payloads and actual native airborne gravity/drag, with launch-only team
+      // protection.
+      target.setHealth(100);
+      var team = owner.getScoreboard().registerNewTeam("tomus_launch");
+      launchTeam = team;
+      team.addEntry(owner.getName());
+      team.addEntry(target.getUniqueId().toString());
+      Object geysers = field(abilities, "geysers");
+      for (int pressure = 1; pressure <= 5; pressure++) {
+        target.teleport(new Location(world, .5, 99.01, 5.5));
+        target.setVelocity(new org.bukkit.util.Vector());
+        Object columns =
+            call(
+                geysers,
+                "columns",
+                new Class[] {
+                  org.bukkit.block.Block.class, int.class, java.util.random.RandomGenerator.class
+                },
+                world.getBlockAt(0, 98, 5),
+                pressure,
+                new Random(123));
+        packets(holder);
+        call(geysers, "erupt", new Class[] {Player.class, List.class}, owner, columns);
+        final int expectedPressure = pressure;
+        require(
+            packets(holder).stream()
+                .anyMatch(
+                    packet ->
+                        packet
+                                instanceof
+                                net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                    particle
+                            && particle.getParticle()
+                                instanceof
+                                net.minecraft.core.particles.GeyserParticleOptions options
+                            && options.getType()
+                                == net.minecraft.core.particles.ParticleTypes.GEYSER
+                            && options.waterBlocks() == expectedPressure),
+            "native geyser payload pressure " + pressure);
+        require(target.getHealth() == 100, "protected target takes no geyser damage");
+        var nativeTarget = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) target).getHandle();
+        double apex = target.getLocation().getY();
+        for (int i = 0; i < 100; i++) {
+          nativeTarget.travel(net.minecraft.world.phys.Vec3.ZERO);
+          apex = Math.max(apex, target.getLocation().getY());
+          if (nativeTarget.getDeltaMovement().y <= 0) break;
+        }
+        require(
+            Math.abs(apex - (99.01 + 5 * pressure)) < .15,
+            "native geyser apex pressure " + pressure + ": " + apex);
+        target.teleport(new Location(world, .5, 99.01, 5.5));
+        target.setNoDamageTicks(0);
+        team.removeEntry(target.getUniqueId().toString());
+        call(geysers, "erupt", new Class[] {Player.class, List.class}, owner, columns);
+        require(
+            target.getHealth() == 100 - 20 - 10 * pressure,
+            "one native geyser damage hit at pressure " + pressure);
+        target.setHealth(100);
+        team.addEntry(target.getUniqueId().toString());
+      }
+      target.teleport(new Location(world, .5, 99.01, 5.5));
+      target.setNoDamageTicks(0);
+      target.setVelocity(new org.bukkit.util.Vector());
+      team.removeEntry(target.getUniqueId().toString());
+      var geyserCancel = new org.bukkit.event.Listener() {};
+      getServer()
+          .getPluginManager()
+          .registerEvent(
+              org.bukkit.event.entity.EntityDamageEvent.class,
+              geyserCancel,
+              org.bukkit.event.EventPriority.HIGHEST,
+              (listener, event) -> {
+                if (((org.bukkit.event.entity.EntityDamageEvent) event).getEntity().equals(target))
+                  ((org.bukkit.event.entity.EntityDamageEvent) event).setCancelled(true);
+              },
+              this);
+      try {
+        Object columns =
+            call(
+                geysers,
+                "columns",
+                new Class[] {
+                  org.bukkit.block.Block.class, int.class, java.util.random.RandomGenerator.class
+                },
+                world.getBlockAt(0, 98, 5),
+                1,
+                new Random(123));
+        call(geysers, "erupt", new Class[] {Player.class, List.class}, owner, columns);
+        require(
+            target.getHealth() == 100 && target.getVelocity().getY() == 0,
+            "cancelled native geyser causes neither damage nor launch");
+      } finally {
+        org.bukkit.event.HandlerList.unregisterAll(geyserCancel);
+      }
+      Object selfColumns =
+          call(
+              geysers,
+              "columns",
+              new Class[] {
+                org.bukkit.block.Block.class, int.class, java.util.random.RandomGenerator.class
+              },
+              world.getBlockAt(0, 98, 0),
+              1,
+              new Random(123));
+      owner.setVelocity(new org.bukkit.util.Vector(.2, 0, -.1));
+      double ownerHealth = owner.getHealth();
+      call(geysers, "erupt", new Class[] {Player.class, List.class}, owner, selfColumns);
+      require(
+          owner.getHealth() == ownerHealth
+              && owner.getVelocity().getY() > 0
+              && Math.abs(owner.getVelocity().getX() - .2) < .001,
+          "caster launched without attack damage and retains horizontal velocity");
+      getLogger()
+          .info(
+              "NATIVE PASS tomus: 15 iframe pulses, mitigation/shields/cancellation, collision"
+                  + " packets, five geyser payloads and native launch apexes");
+    } finally {
+      set(abilities, "tick", originalTick);
+      world.setPVP(previousPvp);
+      if (launchTeam != null) launchTeam.unregister();
+      for (var entry : previousSettings.entrySet())
+        settings.set(
+            MythicType.GUARDIAN,
+            settings.specs(MythicType.GUARDIAN).stream()
+                .filter(s -> s.key().equals(entry.getKey()))
+                .findFirst()
+                .orElseThrow(),
+            entry.getValue());
+      spawned.forEach(Entity::remove);
       purge(MythicType.GUARDIAN);
       clearFakes();
     }
@@ -822,6 +1157,21 @@ public final class NativeChecks extends JavaPlugin {
     ready.setLong(pockets, System.currentTimeMillis() - 1);
   }
 
+  void acknowledgeWorldLoad(net.minecraft.server.level.ServerPlayer handle) {
+    var channel = (io.netty.channel.embedded.EmbeddedChannel) handle.connection.connection.channel;
+    channel.runPendingTasks();
+    var packet = new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket();
+    channel.writeInbound(packet);
+    channel.readInbound();
+    handle.connection.handleAcceptPlayerLoad(packet);
+  }
+
+  void acceptTeleport(net.minecraft.server.level.ServerPlayer handle) throws Exception {
+    handle.connection.handleAcceptTeleportPacket(
+        new net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket(
+            (int) field(handle.connection, "awaitingTeleport")));
+  }
+
   private void pocketChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World outside = getServer().getWorlds().getFirst();
@@ -874,8 +1224,8 @@ public final class NativeChecks extends JavaPlugin {
           new Class[] {org.bukkit.event.player.PlayerInteractEvent.class},
           event);
       first.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
-      for (int t = 0; t < 39; t++) call(field(mythics, "abilities"), "tick", new Class[] {});
-      require(field(pockets, "portal") == null, "two-second charge must not activate early");
+      for (int t = 0; t < 199; t++) call(field(mythics, "abilities"), "tick", new Class[] {});
+      require(field(pockets, "portal") == null, "ten-second charge must not activate early");
       call(field(mythics, "abilities"), "tick", new Class[] {});
       p.setSneaking(false);
       Object portal = field(pockets, "portal");
@@ -1010,6 +1360,8 @@ public final class NativeChecks extends JavaPlugin {
       } finally {
         org.bukkit.event.HandlerList.unregisterAll(cancelExit);
       }
+      call(
+          field(mythics, "nativeBridge"), "preparePortalLaunch", new Class[] {Player.class}, guest);
       packets(guestHandle);
       call(
           pockets,
@@ -1025,9 +1377,18 @@ public final class NativeChecks extends JavaPlugin {
           "unlinked exit returns player to personal spawn");
       require(
           guest.getInventory().getItem(4).getAmount() == 7, "fallback exit preserves inventory");
+      guest.setVelocity(new org.bukkit.util.Vector());
+      set(guestHandle.connection, "clientLoadedTimeoutTimer", 60);
+      for (int t = 0; t < 40; t++) call(pockets, "pendingLaunches", new Class[] {});
+      require(guest.getVelocity().getY() == 0, "slow client must not launch before loading");
+      acknowledgeWorldLoad(guestHandle);
+      call(pockets, "pendingLaunches", new Class[] {});
+      require(guest.getVelocity().getY() == 0, "loaded client must await teleport confirmation");
+      acceptTeleport(guestHandle);
+      call(pockets, "pendingLaunches", new Class[] {});
       require(
           Math.abs(guest.getVelocity().getY() - .6) < .001 && guest.getVelocity().getX() < -.34,
-          "player exit launches up and forward");
+          "player exit launches up and forward after readiness");
       require(
           packets(guestHandle).stream()
               .anyMatch(
@@ -1038,10 +1399,11 @@ public final class NativeChecks extends JavaPlugin {
                                   motion
                           && motion.id() == guest.getEntityId()
                           && motion.movement().y() > .59),
-          "player receives launch velocity packet");
+          "ready player receives launch velocity packet");
       guest.setVelocity(new org.bukkit.util.Vector());
       new io.papermc.paper.event.player.PlayerClientLoadedWorldEvent(guest, false).callEvent();
-      require(guest.getVelocity().getY() > .59, "launch restored after client loads dimension");
+      call(pockets, "pendingLaunches", new Class[] {});
+      require(guest.getVelocity().getY() == 0, "completed launch is never repeated");
       expirePortalCreation(pockets);
       call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
       portal = field(pockets, "portal");
@@ -1066,6 +1428,50 @@ public final class NativeChecks extends JavaPlugin {
         require(deliberate.isValid(), "deliberate spawn allowed: " + reason);
         deliberate.remove();
       }
+      Location currentOutside = (Location) call(portal, "outside", new Class[] {});
+      guest.teleport(currentOutside);
+      ((Map<?, ?>) field(pockets, "cooldowns")).clear();
+      call(
+          pockets,
+          "cross",
+          new Class[] {portal.getClass(), Location.class, Location.class, boolean.class},
+          portal,
+          currentOutside,
+          in,
+          true);
+      require(guest.getWorld() == in.getWorld(), "standalone player enters pocket");
+      guest.setVelocity(new org.bukkit.util.Vector());
+      set(guestHandle.connection, "clientLoadedTimeoutTimer", 60);
+      acceptTeleport(guestHandle);
+      call(pockets, "pendingLaunches", new Class[] {});
+      require(guest.getVelocity().getY() == 0, "confirmed teleport waits for client loading");
+      call(guestHandle.connection, "markClientLoaded", new Class[] {boolean.class}, true);
+      call(pockets, "pendingLaunches", new Class[] {});
+      require(
+          guest.getVelocity().getY() == 0, "Paper loading timeout cannot trigger an early launch");
+      acknowledgeWorldLoad(guestHandle);
+      call(pockets, "pendingLaunches", new Class[] {});
+      require(
+          guest.getVelocity().getY() > .59 && guest.getVelocity().clone().setY(0).length() > .34,
+          "player entering gets up and forward launch");
+      guest.teleport(new Location(in.getWorld(), 20.5, 64, 20.5));
+      var netherCreate =
+          new org.bukkit.event.world.PortalCreateEvent(
+              List.of(),
+              in.getWorld(),
+              guest,
+              org.bukkit.event.world.PortalCreateEvent.CreateReason.FIRE);
+      netherCreate.callEvent();
+      require(netherCreate.isCancelled(), "pocket Nether portal creation blocked");
+      var netherTravel =
+          new org.bukkit.event.player.PlayerPortalEvent(
+              guest,
+              guest.getLocation(),
+              currentOutside,
+              org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.NETHER_PORTAL);
+      netherTravel.callEvent();
+      require(netherTravel.isCancelled(), "pocket Nether portal travel blocked");
+      guest.teleport(new Location(outside, 20.5, 99, 20.5));
       Pig pig = outside.spawn(out, Pig.class);
       pig.setAI(false);
       Player rider =
@@ -1086,6 +1492,10 @@ public final class NativeChecks extends JavaPlugin {
       require(
           rider.getWorld() == in.getWorld() && rider.getVehicle() != null,
           "passenger travels with vehicle");
+      var riderHandle = ((org.bukkit.craftbukkit.entity.CraftPlayer) rider).getHandle();
+      acknowledgeWorldLoad(riderHandle);
+      acceptTeleport(riderHandle);
+      call(pockets, "pendingLaunches", new Class[] {});
       require(
           rider.getVelocity().getY() > .59 && rider.getVelocity().clone().setY(0).length() > .34,
           "player passenger gets upward and forward velocity");
@@ -1126,6 +1536,8 @@ public final class NativeChecks extends JavaPlugin {
       rider.leaveVehicle();
       rider.teleport(new Location(outside, 20, 99, 20));
       pig.remove();
+      p.getInventory().setItem(20, p.getInventory().getItemInMainHand());
+      p.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
       p.teleport(new Location(in.getWorld(), 4.5, 64, 4.5));
       call(pockets, "tick", new Class[] {});
       require(
@@ -1166,6 +1578,8 @@ public final class NativeChecks extends JavaPlugin {
       require(
           !p.hasPotionEffect(org.bukkit.potion.PotionEffectType.REGENERATION),
           "owned exit boon ends at five seconds");
+      p.getInventory().setItemInMainHand(p.getInventory().getItem(20));
+      p.getInventory().setItem(20, null);
       Location before = p.getLocation();
       p.setRotation(0, 0);
       Object abilities = field(mythics, "abilities");

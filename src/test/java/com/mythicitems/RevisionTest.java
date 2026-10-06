@@ -100,7 +100,7 @@ class RevisionTest {
     assertSame(before, fixture.server.getRecipe(key));
     String lore =
         plugin.crafts.registry().byId("mythic_guardian").result().getItemMeta().lore().toString();
-    assertTrue(lore.contains("4s charge"));
+    assertTrue(lore.contains("Charge 4s"));
   }
 
   @Test

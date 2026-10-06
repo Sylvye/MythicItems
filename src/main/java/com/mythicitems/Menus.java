@@ -86,7 +86,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       return true;
     }
     boolean admin = args.length > 0 && args[0].equalsIgnoreCase("settings");
-    if (admin && !p.hasPermission("mythicitems.admin")) {
+    if (admin && (!p.isOp() || !p.hasPermission("mythicitems.admin"))) {
       p.sendMessage("You cannot edit mythic settings.");
       return true;
     }
@@ -214,15 +214,23 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
   }
 
   void open(Player p, MythicType type, boolean admin, int page) {
+    if (!p.isOp()) {
+      type = null;
+      admin = false;
+      page = 0;
+    }
     Holder holder = new Holder(type, admin && p.hasPermission("mythicitems.admin"), page);
-    render(holder);
+    render(holder, p);
     p.openInventory(holder.inventory);
   }
 
   void refreshViews() {
     for (Player p : plugin.getServer().getOnlinePlayers())
       if (p.getOpenInventory().getTopInventory() != null
-          && p.getOpenInventory().getTopInventory().getHolder() instanceof Holder h) render(h);
+          && p.getOpenInventory().getTopInventory().getHolder() instanceof Holder h) {
+        if (!p.isOp() && h.type != null) openLater(p, null, false, 0);
+        else render(h, p);
+      }
   }
 
   private void openLater(Player p, MythicType type, boolean admin, int page) {
@@ -236,22 +244,27 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
             });
   }
 
-  private void render(Holder holder) {
+  private void render(Holder holder, Player viewer) {
     MythicType type = holder.type;
     boolean admin = holder.admin;
     int page = holder.page;
     Inventory inv = Bukkit.createInventory(null, holder.inventory.getSize());
     if (type == null) {
       int i = 0;
-      for (var t : MythicType.values()) inv.setItem(10 + i++, plugin.items.preview(t));
-      inv.setItem(
-          22,
-          button(
-              Material.COMPARATOR,
-              admin ? "Editing global settings" : "View global settings",
-              "Click to browse"));
+      for (var t : MythicType.values()) {
+        if (t != MythicType.WITHERED || viewer.isOp())
+          inv.setItem(10 + i, plugin.items.preview(t, viewer));
+        i++;
+      }
+      if (viewer.isOp())
+        inv.setItem(
+            22,
+            button(
+                Material.COMPARATOR,
+                admin ? "Editing global settings" : "View global settings",
+                "Click to browse"));
     } else {
-      inv.setItem(4, plugin.items.preview(type));
+      inv.setItem(4, plugin.items.preview(type, viewer));
       var specs = plugin.settings.specs(type);
       for (int n = page * 12; n < Math.min(specs.size(), (page + 1) * 12); n++) {
         var s = specs.get(n);
@@ -305,6 +318,10 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
         || e.getRawSlot() < 0
         || e.getRawSlot() >= h.inventory.getSize()) return;
     int slot = e.getRawSlot();
+    if (!p.isOp()) {
+      if (h.type != null || h.admin) openLater(p, null, false, 0);
+      return;
+    }
     if (h.type == null) {
       if (slot >= 10 && slot < 10 + MythicType.values().length)
         openLater(p, MythicType.values()[slot - 10], h.admin, 0);
@@ -323,7 +340,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       openLater(p, h.type, h.admin, h.page + 1);
       return;
     }
-    if (!h.admin || !p.hasPermission("mythicitems.admin")) return;
+    if (!h.admin || !p.isOp() || !p.hasPermission("mythicitems.admin")) return;
     if (slot == 49) {
       plugin.settings.reset(h.type);
       plugin.refreshAll();
@@ -384,6 +401,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
             () -> {
               Player p = e.getPlayer();
               if (prompts.remove(p.getUniqueId(), prompt) && p.isOnline()) {
+                if (!p.isOp() || !p.hasPermission("mythicitems.admin")) return;
                 if (System.currentTimeMillis() > prompt.expires) {
                   p.sendMessage("The prompt expired.");
                   return;
@@ -401,7 +419,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
   }
 
   private void set(Player p, MythicType t, Settings.Spec spec, double value) {
-    if (!p.hasPermission("mythicitems.admin")) return;
+    if (!p.isOp() || !p.hasPermission("mythicitems.admin")) return;
     try {
       plugin.settings.set(t, spec, value);
       plugin.refreshAll();
@@ -424,6 +442,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     if (args.length == 1)
       return List.of("settings", "status", "recover", "give", "resetdimension").stream()
           .filter(s -> s.equals("status") || sender.hasPermission("mythicitems.admin"))
+          .filter(s -> !s.equals("settings") || sender.isOp())
           .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT)))
           .toList();
     if (args.length == 2

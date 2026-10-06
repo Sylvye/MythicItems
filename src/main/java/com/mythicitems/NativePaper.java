@@ -45,6 +45,39 @@ import org.bukkit.entity.Player;
 @SuppressWarnings({"unchecked", "rawtypes"})
 final class NativePaper implements NativeBridge {
   @Override
+  public void guardianDamage(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
+    var attacker = ((CraftPlayer) owner).getHandle();
+    var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();
+    var source =
+        new net.minecraft.world.damagesource.DamageSource(
+            attacker.damageSources().playerAttack(attacker).typeHolder(), attacker) {
+          @Override
+          public boolean is(
+              net.minecraft.tags.TagKey<net.minecraft.world.damagesource.DamageType> tag) {
+            return tag == net.minecraft.tags.DamageTypeTags.BYPASSES_COOLDOWN || super.is(tag);
+          }
+        };
+    target.hurtServer((ServerLevel) target.level(), source, (float) damage);
+  }
+
+  @Override
+  public void preparePortalLaunch(Player player) {
+    if (!channels.containsKey(player.getUniqueId())) installSounds(player);
+  }
+
+  @Override
+  public boolean portalLaunchReady(Player player) {
+    var connection = ((CraftPlayer) player).getHandle().connection;
+    try {
+      return clientWorldLoaded.getOrDefault(player.getUniqueId(), false)
+          && connection.hasClientLoaded()
+          && awaitingTeleportPosition.get(connection) == null;
+    } catch (IllegalAccessException e) {
+      throw new IllegalStateException("Cannot inspect portal teleport confirmation", e);
+    }
+  }
+
+  @Override
   public void portalLaunch(org.bukkit.entity.Entity entity, org.bukkit.util.Vector velocity) {
     entity.setVelocity(velocity);
     if (entity instanceof CraftPlayer player)
@@ -89,10 +122,12 @@ final class NativePaper implements NativeBridge {
 
   private static final String HANDLER = "mythicitems_sounds";
   private final MythicItemsPlugin plugin;
-  private final Field sensorsField, eventEntityId;
+  private final Field sensorsField, eventEntityId, awaitingTeleportPosition;
   private final Map<UUID, Beam> beams = new HashMap<>();
   private final Map<UUID, InstalledSensor> sensors = new HashMap<>();
   private final Map<UUID, Channel> channels = new HashMap<>();
+  private final Map<UUID, Boolean> clientWorldLoaded =
+      new java.util.concurrent.ConcurrentHashMap<>();
   private final Map<UUID, EnumMap<MythicType, Set<String>>> viewerTeams = new HashMap<>();
   private final Map<UUID, MythicType> glowing = new HashMap<>();
   private final Map<UUID, Long> ambience = new HashMap<>();
@@ -120,6 +155,7 @@ final class NativePaper implements NativeBridge {
     final ArmorStand endpoint;
     final UUID world;
     final Set<UUID> viewers = new HashSet<>();
+    final PlayerTeam collisionTeam;
 
     Beam(ServerLevel level, UUID world) {
       this.world = world;
@@ -132,11 +168,19 @@ final class NativePaper implements NativeBridge {
       endpoint.setSilent(true);
       endpoint.setMarker(true);
       guardian.setActiveAttackTarget(endpoint.getId());
+      collisionTeam = new PlayerTeam(new Scoreboard(), "mi_beam_" + guardian.getId());
+      collisionTeam.setCollisionRule(net.minecraft.world.scores.Team.CollisionRule.NEVER);
+      collisionTeam.getPlayers().add(guardian.getUUID().toString());
+      collisionTeam.getPlayers().add(endpoint.getUUID().toString());
     }
   }
 
   NativePaper(MythicItemsPlugin plugin) throws ReflectiveOperationException {
     this.plugin = plugin;
+    awaitingTeleportPosition =
+        net.minecraft.server.network.ServerGamePacketListenerImpl.class.getDeclaredField(
+            "awaitingPositionFromClient");
+    awaitingTeleportPosition.setAccessible(true);
     sensorsField = Brain.class.getDeclaredField("sensors");
     sensorsField.setAccessible(true);
     eventEntityId = ClientboundEntityEventPacket.class.getDeclaredField("entityId");
@@ -231,6 +275,9 @@ final class NativePaper implements NativeBridge {
       if (!viewer.canSee(owner) || viewer.getLocation().distanceSquared(eye) > 4096) continue;
       visible.add(viewer.getUniqueId());
       if (beam.viewers.add(viewer.getUniqueId())) {
+        send(
+            viewer,
+            ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(beam.collisionTeam, true));
         send(viewer, add(beam.endpoint));
         metadata(viewer, beam.endpoint);
         send(viewer, add(beam.guardian));
@@ -250,10 +297,12 @@ final class NativePaper implements NativeBridge {
       UUID id = it.next();
       if (!visible.contains(id)) {
         Player viewer = plugin.getServer().getPlayer(id);
-        if (viewer != null)
+        if (viewer != null) {
           send(
               viewer,
               new ClientboundRemoveEntitiesPacket(beam.guardian.getId(), beam.endpoint.getId()));
+          send(viewer, ClientboundSetPlayerTeamPacket.createRemovePacket(beam.collisionTeam));
+        }
         it.remove();
       }
     }
@@ -269,6 +318,7 @@ final class NativePaper implements NativeBridge {
         send(
             viewer,
             new ClientboundRemoveEntitiesPacket(beam.guardian.getId(), beam.endpoint.getId()));
+      send(viewer, ClientboundSetPlayerTeamPacket.createRemovePacket(beam.collisionTeam));
     }
   }
 
@@ -325,9 +375,11 @@ final class NativePaper implements NativeBridge {
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       online.add(p.getUniqueId());
       worlds.put(p.getUniqueId(), p.getWorld().getUID());
-      var held = plugin.protection.held(p);
-      if (held != null && held.type == MythicType.DIAL && plugin.settings.passive(held.type))
-        holders.add(p.getUniqueId());
+      var held = plugin.protection.inventory(p);
+      if (held != null
+          && held.type == MythicType.DIAL
+          && p.hasPermission("mythicitems.use")
+          && plugin.settings.passive(held.type)) holders.add(p.getUniqueId());
       var bound = plugin.protection.bound(p);
       if (bound != null && plugin.settings.passive(bound.type)) {
         Location l = p.getLocation();
@@ -362,6 +414,7 @@ final class NativePaper implements NativeBridge {
         removeHandler(entry.getValue());
         it.remove();
         viewerTeams.remove(entry.getKey());
+        clientWorldLoaded.remove(entry.getKey());
       }
     }
     ambience.keySet().retainAll(online);
@@ -448,8 +501,16 @@ final class NativePaper implements NativeBridge {
                   .addBefore(
                       "packet_handler",
                       HANDLER,
-                      new ChannelOutboundHandlerAdapter() {
+                      new ChannelDuplexHandler() {
                         private final Map<Integer, Long> deathSounds = new HashMap<>();
+
+                        @Override
+                        public void channelRead(ChannelHandlerContext context, Object message)
+                            throws Exception {
+                          if (message instanceof ServerboundPlayerLoadedPacket)
+                            clientWorldLoaded.put(viewerId, true);
+                          super.channelRead(context, message);
+                        }
 
                         @Override
                         public void write(
@@ -471,6 +532,7 @@ final class NativePaper implements NativeBridge {
 
   private List<Object> transform(Object message, UUID viewer, Map<Integer, Long> deaths)
       throws IllegalAccessException {
+    if (message instanceof ClientboundRespawnPacket) clientWorldLoaded.put(viewer, false);
     if (message instanceof ClientboundBundlePacket bundle) {
       List<Packet<? super ClientGamePacketListener>> children = new ArrayList<>();
       for (var child : bundle.subPackets())
@@ -940,6 +1002,7 @@ final class NativePaper implements NativeBridge {
     beams.clear();
     sensors.clear();
     channels.clear();
+    clientWorldLoaded.clear();
     viewerTeams.clear();
     glowing.clear();
   }

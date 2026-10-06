@@ -57,7 +57,7 @@ public final class Settings {
     n(MythicType.GUARDIAN, "duration", "Beam seconds", 5, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "range", "Beam range", 24, 1, 128, 1, false);
     n(MythicType.GUARDIAN, "damage", "Damage per pulse", 4, 0, 100, 1, false);
-    n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", .5, .1, 5, .1, false);
+    n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", 1.0 / 3, .1, 5, .1, false);
     n(MythicType.GUARDIAN, "knockback", "Knockback", .15, 0, 4, .05, false);
     n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 30, 0, 600, 5, false);
     n(MythicType.GUARDIAN, "mining", "Block mining enabled", 1, 0, 1, 1, true);
@@ -69,13 +69,26 @@ public final class Settings {
     n(MythicType.GUARDIAN, "impact-radius", "Block impact splash radius", 1.5, 0, 8, .25, false);
     n(MythicType.GUARDIAN, "impact-damage", "Splash damage per pulse", 4, 0, 100, 1, false);
     n(MythicType.GUARDIAN, "impact-particles", "Splash particles per burst", 48, 0, 200, 8, true);
+    n(MythicType.GUARDIAN, "geyser-range", "Geyser range", 64, 1, 128, 1, false);
+    n(MythicType.GUARDIAN, "geyser-cooldown", "Geyser cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.GUARDIAN, "geyser-damage", "Geyser base damage", 20, 0, 100, 1, false);
+    n(
+        MythicType.GUARDIAN,
+        "geyser-pressure-damage",
+        "Damage per geyser pressure",
+        10,
+        0,
+        100,
+        1,
+        false);
     n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
     n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
     n(MythicType.SCULK, "charge", "Full charge seconds", 5, .1, 60, .5, false);
     n(MythicType.SCULK, "cooldown", "Cooldown seconds", 30, 0, 600, 5, false);
-    for (String k : List.of("damage", "radius", "knockback")) {
-      double low = k.equals("damage") ? 10 : k.equals("radius") ? 5 : 1,
-          high = k.equals("damage") ? 40 : k.equals("radius") ? 12 : 3;
+    n(MythicType.SCULK, "base-damage", "Blast base damage (HP)", 0, 0, 1000, 1, false);
+    n(MythicType.SCULK, "damage-per-level", "Blast damage per level (HP)", 2, 0, 100, .5, false);
+    for (String k : List.of("radius", "knockback")) {
+      double low = k.equals("radius") ? 5 : 1, high = k.equals("radius") ? 12 : 3;
       n(
           MythicType.SCULK,
           k + "-min",
@@ -131,7 +144,7 @@ public final class Settings {
     n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);
     n(MythicType.DIAL, "summon-particles", "Summon announcement particles", 120, 0, 600, 20, true);
     n(MythicType.DIAL, "summon-volume", "Summon announcement volume", 1, 0, 4, .1, false);
-    n(MythicType.REND, "portal-charge", "Portal opening seconds", 2, 0.1, 60, 0.1, false);
+    n(MythicType.REND, "portal-charge", "Portal opening seconds", 10, 0.1, 60, 0.1, false);
     n(MythicType.REND, "close-charge", "Portal closing seconds", 1, 0.1, 60, 0.1, false);
     n(
         MythicType.REND,
@@ -230,6 +243,16 @@ public final class Settings {
     yaml.set("blazing.charge-min", null);
     yaml.set("blazing.skulls", null);
     yaml.set("blazing.skulls-max", null);
+    if (yaml.getInt("revision", 1) < 5) {
+      if (yaml.getDouble("guardian.pulse", .5) == .5) yaml.set("guardian.pulse", 1.0 / 3);
+      yaml.set("revision", 5);
+    }
+    if (yaml.getInt("revision", 1) < 6) {
+      if (yaml.getDouble("rend.portal-charge", 2) == 2) yaml.set("rend.portal-charge", 10);
+      yaml.set("revision", 6);
+    }
+    yaml.set("sculk.damage-min", null);
+    yaml.set("sculk.damage-max", null);
     for (var t : MythicType.values())
       for (var s : specs(t)) {
         try {

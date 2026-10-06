@@ -1,5 +1,7 @@
 pluginManagement { repositories { gradlePluginPortal() } }
 rootProject.name = "MythicItems"
 include(":ConfigurableCrafts", ":ItemLock")
-project(":ConfigurableCrafts").projectDir = file("../BountySMP/ConfigurableCrafts")
-project(":ItemLock").projectDir = file("../BountySMP/ItemLock")
+for (name in listOf("ConfigurableCrafts", "ItemLock")) {
+    val bundled = file("../BountySMP/$name")
+    project(":$name").projectDir = if (bundled.isDirectory) bundled else file("../$name")
+}

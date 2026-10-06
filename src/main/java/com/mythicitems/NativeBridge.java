@@ -8,6 +8,23 @@ import org.bukkit.entity.Player;
 
 /** The version-specific adapter is never loaded by API-only test servers. */
 interface NativeBridge {
+  /** Bypass only the hurt cooldown; all normal damage protections still apply. */
+  default void guardianDamage(Player owner, org.bukkit.entity.LivingEntity target, double damage) {
+    int previous = target.getNoDamageTicks();
+    target.setNoDamageTicks(0);
+    try {
+      target.damage(damage, owner);
+    } finally {
+      target.setNoDamageTicks(Math.max(previous, target.getNoDamageTicks()));
+    }
+  }
+
+  default void preparePortalLaunch(Player player) {}
+
+  default boolean portalLaunchReady(Player player) {
+    return true;
+  }
+
   default void portalLaunch(org.bukkit.entity.Entity entity, org.bukkit.util.Vector velocity) {
     entity.setVelocity(velocity);
   }

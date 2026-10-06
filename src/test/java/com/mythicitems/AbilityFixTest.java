@@ -174,6 +174,20 @@ class AbilityFixTest {
   void allChargesDecayAndResumeSameIdentity(MythicType type) throws Exception {
     var a = fixture.grant(type);
     a.xp = 2000;
+    if (type == MythicType.DIAL) {
+      var view = spy((WorldMock) fixture.player.getWorld());
+      doReturn(null)
+          .when(view)
+          .rayTrace(
+              any(Location.class),
+              any(Vector.class),
+              anyDouble(),
+              any(FluidCollisionMode.class),
+              anyBoolean(),
+              anyDouble(),
+              any());
+      fixture.player.teleport(new Location(view, 0, 64, 0));
+    }
     fixture.player.getWorld().setTime(14000);
     fixture.player.setSneaking(type == MythicType.GUARDIAN || type == MythicType.DIAL);
     plugin.abilities.use(use(EquipmentSlot.HAND, Action.RIGHT_CLICK_AIR, null));
@@ -372,7 +386,8 @@ class AbilityFixTest {
     var particles = List.copyOf(world.getSpawnedParticles());
     assertEquals(50, particles.size());
     assertEquals(48, particles.stream().filter(p -> p.particle() == Particle.DUST).count());
-    assertEquals(1, particles.stream().filter(p -> p.particle() == Particle.PALE_OAK_LEAVES).count());
+    assertEquals(
+        1, particles.stream().filter(p -> p.particle() == Particle.PALE_OAK_LEAVES).count());
     assertEquals(1, particles.stream().filter(p -> p.particle() == Particle.WHITE_SMOKE).count());
     assertTrue(charges().isEmpty());
     call("finishFixedCharge", c, a);
@@ -412,6 +427,20 @@ class AbilityFixTest {
   void lostCustodyAndLogoutClearChargesWithoutSpending(MythicType type) throws Exception {
     var a = fixture.grant(type);
     a.xp = 2000;
+    if (type == MythicType.DIAL) {
+      var view = spy((WorldMock) fixture.player.getWorld());
+      doReturn(null)
+          .when(view)
+          .rayTrace(
+              any(Location.class),
+              any(Vector.class),
+              anyDouble(),
+              any(FluidCollisionMode.class),
+              anyBoolean(),
+              anyDouble(),
+              any());
+      fixture.player.teleport(new Location(view, 0, 64, 0));
+    }
     fixture.player.getWorld().setTime(14000);
     fixture.player.setSneaking(type == MythicType.GUARDIAN || type == MythicType.DIAL);
     plugin.abilities.use(use(EquipmentSlot.HAND, Action.RIGHT_CLICK_AIR, null));
@@ -468,6 +497,20 @@ class AbilityFixTest {
   void deathClearsChargeWithoutSpending(MythicType type) throws Exception {
     var a = fixture.grant(type);
     a.xp = 2000;
+    if (type == MythicType.DIAL) {
+      var view = spy((WorldMock) fixture.player.getWorld());
+      doReturn(null)
+          .when(view)
+          .rayTrace(
+              any(Location.class),
+              any(Vector.class),
+              anyDouble(),
+              any(FluidCollisionMode.class),
+              anyBoolean(),
+              anyDouble(),
+              any());
+      fixture.player.teleport(new Location(view, 0, 64, 0));
+    }
     fixture.player.getWorld().setTime(14000);
     fixture.player.setSneaking(type == MythicType.GUARDIAN || type == MythicType.DIAL);
     plugin.abilities.use(use(EquipmentSlot.HAND, Action.RIGHT_CLICK_AIR, null));

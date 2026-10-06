@@ -202,13 +202,13 @@ class GameplayTest {
   }
 
   @Test
-  void inventoryOnlySculkDoesNotBankXp() {
+  void inventoryOnlySculkBanksXp() {
     var a = grant(MythicType.SCULK);
     player.getInventory().setHeldItemSlot(1);
     var event = new PlayerExpChangeEvent(player, 20);
     plugin.abilities.xp(event);
-    assertEquals(0, a.xp);
-    assertEquals(20, event.getAmount());
+    assertEquals(20, a.xp);
+    assertEquals(0, event.getAmount());
   }
 
   @Test

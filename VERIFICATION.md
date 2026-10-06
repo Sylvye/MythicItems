@@ -8,10 +8,10 @@ Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran o
 
 | Project | Tests | Failures | Skipped |
 |---|---:|---:|---:|
-| MythicItems | 222 | 0 | 0 |
-| ConfigurableCrafts | 109 | 0 | 0 |
+| MythicItems | 265 | 0 | 0 |
+| ConfigurableCrafts | 111 | 0 | 0 |
 | ItemLock | 38 | 0 | 0 |
-| Total | 369 | 0 | 0 |
+| Total | 414 | 0 | 0 |
 
 Rend coverage includes bossbar fading, release/resume, sneak changes, damage, dropped custody, recovery, death, logout, invalid identities, disabled abilities and shutdown. Config tests validate every Rend setting, exact persisted values and resets. Artifact state tests exercise sequential 20-second recharge, holder changes, reload, offline elapsed time and no banking at full capacity.
 
@@ -22,6 +22,12 @@ Five new Guardian checks cover configurable wider-ray hits, spherical splash aga
 Four reset tests cover admin/console access and completion, invalid syntax, safe evacuation with inventories intact, cancellation preserving the existing world/pair, repeated reset and reload, offline return and retired-world respawn handling. They verify retired portal protection is removed, charge progress and portal cooldowns clear, the replacement accepts a new pair, and artifact identity/blink recharge plus unrelated stronger effects remain unchanged. Their MockBukkit fixture supplies missing passability, respawn-validation and chunk-generation behavior; all four execute without skips.
 
 ## Native Paper acceptance
+
+`nativechecks tomus` verifies fifteen full beam pulses in five seconds despite an active hurt cooldown on every tick; armor, Resistance, absorption, shield blocking and cancelled damage remain effective. Both visual entities join a client-only collision-disabled team before spawn, and the team is removed when the beam ends. For pressure levels 1–5, outgoing particles contain the native `minecraft:geyser` payload with the correct `water_blocks`, and real native airborne movement reaches one block above the plume top within 0.15 blocks. Checks also verify one direct geyser damage hit per pressure, protected-target launch without damage, cancelled geyser damage preventing launch, and caster launch preserving horizontal velocity without attack damage. `nativechecks guardiansplash` passes with the updated damage bridge. Log: `test-server/tomus-native-check.log`.
+
+Fifteen Tomus regression cases cover pressure boundaries, holding at maximum, fractional pulse cadence, release-time entity/block targeting, range, independent cooldowns, entity interaction input, immediate attack-mode switching, interruptions, disabled abilities, invalid targets, terrain and ceiling filtering, seeded irregular falloff, strongest-column overlap, protected entity/caster/item launch, cancellation, launch velocity and settings migration. Existing custom pulse intervals remain; only the old default of 0.5 seconds migrates to one-third second. Landing damage is unchanged.
+
+The Tomus run used Java 25 and the same isolated Paper baseline on macOS. Its fake player fixture explicitly acknowledges client world loading and completes shield use before damage checks. A graphical Minecraft movement check could not run because the UI tool could not select the running game window; packet-level collision checks passed.
 
 `nativechecks pocketsreset` executes `/mythics resetdimension` through its registered command handler. A cancelled evacuation keeps the original pair and canonical world; a subsequent reset evacuates an online occupant, preserves inventory, retires the pair, clears portal cooldowns and Rend charge progress, and retains the artifact and blink recharge. The replacement has fresh concrete over bedrock, the configured border, noon, clear weather and disabled natural spawning/daylight cycle. The previous build and stored pig remain intact. After a clean stop/restart, `nativechecks pocketsresetreload` verifies the new authoritative world, absent pair, archived construction/entity, returning-player evacuation with inventory and safe respawn handling. Log: `test-server/revision-1.3.7-native-check.log`.
 
@@ -46,6 +52,16 @@ Previously verified in 1.3.6, `nativechecks pocketsclose` then a further stop/re
 Creation/replacement uses a shared ten-second cooldown, starts only on success, appears in a bossbar, and survives recovery, reload and closure. Failed placement consumes nothing. Legacy closed worlds acquire a fallback exit when a player returns.
 
 World blocks and entities remain ordinary Minecraft saves. `pockets.yml` stores one canonical world, at most one active pair, archived world references and online/offline player occupancy, the interior exit anchor, the creation cooldown deadline and reset-world references used to evacuate returning players. Legacy worlds retain their blocks/entities without an automatic merge. Opening/closing and shutdown flush state immediately; transit and occupancy writes are coalesced.
+
+## Gameplay and presentation revision
+
+The full build passes 414 tests with no failures, errors, or skips. New coverage checks exact 100→10 sculk level spending, fractional banks and custom damage, persisted settings/default migration, stored inventory passives, cursor/custody exclusions, actual-damage Rend opening cancellation, operator-only configuration and revoked access, obfuscated viewer previews without modifying crafted outputs, Dial glint refresh, and full-inventory Blazing crafting with an exactly-once metadata-preserving offhand drop.
+
+`nativechecks pockets` passes on Paper 26.2 build 129. It checks upward/forward launches in both directions, delayed world load and teleport confirmation in both orderings, exclusion of Paper’s loading timeout as a real acknowledgement, exactly-once delivery of velocity, mounted passengers, Nether portal creation/travel cancellation, ten-second opening, inventory-held pocket boons, closure, cooldowns and blink behavior. The fixture explicitly moves its entry-test guest back outside before testing empty-pocket closure.
+
+`nativechecks tomus`, `nativechecks guardiansplash`, and `nativechecks selftest` also pass, including the full existing server acceptance suite. Log: `test-server/gameplay-native-check.log`. The test server was stopped cleanly afterward. A graphical Minecraft client and the user’s laptop were not available through the workspace UI controls; visual and laptop acceptance remain unverified.
+
+Install the rebuilt MythicItems and ConfigurableCrafts JARs together; viewer-aware owned recipe previews require the updated ConfigurableCrafts API. No resource-pack changes are required for these gameplay/presentation changes.
 
 ## Resource pack and release
 

@@ -193,6 +193,17 @@ public final class StateStore {
     return level + (xp - xpAtLevel(level)) / (double) (xpAtLevel(level + 1) - xpAtLevel(level));
   }
 
+  public static int xpAtLevel(double level) {
+    if (level <= 0) return 0;
+    int whole = (int) Math.floor(level);
+    return (int)
+        Math.round(xpAtLevel(whole) + (level - whole) * (xpAtLevel(whole + 1) - xpAtLevel(whole)));
+  }
+
+  public static int spendLevels(int bank, double levels) {
+    return Math.min(bank, xpAtLevel(Math.max(0, levelAtXp(bank) - levels)));
+  }
+
   public static int selectedXp(int bank, long elapsedTicks, double seconds) {
     return (int) Math.floor(bank * Math.max(0, Math.min(1, elapsedTicks / (seconds * 20))));
   }

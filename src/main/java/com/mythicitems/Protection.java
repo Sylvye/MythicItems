@@ -28,6 +28,15 @@ public final class Protection implements Listener {
     return plugin.items.state(p.getItemOnCursor());
   }
 
+  /** Physical player inventory only; cursor and containers do not grant passives. */
+  public StateStore.Artifact inventory(Player p) {
+    for (var stack : p.getInventory().getContents()) {
+      var a = plugin.items.state(stack);
+      if (a != null && (a.holder == null || p.getUniqueId().equals(a.holder))) return a;
+    }
+    return null;
+  }
+
   public StateStore.Artifact held(Player p) {
     var a = plugin.items.state(p.getInventory().getItemInMainHand());
     if (a == null) a = plugin.items.state(p.getInventory().getItemInOffHand());
@@ -364,6 +373,34 @@ public final class Protection implements Listener {
       cleanInventory(event.getInventory());
   }
 
+  private void storeOrDrop(Player player, ItemStack displaced) {
+    var remaining = displaced.clone();
+    var inventory = player.getInventory();
+    var storage = inventory.getStorageContents();
+    int maximum = Math.min(remaining.getMaxStackSize(), inventory.getMaxStackSize());
+    for (int slot = 0; slot < storage.length && remaining.getAmount() > 0; slot++) {
+      var stack = storage[slot];
+      if (!Items.empty(stack) && stack.isSimilar(remaining)) {
+        int moved = Math.min(remaining.getAmount(), Math.max(0, maximum - stack.getAmount()));
+        var merged = stack.clone();
+        merged.setAmount(stack.getAmount() + moved);
+        inventory.setItem(slot, merged);
+        remaining.setAmount(remaining.getAmount() - moved);
+      }
+    }
+    for (int slot = 0; slot < storage.length && remaining.getAmount() > 0; slot++) {
+      if (Items.empty(storage[slot])) {
+        int moved = Math.min(maximum, remaining.getAmount());
+        var placed = remaining.clone();
+        placed.setAmount(moved);
+        inventory.setItem(slot, placed);
+        remaining.setAmount(remaining.getAmount() - moved);
+      }
+    }
+    if (remaining.getAmount() > 0)
+      player.getWorld().dropItemNaturally(player.getLocation(), remaining);
+  }
+
   private void reconcile(Player p) {
     var bound = bound(p);
     Set<UUID> seen = new HashSet<>();
@@ -422,14 +459,11 @@ public final class Protection implements Listener {
     }
     if (bound != null) {
       UUID id = bound.id;
-      ItemStack off = p.getInventory().getItemInOffHand();
+      ItemStack off = p.getInventory().getItemInOffHand().clone();
       if (!id.equals(Items.id(off))) {
         if (!Items.empty(off) && Items.type(off) == null) {
           p.getInventory().setItemInOffHand(null);
-          p.getInventory()
-              .addItem(off)
-              .values()
-              .forEach(s -> p.getWorld().dropItemNaturally(p.getLocation(), s));
+          storeOrDrop(p, off);
         }
         remove(p, id);
         p.getInventory().setItemInOffHand(plugin.items.make(bound));
