@@ -8,6 +8,10 @@ import org.bukkit.entity.Player;
 
 /** The version-specific adapter is never loaded by API-only test servers. */
 interface NativeBridge {
+  default void portalLaunch(org.bukkit.entity.Entity entity, org.bukkit.util.Vector velocity) {
+    entity.setVelocity(velocity);
+  }
+
   default boolean veinSupport(org.bukkit.block.Block target, org.bukkit.block.BlockFace face) {
     var adjacent = target.getRelative(face);
     return adjacent.getWorld().isChunkLoaded(adjacent.getX() >> 4, adjacent.getZ() >> 4)

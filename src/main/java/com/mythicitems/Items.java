@@ -179,6 +179,7 @@ public final class Items {
           List.of(
               "Sneak + hold use " + f(t, "portal-charge") + "s: open or replace a pocket portal",
               "Sneak + hold use " + f(t, "close-charge") + "s at a portal: close it if empty",
+              "Portal creation/replacement cooldown: " + f(t, "portal-create-cooldown") + "s",
               "Hold use "
                   + f(t, "charge")
                   + "s: blink "

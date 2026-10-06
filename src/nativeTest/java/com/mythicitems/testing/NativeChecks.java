@@ -89,9 +89,21 @@ public final class NativeChecks extends JavaPlugin {
                       "NATIVE PASS pocketsreload: portal, building and entity restored");
                   return true;
                 }
+                if (args.length == 1
+                    && (args[0].equals("pocketsreset") || args[0].equals("pocketsresetreload"))) {
+                  pocketResetChecks(args[0].equals("pocketsresetreload"));
+                  sender.sendMessage("NATIVE PASS " + args[0]);
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("renddash")) {
                   rendDashChecks();
                   sender.sendMessage("NATIVE PASS renddash");
+                  return true;
+                }
+                if (args.length == 1
+                    && (args[0].equals("pocketsclose") || args[0].equals("pocketsclosedreload"))) {
+                  closedExitChecks(args[0].equals("pocketsclose"));
+                  sender.sendMessage("NATIVE PASS " + args[0]);
                   return true;
                 }
                 if (args.length == 1 && args[0].equals("pockets")) {
@@ -101,6 +113,11 @@ public final class NativeChecks extends JavaPlugin {
                 }
                 if (args.length == 1 && args[0].equals("selftest")) {
                   selftest(sender);
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("guardiansplash")) {
+                  guardianSplashChecks();
+                  sender.sendMessage("NATIVE PASS guardiansplash");
                   return true;
                 }
                 if (args.length < 2)
@@ -133,6 +150,244 @@ public final class NativeChecks extends JavaPlugin {
   }
 
   private final List<net.minecraft.server.level.ServerPlayer> fakes = new ArrayList<>();
+
+  void pocketResetChecks(boolean reload) throws Exception {
+    require(
+        getServer().getOnlinePlayers().isEmpty(), "reset check requires an empty isolated server");
+    Object pockets = field(mythics, "pockets");
+    java.io.File record = new java.io.File(getDataFolder(), "reset-check.yml");
+    var y = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(record);
+    World outside = getServer().getWorlds().getFirst();
+    for (int x = 18; x <= 22; x++)
+      for (int z = 18; z <= 22; z++) {
+        outside.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int h = 99; h <= 104; h++) outside.getBlockAt(x, h, z).setType(Material.AIR, false);
+      }
+    try {
+      if (reload) {
+        require(
+            y.getString("current").equals(field(pockets, "sharedWorld")),
+            "reset canonical world persisted");
+        require(field(pockets, "portal") == null, "reset pair stays retired across restart");
+        World old = getServer().getWorld(y.getString("old"));
+        require(old != null, "archived reset world loaded");
+        old.loadChunk(0, 0);
+        require(
+            old.getBlockAt(8, 64, 8).getType() == Material.DIAMOND_BLOCK,
+            "archived build retained across restart");
+        require(
+            old.getEntities().stream().anyMatch(e -> "ResetArchivePig".equals(e.getCustomName())),
+            "archived stored entity retained across restart");
+        Player returning = fake("ResetReturner", old, 4.5, 64, 4.5).getBukkitEntity();
+        returning.setRespawnLocation(new Location(outside, 20.5, 99, 20.5), true);
+        returning.getInventory().setItem(4, new ItemStack(Material.DIAMOND, 7));
+        call(
+            pockets,
+            "join",
+            new Class[] {org.bukkit.event.player.PlayerJoinEvent.class},
+            new org.bukkit.event.player.PlayerJoinEvent(
+                returning, net.kyori.adventure.text.Component.empty()));
+        require(
+            returning.getWorld() == outside, "offline reset occupant returns to ordinary spawn");
+        require(
+            returning.getInventory().getItem(4).getAmount() == 7,
+            "offline reset evacuation preserves inventory");
+        var respawn =
+            new org.bukkit.event.player.PlayerRespawnEvent(
+                returning, new Location(old, .5, 64, .5), false);
+        call(
+            pockets,
+            "respawn",
+            new Class[] {org.bukkit.event.player.PlayerRespawnEvent.class},
+            respawn);
+        require(
+            respawn.getRespawnLocation().getWorld() == outside,
+            "reset prevents respawning into retired world");
+        return;
+      }
+      Object pair = field(pockets, "portal");
+      require(pair != null, "run pockets before pocketsreset");
+      World old = ((Location) call(pair, "inside", new Class[] {})).getWorld();
+      old.getBlockAt(8, 64, 8).setType(Material.DIAMOND_BLOCK, false);
+      Pig stored = old.spawn(new Location(old, 8.5, 65, 8.5), Pig.class);
+      stored.setAI(false);
+      stored.setCustomName("ResetArchivePig");
+      Player guest = fake("ResetGuest", old, 4.5, 64, 4.5).getBukkitEntity();
+      guest.setRespawnLocation(new Location(outside, 20.5, 99, 20.5), true);
+      guest.getInventory().setItem(4, new ItemStack(Material.DIAMOND, 7));
+      org.bukkit.event.Listener cancel =
+          new org.bukkit.event.Listener() {
+            @org.bukkit.event.EventHandler
+            public void teleport(org.bukkit.event.player.PlayerTeleportEvent e) {
+              if (e.getPlayer().equals(guest)) e.setCancelled(true);
+            }
+          };
+      getServer().getPluginManager().registerEvents(cancel, this);
+      try {
+        mythics
+            .getCommand("mythics")
+            .execute(getServer().getConsoleSender(), "mythics", new String[] {"resetdimension"});
+        require(
+            field(pockets, "portal") == pair && guest.getWorld() == old,
+            "cancelled evacuation preserves current pair and dimension");
+      } finally {
+        org.bukkit.event.HandlerList.unregisterAll(cancel);
+      }
+      purge(MythicType.REND);
+      Player holder = fake("ResetHolder", outside, 20.5, 99, 20.5).getBukkitEntity();
+      grant(holder, MythicType.REND);
+      var a =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "held", new Class[] {Player.class}, holder);
+      a.charges = 1;
+      a.recharge = System.currentTimeMillis();
+      long recharge = a.recharge;
+      begin(holder, false);
+      Object abilities = field(mythics, "abilities");
+      require(
+          !((Map<?, ?>) field(abilities, "charges")).isEmpty(),
+          "Rend charge in progress before reset");
+      mythics
+          .getCommand("mythics")
+          .execute(getServer().getConsoleSender(), "mythics", new String[] {"resetdimension"});
+      require(guest.getWorld() == outside, "online reset occupant evacuated despite occupied pair");
+      require(
+          guest.getInventory().getItem(4).getAmount() == 7,
+          "online reset evacuation preserves inventory");
+      require(field(pockets, "portal") == null, "reset retires entrance and exit pair");
+      require((long) field(pockets, "portalReadyAt") == 0, "reset clears creation cooldown");
+      require(((Map<?, ?>) field(pockets, "cooldowns")).isEmpty(), "reset clears transit cooldown");
+      require(
+          ((Map<?, ?>) field(abilities, "charges")).isEmpty(),
+          "reset clears in-progress Rend charge");
+      require(
+          a.charges == 1
+              && a.recharge == recharge
+              && ((StateStore.Artifact)
+                      call(
+                          field(mythics, "protection"), "held", new Class[] {Player.class}, holder))
+                  .id.equals(a.id),
+          "reset preserves artifact and blink recharge state");
+      World fresh = getServer().getWorld((String) field(pockets, "sharedWorld"));
+      require(fresh != old, "reset creates a fresh canonical world");
+      require(
+          fresh.getBlockAt(8, 64, 8).getType().isAir(), "fresh dimension has no archived build");
+      require(
+          fresh.getBlockAt(8, 63, 8).getType() == Material.WHITE_CONCRETE,
+          "fresh dimension has concrete floor");
+      require(
+          fresh.getBlockAt(8, fresh.getMinHeight(), 8).getType() == Material.BEDROCK,
+          "fresh dimension has bedrock bottom");
+      require(fresh.getWorldBorder().getSize() == 1000, "reset preserves configured border");
+      require(
+          fresh.getTime() == 6000
+              && !fresh.hasStorm()
+              && Boolean.FALSE.equals(fresh.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE))
+              && Boolean.FALSE.equals(fresh.getGameRuleValue(GameRule.DO_MOB_SPAWNING)),
+          "reset preserves pocket rules");
+      require(
+          old.getBlockAt(8, 64, 8).getType() == Material.DIAMOND_BLOCK && stored.isValid(),
+          "reset archives builds and stored entities intact");
+      old.save();
+      getDataFolder().mkdirs();
+      y.set("old", old.getName());
+      y.set("current", fresh.getName());
+      y.save(record);
+    } finally {
+      clearFakes();
+    }
+  }
+
+  void guardianSplashChecks() throws Exception {
+    require(
+        getServer().getOnlinePlayers().isEmpty(),
+        "guardian check requires an empty isolated server");
+    World world = getServer().getWorlds().getFirst();
+    List<Cow> targets = new ArrayList<>();
+    try {
+      for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) world.loadChunk(x, z);
+      for (int x = -4; x <= 4; x++)
+        for (int z = -2; z <= 10; z++) {
+          world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+          for (int y = 99; y <= 104; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+        }
+      purge(MythicType.GUARDIAN);
+      var handle = fake("SplashHolder", world, 0, 99, 0);
+      Player owner = handle.getBukkitEntity();
+      owner.setRotation(0, 30);
+      grant(owner, MythicType.GUARDIAN);
+      double impactZ = (owner.getEyeLocation().getY() - 99) / Math.tan(Math.toRadians(30));
+      for (Location point :
+          List.of(
+              new Location(world, .95, 99, 1.8),
+              new Location(world, 0, 99, 2.5),
+              new Location(world, 1.8, 99, impactZ),
+              new Location(world, 2.2, 99, impactZ),
+              new Location(world, 1.8, 99, impactZ + 1.8),
+              new Location(world, -1.7, 99, impactZ))) {
+        Cow target = world.spawn(point, Cow.class);
+        target.setAI(false);
+        targets.add(target);
+      }
+      world.getBlockAt(-1, 99, (int) impactZ).setType(Material.STONE, false);
+      world.getBlockAt(-1, 100, (int) impactZ).setType(Material.STONE, false);
+      begin(owner, true);
+      Object abilities = field(mythics, "abilities");
+      Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
+      var work = charge.getClass().getDeclaredField("work");
+      work.setAccessible(true);
+      work.setDouble(charge, 60);
+      var artifact = mythics.states().artifacts.get((UUID) field(charge, "id"));
+      packets(handle);
+      call(
+          abilities,
+          "beam",
+          new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+          owner,
+          charge,
+          artifact);
+      require(targets.get(0).getHealth() == 6, "wider ray missed off-center cow");
+      require(targets.get(1).getHealth() == 6, "direct/splash overlap took duplicate damage");
+      require(targets.get(2).getHealth() == 6, "ground impact splash missed nearby cow");
+      for (int i = 3; i < targets.size(); i++)
+        require(targets.get(i).getHealth() == 10, "outside/diagonal/walled cow damaged: " + i);
+      var particles =
+          packets(handle).stream()
+              .filter(
+                  packet ->
+                      packet
+                          instanceof
+                          net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket)
+              .map(
+                  packet ->
+                      (net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket) packet)
+              .toList();
+      require(
+          particles.stream()
+              .anyMatch(
+                  p ->
+                      p.getParticle().getType()
+                          == net.minecraft.core.particles.ParticleTypes.SPLASH),
+          "missing water splash telegraph");
+      require(
+          particles.stream()
+              .anyMatch(
+                  p ->
+                      p.getParticle().getType()
+                          == net.minecraft.core.particles.ParticleTypes.WHITE_SMOKE),
+          "missing steam telegraph");
+      call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
+      owner.clearActiveItem();
+      getLogger()
+          .info(
+              "NATIVE PASS"
+                  + " guardian-wider-ray-ground-splash-no-double-hit-wall-and-radius-exclusions-water-steam");
+    } finally {
+      targets.forEach(Entity::remove);
+      purge(MythicType.GUARDIAN);
+      clearFakes();
+    }
+  }
 
   void gardenBenchmark(String label) throws Exception {
     require(
@@ -480,6 +735,93 @@ public final class NativeChecks extends JavaPlugin {
     }
   }
 
+  private void closedExitChecks(boolean prepare) throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    Object pockets = field(mythics, "pockets");
+    try {
+      if (prepare) {
+        Object pair = field(pockets, "portal");
+        require(pair != null, "pair exists before closing for restart");
+        Location out = (Location) call(pair, "outside", new Class[] {});
+        for (int x = -1; x <= 1; x++)
+          for (int z = -1; z <= 1; z++) {
+            out.getWorld()
+                .getBlockAt(out.getBlockX() + x, out.getBlockY() - 1, out.getBlockZ() + z)
+                .setType(Material.STONE);
+            for (int y = 0; y < 4; y++)
+              out.getWorld()
+                  .getBlockAt(out.getBlockX() + x, out.getBlockY() + y, out.getBlockZ() + z)
+                  .setType(Material.AIR);
+          }
+        Player closer =
+            fake("PocketCloser", out.getWorld(), out.getX(), out.getY(), out.getZ())
+                .getBukkitEntity();
+        closer.setRotation(0, 90);
+        call(
+            pockets,
+            "close",
+            new Class[] {Player.class, UUID.class},
+            closer,
+            call(pair, "id", new Class[] {}));
+        require(field(pockets, "portal") == null, "closed pair saved without linked entrance");
+      } else {
+        require(field(pockets, "portal") == null, "closed pair remains absent after restart");
+        Location exit = (Location) field(pockets, "exit");
+        require(exit != null && exit.getWorld() != null, "unlinked exit anchor restored");
+        exit.getWorld().loadChunk(exit.getBlockX() >> 4, exit.getBlockZ() >> 4);
+        Player returning =
+            fake("ReturningGuest", exit.getWorld(), exit.getX(), exit.getY(), exit.getZ())
+                .getBukkitEntity();
+        World outside = getServer().getWorlds().getFirst();
+        for (int x = 18; x <= 22; x++)
+          for (int z = 18; z <= 22; z++) {
+            outside.getBlockAt(x, 98, z).setType(Material.STONE);
+            for (int y = 99; y < 104; y++) outside.getBlockAt(x, y, z).setType(Material.AIR);
+          }
+        returning.setRespawnLocation(new Location(outside, 20.5, 99, 20.5), true);
+        require(returning.getRespawnLocation(true) != null, "personal spawn fixture valid");
+        returning.getInventory().setItem(4, new ItemStack(Material.DIAMOND, 7));
+        call(
+            pockets,
+            "join",
+            new Class[] {org.bukkit.event.player.PlayerJoinEvent.class},
+            new org.bukkit.event.player.PlayerJoinEvent(
+                returning, net.kyori.adventure.text.Component.empty()));
+        require(returning.getWorld() == exit.getWorld(), "returning player waits to use exit");
+        Class<?> pairType =
+            Arrays.stream(pockets.getClass().getDeclaredClasses())
+                .filter(c -> c.getSimpleName().equals("Portal"))
+                .findFirst()
+                .orElseThrow();
+        call(
+            pockets,
+            "cross",
+            new Class[] {pairType, Location.class, Location.class, boolean.class},
+            null,
+            exit,
+            null,
+            false);
+        require(
+            returning.getWorld() == outside
+                && returning.getLocation().distance(new Location(outside, 20.5, 99, 20.5)) < 2,
+            "returning guest exits to personal spawn after closed-world restart: "
+                + returning.getLocation());
+        require(
+            returning.getInventory().getItem(4).getAmount() == 7,
+            "returning guest keeps inventory");
+        require(returning.getVelocity().getY() > .59, "returning guest receives launch momentum");
+      }
+    } finally {
+      clearFakes();
+    }
+  }
+
+  private static void expirePortalCreation(Object pockets) throws Exception {
+    var ready = pockets.getClass().getDeclaredField("portalReadyAt");
+    ready.setAccessible(true);
+    ready.setLong(pockets, System.currentTimeMillis() - 1);
+  }
+
   private void pocketChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World outside = getServer().getWorlds().getFirst();
@@ -492,6 +834,7 @@ public final class NativeChecks extends JavaPlugin {
     var pairField = pockets.getClass().getDeclaredField("portal");
     pairField.setAccessible(true);
     pairField.set(pockets, null);
+    expirePortalCreation(pockets);
     ((Map<?, ?>) field(pockets, "occupants")).clear();
     call(pockets, "save", new Class[] {});
     try {
@@ -537,6 +880,18 @@ public final class NativeChecks extends JavaPlugin {
       p.setSneaking(false);
       Object portal = field(pockets, "portal");
       require(portal != null, "portal creation");
+      long remaining = (long) call(pockets, "creationRemaining", new Class[] {});
+      require(remaining > 9000 && remaining <= 10000, "ten-second portal creation cooldown");
+      call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
+      require(
+          field(pockets, "portal") == portal, "creation cooldown rejects simultaneous activation");
+      call(field(mythics, "abilities"), "updateCooldowns", new Class[] {Player.class}, p);
+      require(
+          ((Map<?, ?>)
+                  ((Map<?, ?>) field(field(mythics, "abilities"), "cooldownBars"))
+                      .get(p.getUniqueId()))
+              .containsKey("Portal creation"),
+          "portal cooldown bossbar");
       Location in = (Location) call(portal, "inside", new Class[] {}),
           out = (Location) call(portal, "outside", new Class[] {});
       require(
@@ -562,10 +917,17 @@ public final class NativeChecks extends JavaPlugin {
               == Material.BEDROCK,
           "legacy bedrock repair");
       Object oldPortal = portal;
+      var guestHandle = fake("PocketGuest", in.getWorld(), 5.5, 64, 5.5);
+      Player guest = guestHandle.getBukkitEntity();
+      guest.getInventory().setItem(4, new ItemStack(Material.DIAMOND, 7));
       p.teleport(new Location(outside, 4.5, 99, .5, 0, 90));
+      expirePortalCreation(pockets);
       call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
       portal = field(pockets, "portal");
       require(portal != oldPortal, "second opening replaces the pair");
+      require(
+          guest.getWorld() == in.getWorld() && guest.getInventory().getItem(4).getAmount() == 7,
+          "occupied replacement preserves guest and inventory");
       Location previousOut = out;
       out = (Location) call(portal, "outside", new Class[] {});
       require(out.getBlockX() == 4, "replacement entrance at new target");
@@ -587,6 +949,102 @@ public final class NativeChecks extends JavaPlugin {
           p,
           call(oldPortal, "id", new Class[] {}));
       require(field(pockets, "portal") == portal, "stale closure cannot close replacement");
+      call(
+          pockets,
+          "close",
+          new Class[] {Player.class, UUID.class},
+          p,
+          call(portal, "id", new Class[] {}));
+      require(field(pockets, "portal") == portal, "online occupant prevents closing pair");
+      guest.teleport(new Location(outside, 20, 99, 20));
+      UUID offlineGuest = UUID.randomUUID();
+      var tracked = (Map<UUID, String>) field(pockets, "occupants");
+      tracked.put(offlineGuest, in.getWorld().getName());
+      Object onlinePair = portal;
+      expirePortalCreation(pockets);
+      call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
+      portal = field(pockets, "portal");
+      require(portal != onlinePair, "offline occupant allows replacement");
+      call(
+          pockets,
+          "close",
+          new Class[] {Player.class, UUID.class},
+          p,
+          call(portal, "id", new Class[] {}));
+      require(field(pockets, "portal") == null, "offline occupant permits closing pair");
+      tracked.remove(offlineGuest);
+      for (int x = 18; x <= 22; x++)
+        for (int z = 18; z <= 22; z++) {
+          outside.getBlockAt(x, 98, z).setType(Material.STONE);
+          for (int y = 99; y < 104; y++) outside.getBlockAt(x, y, z).setType(Material.AIR);
+        }
+      guest.setRespawnLocation(new Location(outside, 20.5, 99, 20.5), true);
+      guest.teleport(in.clone().setDirection(new org.bukkit.util.Vector(-1, 0, 0)));
+      var cancelExit = new org.bukkit.event.Listener() {};
+      getServer()
+          .getPluginManager()
+          .registerEvent(
+              org.bukkit.event.player.PlayerTeleportEvent.class,
+              cancelExit,
+              org.bukkit.event.EventPriority.HIGHEST,
+              (listener, eventExit) -> {
+                if (((org.bukkit.event.player.PlayerTeleportEvent) eventExit)
+                    .getPlayer()
+                    .equals(guest))
+                  ((org.bukkit.event.player.PlayerTeleportEvent) eventExit).setCancelled(true);
+              },
+              this);
+      try {
+        call(
+            pockets,
+            "cross",
+            new Class[] {portal.getClass(), Location.class, Location.class, boolean.class},
+            null,
+            in,
+            null,
+            false);
+        require(guest.getWorld() == in.getWorld(), "cancelled unlinked exit stays inside");
+        require(
+            !((Map<?, ?>) field(pockets, "cooldowns")).containsKey(guest.getUniqueId()),
+            "cancelled exit does not consume transit cooldown");
+      } finally {
+        org.bukkit.event.HandlerList.unregisterAll(cancelExit);
+      }
+      packets(guestHandle);
+      call(
+          pockets,
+          "cross",
+          new Class[] {portal.getClass(), Location.class, Location.class, boolean.class},
+          null,
+          in,
+          null,
+          false);
+      require(
+          guest.getWorld() == outside
+              && guest.getLocation().distance(new Location(outside, 20.5, 99, 20.5)) < 2,
+          "unlinked exit returns player to personal spawn");
+      require(
+          guest.getInventory().getItem(4).getAmount() == 7, "fallback exit preserves inventory");
+      require(
+          Math.abs(guest.getVelocity().getY() - .6) < .001 && guest.getVelocity().getX() < -.34,
+          "player exit launches up and forward");
+      require(
+          packets(guestHandle).stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket
+                                  motion
+                          && motion.id() == guest.getEntityId()
+                          && motion.movement().y() > .59),
+          "player receives launch velocity packet");
+      guest.setVelocity(new org.bukkit.util.Vector());
+      new io.papermc.paper.event.player.PlayerClientLoadedWorldEvent(guest, false).callEvent();
+      require(guest.getVelocity().getY() > .59, "launch restored after client loads dimension");
+      expirePortalCreation(pockets);
+      call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
+      portal = field(pockets, "portal");
       in.getWorld().loadChunk(1, 1);
       for (var reason :
           List.of(
@@ -610,6 +1068,12 @@ public final class NativeChecks extends JavaPlugin {
       }
       Pig pig = outside.spawn(out, Pig.class);
       pig.setAI(false);
+      Player rider =
+          fake("PocketRider", outside, out.getX(), out.getY() + 1, out.getZ()).getBukkitEntity();
+      rider.setRotation(90, 0);
+      require(pig.addPassenger(rider), "player passenger mounted");
+      Item dropped = outside.dropItem(out.clone().add(.8, 0, .8), new ItemStack(Material.STONE));
+      dropped.setPickupDelay(1000);
       call(
           pockets,
           "cross",
@@ -620,13 +1084,25 @@ public final class NativeChecks extends JavaPlugin {
           true);
       require(pig.getWorld() == in.getWorld(), "non-player dimension crossing");
       require(
+          rider.getWorld() == in.getWorld() && rider.getVehicle() != null,
+          "passenger travels with vehicle");
+      require(
+          rider.getVelocity().getY() > .59 && rider.getVelocity().clone().setY(0).length() > .34,
+          "player passenger gets upward and forward velocity");
+      require(
+          dropped.getWorld() == in.getWorld()
+              && dropped.getVelocity().getY() > .59
+              && dropped.getVelocity().clone().setY(0).length() > .34,
+          "item gets upward and forward velocity");
+      dropped.remove();
+      require(
           pig.getLocation().getBlockX() == 0 && pig.getLocation().getBlockZ() == 0,
           "origin arrival");
       require(Math.abs(pig.getVelocity().getY() - .6) < .001, "portal upward velocity");
       require(
           Math.abs(pig.getVelocity().clone().setY(0).length() - .35) < .001,
           "portal horizontal momentum");
-      pig.teleport(in);
+      pig.teleport(in, io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_PASSENGERS);
       call(
           pockets,
           "cross",
@@ -646,6 +1122,9 @@ public final class NativeChecks extends JavaPlugin {
           out,
           false);
       require(pig.getWorld() == outside, "paired return portal");
+      require(rider.getWorld() == outside, "passenger uses paired return portal");
+      rider.leaveVehicle();
+      rider.teleport(new Location(outside, 20, 99, 20));
       pig.remove();
       p.teleport(new Location(in.getWorld(), 4.5, 64, 4.5));
       call(pockets, "tick", new Class[] {});
@@ -813,6 +1292,7 @@ public final class NativeChecks extends JavaPlugin {
       stored.setCustomName("PocketPersistence");
       stored.setPersistent(true);
       p.setRotation(0, 90);
+      expirePortalCreation(pockets);
       call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
       require(field(pockets, "portal") != null, "portal retained for restart");
       Object retained = field(pockets, "portal");
@@ -824,6 +1304,7 @@ public final class NativeChecks extends JavaPlugin {
       var replacement =
           (StateStore.Artifact)
               call(field(mythics, "protection"), "held", new Class[] {Player.class}, p);
+      expirePortalCreation(pockets);
       call(pockets, "open", new Class[] {Player.class, UUID.class}, p, replacement.id);
       require(field(pockets, "portal") != retained, "replacement item can replace the pair");
       require(

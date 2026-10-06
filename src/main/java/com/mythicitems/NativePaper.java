@@ -45,6 +45,19 @@ import org.bukkit.entity.Player;
 @SuppressWarnings({"unchecked", "rawtypes"})
 final class NativePaper implements NativeBridge {
   @Override
+  public void portalLaunch(org.bukkit.entity.Entity entity, org.bukkit.util.Vector velocity) {
+    entity.setVelocity(velocity);
+    if (entity instanceof CraftPlayer player)
+      player
+          .getHandle()
+          .connection
+          .send(
+              new ClientboundSetEntityMotionPacket(
+                  player.getEntityId(),
+                  new Vec3(velocity.getX(), velocity.getY(), velocity.getZ())));
+  }
+
+  @Override
   public boolean trueDamage(Player owner, Player victim, double damage) {
     var attacker = ((CraftPlayer) owner).getHandle();
     var target = ((CraftPlayer) victim).getHandle();

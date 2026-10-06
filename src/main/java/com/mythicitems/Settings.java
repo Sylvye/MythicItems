@@ -65,6 +65,10 @@ public final class Settings {
     n(MythicType.GUARDIAN, "mine-min", "Minimum mining seconds", .5, .1, 60, .1, false);
     n(MythicType.GUARDIAN, "mine-max", "Maximum mining seconds", 4, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
+    n(MythicType.GUARDIAN, "hit-padding", "Beam hitbox padding", .6, 0, 3, .1, false);
+    n(MythicType.GUARDIAN, "impact-radius", "Block impact splash radius", 1.5, 0, 8, .25, false);
+    n(MythicType.GUARDIAN, "impact-damage", "Splash damage per pulse", 4, 0, 100, 1, false);
+    n(MythicType.GUARDIAN, "impact-particles", "Splash particles per burst", 48, 0, 200, 8, true);
     n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
     n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
     n(MythicType.SCULK, "charge", "Full charge seconds", 5, .1, 60, .5, false);
@@ -129,6 +133,15 @@ public final class Settings {
     n(MythicType.DIAL, "summon-volume", "Summon announcement volume", 1, 0, 4, .1, false);
     n(MythicType.REND, "portal-charge", "Portal opening seconds", 2, 0.1, 60, 0.1, false);
     n(MythicType.REND, "close-charge", "Portal closing seconds", 1, 0.1, 60, 0.1, false);
+    n(
+        MythicType.REND,
+        "portal-create-cooldown",
+        "Portal creation cooldown seconds",
+        10,
+        0,
+        600,
+        1,
+        false);
     n(MythicType.REND, "charge", "Blink charge seconds", 0.5, 0.05, 60, 0.05, false);
     n(MythicType.REND, "distance", "Blink distance", 6, 0.25, 32, 0.25, false);
     n(MythicType.REND, "boost", "Blink boost", 1.6, 0, 4, 0.1, false);

@@ -56,8 +56,25 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       recover(sender, args);
       return true;
     }
+    if (args.length > 0 && args[0].equalsIgnoreCase("resetdimension")) {
+      if (!sender.hasPermission("mythicitems.admin"))
+        sender.sendMessage("Admin permission required.");
+      else if (args.length != 1) sender.sendMessage("/mythics resetdimension");
+      else
+        try {
+          sender.sendMessage(plugin.pockets.reset());
+        } catch (RuntimeException ex) {
+          plugin
+              .getLogger()
+              .log(java.util.logging.Level.SEVERE, "Pocket dimension reset failed", ex);
+          sender.sendMessage("Dimension reset could not finish: " + ex.getMessage());
+        }
+      return true;
+    }
     if (!(sender instanceof Player p)) {
-      sender.sendMessage("Use /mythics recover <item> or /mythics give <player> <item>.");
+      sender.sendMessage(
+          "Use /mythics recover <item>, /mythics give <player> <item>, or /mythics"
+              + " resetdimension.");
       return true;
     }
     if (args.length > 0 && args[0].equalsIgnoreCase("status")) {
@@ -405,7 +422,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
   public List<String> onTabComplete(
       CommandSender sender, Command command, String alias, String[] args) {
     if (args.length == 1)
-      return List.of("settings", "status", "recover", "give").stream()
+      return List.of("settings", "status", "recover", "give", "resetdimension").stream()
           .filter(s -> s.equals("status") || sender.hasPermission("mythicitems.admin"))
           .filter(s -> s.startsWith(args[0].toLowerCase(Locale.ROOT)))
           .toList();

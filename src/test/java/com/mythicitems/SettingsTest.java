@@ -198,6 +198,7 @@ class SettingsTest {
         java.util.Map.ofEntries(
             java.util.Map.entry("portal-charge", 2d),
             java.util.Map.entry("close-charge", 1d),
+            java.util.Map.entry("portal-create-cooldown", 10d),
             java.util.Map.entry("charge", .5),
             java.util.Map.entry("distance", 6d),
             java.util.Map.entry("boost", 1.6),

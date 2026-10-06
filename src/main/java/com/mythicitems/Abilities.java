@@ -170,6 +170,13 @@ public final class Abilities implements Listener {
       return;
     }
     String key = a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
+    if (a.type == MythicType.REND
+        && p.isSneaking()
+        && plugin.pockets.action(p).closing() == null
+        && !plugin.pockets.readyToOpen(p)) {
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
     if (a.type != MythicType.REND && !ready(p, a, key)) {
       e.setUseItemInHand(Event.Result.DENY);
       return;
@@ -701,16 +708,12 @@ public final class Abilities implements Listener {
     var trace = p.getWorld().rayTraceBlocks(eye, dir, distance, FluidCollisionMode.NEVER, true);
     Block block = trace == null ? null : trace.getHitBlock();
     if (trace != null) distance = trace.getHitPosition().distance(eye.toVector());
-    plugin.nativeBridge.beam(p, eye.clone().add(dir.clone().multiply(distance)));
-    if ((tick - c.fired) % Math.max(1, Math.round(v(c.type, "pulse") * 20)) == 0)
-      for (var entity : p.getWorld().getNearbyLivingEntities(eye, v(c.type, "range")))
-        if (eligibleWild(p, entity)
-            && entity.getBoundingBox().expand(.2).rayTrace(eye.toVector(), dir, distance) != null) {
-          guardianHit(p, entity, v(c.type, "damage"), v(c.type, "knockback"));
-          var event = entity.getLastDamageCause();
-          if (event != null && !event.isCancelled())
-            entity.getWorld().playSound(entity.getLocation(), "minecraft:enchant.thorns.hit", 1, 1);
-        }
+    Location endpoint = eye.clone().add(dir.clone().multiply(distance));
+    plugin.nativeBridge.beam(p, endpoint);
+    Location impact = block == null ? null : endpoint.clone().subtract(dir.clone().multiply(.03));
+    boolean pulse = (tick - c.fired) % Math.max(1, Math.round(v(c.type, "pulse") * 20)) == 0;
+    if (impact != null && (pulse || (tick - c.fired) % 4 == 0)) guardianImpactParticles(impact);
+    if (pulse) guardianPulse(p, eye, dir, distance, impact);
     if (block == null || !settings.on(c.type, "mining") || !Terrain.mineable(block)) {
       clearCrack(c);
       return;
@@ -733,6 +736,84 @@ public final class Abilities implements Listener {
     if (progress >= 1) {
       terrain.mine(p, block);
       clearCrack(c);
+    }
+  }
+
+  private void guardianPulse(
+      Player owner, Location eye, Vector direction, double distance, Location impact) {
+    Set<UUID> hit = new HashSet<>();
+    double padding = v(MythicType.GUARDIAN, "hit-padding");
+    for (LivingEntity target : owner.getWorld().getNearbyLivingEntities(eye, distance + padding)) {
+      if (eligibleWild(owner, target)
+          && target.getBoundingBox().expand(padding).rayTrace(eye.toVector(), direction, distance)
+              != null
+          && guardianVisible(eye, target)) {
+        guardianPulseHit(owner, target, v(MythicType.GUARDIAN, "damage"));
+        hit.add(target.getUniqueId());
+      }
+    }
+    double radius = v(MythicType.GUARDIAN, "impact-radius");
+    if (impact == null || radius <= 0) return;
+    for (LivingEntity target : owner.getWorld().getNearbyLivingEntities(impact, radius)) {
+      if (!hit.contains(target.getUniqueId())
+          && eligibleWild(owner, target)
+          && withinGuardianSplash(target, impact, radius)
+          && guardianVisible(impact, target))
+        guardianPulseHit(owner, target, v(MythicType.GUARDIAN, "impact-damage"));
+    }
+  }
+
+  static boolean withinGuardianSplash(LivingEntity target, Location impact, double radius) {
+    var box = target.getBoundingBox();
+    double x = Math.max(box.getMinX(), Math.min(box.getMaxX(), impact.getX())) - impact.getX();
+    double y = Math.max(box.getMinY(), Math.min(box.getMaxY(), impact.getY())) - impact.getY();
+    double z = Math.max(box.getMinZ(), Math.min(box.getMaxZ(), impact.getZ())) - impact.getZ();
+    return x * x + y * y + z * z <= radius * radius;
+  }
+
+  private boolean guardianVisible(Location origin, LivingEntity target) {
+    Vector delta = target.getBoundingBox().getCenter().subtract(origin.toVector());
+    double distance = delta.length();
+    return distance < .001
+        || origin
+                .getWorld()
+                .rayTraceBlocks(
+                    origin, delta.multiply(1 / distance), distance, FluidCollisionMode.NEVER, true)
+            == null;
+  }
+
+  private void guardianPulseHit(Player owner, LivingEntity target, double damage) {
+    var previous = target.getLastDamageCause();
+    guardianHit(owner, target, damage, v(MythicType.GUARDIAN, "knockback"));
+    var event = target.getLastDamageCause();
+    if (event != null && event != previous && !event.isCancelled() && event.getFinalDamage() > 0)
+      target.getWorld().playSound(target.getLocation(), "minecraft:enchant.thorns.hit", 1, 1);
+  }
+
+  private void guardianImpactParticles(Location impact) {
+    double radius = v(MythicType.GUARDIAN, "impact-radius");
+    if (radius <= 0) return;
+    var random = java.util.concurrent.ThreadLocalRandom.current();
+    int count = settings.integer(MythicType.GUARDIAN, "impact-particles");
+    for (int i = 0; i < count; i++) {
+      double angle = i * Math.PI * 2 / Math.max(1, count);
+      double height = i % 3 == 0 ? 0 : random.nextDouble(-1, 1);
+      double distance = i % 3 == 0 ? radius : Math.cbrt(random.nextDouble()) * radius;
+      double horizontal = Math.sqrt(1 - height * height);
+      Location point =
+          impact
+              .clone()
+              .add(
+                  Math.cos(angle) * horizontal * distance,
+                  height * distance,
+                  Math.sin(angle) * horizontal * distance);
+      World world = point.getWorld();
+      if (point.getY() < world.getMinHeight()
+          || point.getY() >= world.getMaxHeight()
+          || !world.isChunkLoaded(point.getBlockX() >> 4, point.getBlockZ() >> 4)
+          || point.getBlock().getType().isSolid()) continue;
+      world.spawnParticle(
+          i % 3 == 0 ? Particle.SPLASH : Particle.WHITE_SMOKE, point, 1, 0, 0, 0, .015);
     }
   }
 
@@ -1388,6 +1469,11 @@ public final class Abilities implements Listener {
         }
       }
       if (a.type == MythicType.REND && settings.active(a.type)) {
+        double portalRemaining = plugin.pockets.creationRemaining() / 1000.0;
+        if (portalRemaining > 0) {
+          remaining.put("Portal creation", portalRemaining);
+          total.put("Portal creation", v(a.type, "portal-create-cooldown"));
+        }
         plugin.pockets.recharge(a);
         String title = "Blinks " + a.charges + "/" + settings.integer(a.type, "cap");
         double next =

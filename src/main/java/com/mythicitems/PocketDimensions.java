@@ -19,17 +19,23 @@ final class PocketDimensions implements Listener {
   private final MythicItemsPlugin plugin;
   private final java.io.File file;
   private Portal portal;
+  private Location exit;
+  private long portalReadyAt;
   private String sharedWorld;
   private final Set<String> archives = new LinkedHashSet<>();
+  private final Set<String> resetWorlds = new LinkedHashSet<>();
   private final Map<UUID, Long> linger = new HashMap<>();
   private final Map<UUID, Set<PotionEffectType>> owned = new HashMap<>();
   private boolean applying;
   private final Map<UUID, Long> cooldowns = new HashMap<>();
   private final Map<UUID, String> occupants = new HashMap<>();
+  private final Map<UUID, Launch> launches = new HashMap<>();
   private boolean saveQueued;
   private long tick;
 
   private record Portal(UUID id, UUID artifact, Location outside, Location inside) {}
+
+  private record Launch(UUID world, Vector velocity) {}
 
   record Action(boolean sneak, UUID closing) {}
 
@@ -40,6 +46,17 @@ final class PocketDimensions implements Listener {
 
   private double v(String key) {
     return plugin.settings.value(MythicType.REND, key);
+  }
+
+  long creationRemaining() {
+    return Math.max(0, portalReadyAt - System.currentTimeMillis());
+  }
+
+  boolean readyToOpen(Player p) {
+    long remaining = creationRemaining();
+    if (remaining == 0) return true;
+    tell(p, "Portal creation ready in " + (remaining + 999) / 1000 + "s.");
+    return false;
   }
 
   void activate(Player p, UUID id, Action action) {
@@ -90,7 +107,10 @@ final class PocketDimensions implements Listener {
       }
     archives.addAll(y.getStringList("worlds"));
     archives.addAll(y.getStringList("archives"));
+    resetWorlds.addAll(y.getStringList("reset-worlds"));
+    archives.addAll(resetWorlds);
     sharedWorld = y.getString("shared-world");
+    portalReadyAt = y.getLong("portal-ready-at");
     for (String name : archives) world(name);
     if (sharedWorld != null) world(sharedWorld);
     // Bukkit resolves Location worlds during YAML deserialization. Read again after loading
@@ -124,6 +144,8 @@ final class PocketDimensions implements Listener {
     if (sharedWorld == null && !archives.isEmpty())
       sharedWorld = new ArrayList<>(archives).get(archives.size() - 1);
     archives.remove(sharedWorld);
+    exit = portal != null ? portal.inside : readLocation(y, "exit");
+    if (exit != null && !exit.getWorld().getName().equals(sharedWorld)) exit = null;
     occupants.replaceAll((id, name) -> archives.contains(name) ? sharedWorld : name);
     refresh();
     for (Player p : Bukkit.getOnlinePlayers()) redirect(p);
@@ -262,6 +284,9 @@ final class PocketDimensions implements Listener {
     var y = new YamlConfiguration();
     y.set("shared-world", sharedWorld);
     y.set("archives", new ArrayList<>(archives));
+    y.set("reset-worlds", new ArrayList<>(resetWorlds));
+    y.set("portal-ready-at", portalReadyAt);
+    if (exit != null) writeLocation(y, "exit", exit);
     if (portal != null) {
       String root = "portals." + portal.id + ".";
       y.set(root + "artifact", portal.artifact.toString());
@@ -311,8 +336,9 @@ final class PocketDimensions implements Listener {
 
   boolean protectedBlock(Block b) {
     return portal != null
-        && (occupies(b.getLocation(), portal.outside, 1, 1)
-            || occupies(b.getLocation(), portal.inside, 1, 1));
+        ? occupies(b.getLocation(), portal.outside, 1, 1)
+            || occupies(b.getLocation(), portal.inside, 1, 1)
+        : fallbackActive() && occupies(b.getLocation(), exit, 1, 1);
   }
 
   private Portal aimed(Player player) {
@@ -332,7 +358,12 @@ final class PocketDimensions implements Listener {
   }
 
   private void redirect(Player p) {
-    if (archives.contains(p.getWorld().getName()) && sharedWorld != null) {
+    if (resetWorlds.contains(p.getWorld().getName())) {
+      if (!p.isDead()) {
+        Location dest = escape(p);
+        if (dest != null) p.teleport(dest);
+      }
+    } else if (archives.contains(p.getWorld().getName()) && sharedWorld != null) {
       Location dest = landing(p, new Location(shared(), .5, 64, .5));
       if (dest != null) {
         dest.setYaw(p.getLocation().getYaw());
@@ -341,10 +372,108 @@ final class PocketDimensions implements Listener {
       }
     }
     track(p);
+    if (portal == null && p.getWorld().getName().equals(sharedWorld) && exit == null) {
+      exit = pad(shared());
+      if (exit != null) queueSave();
+    }
+  }
+
+  /** Emergency reset archives terrain/entities instead of deleting potentially valuable saves. */
+  String reset() {
+    Set<String> retired = new LinkedHashSet<>(archives);
+    if (sharedWorld != null) retired.add(sharedWorld);
+    for (World w : Bukkit.getWorlds())
+      if (w.getName().startsWith("mythic_pocket_")) retired.add(w.getName());
+    Map<Player, Location> destinations = new LinkedHashMap<>();
+    for (Player p : Bukkit.getOnlinePlayers()) {
+      if (!retired.contains(p.getWorld().getName()) || p.isDead()) continue;
+      Location dest = escape(p);
+      if (dest == null)
+        return "Reset aborted: no safe spawn for " + p.getName() + ". Portals remain unchanged.";
+      destinations.put(p, dest);
+    }
+    for (var entry : destinations.entrySet()) {
+      Player p = entry.getKey();
+      p.leaveVehicle();
+      if (!p.teleport(
+              entry.getValue(), io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_PASSENGERS)
+          || retired.contains(p.getWorld().getName()))
+        return "Reset aborted: could not evacuate " + p.getName() + ". Portals remain unchanged.";
+      p.setVelocity(new Vector());
+    }
+    // Create and validate the replacement before retiring the authoritative world or pair.
+    World fresh = world("mythic_pocket_" + UUID.randomUUID());
+    Location freshExit = pad(fresh);
+    if (freshExit == null)
+      throw new IllegalStateException("Replacement pocket has no safe entrance");
+    String previous = sharedWorld;
+    Portal previousPortal = portal;
+    Location previousExit = exit;
+    long previousReady = portalReadyAt;
+    Set<String> previousArchives = new LinkedHashSet<>(archives);
+    Set<String> previousResets = new LinkedHashSet<>(resetWorlds);
+    Map<UUID, String> previousOccupants = new HashMap<>(occupants);
+    sharedWorld = fresh.getName();
+    archives.addAll(retired);
+    resetWorlds.addAll(retired);
+    portal = null;
+    exit = freshExit;
+    portalReadyAt = 0;
+    occupants.clear();
+    try {
+      save();
+    } catch (RuntimeException ex) {
+      sharedWorld = previous;
+      portal = previousPortal;
+      exit = previousExit;
+      portalReadyAt = previousReady;
+      archives.clear();
+      archives.addAll(previousArchives);
+      resetWorlds.clear();
+      resetWorlds.addAll(previousResets);
+      occupants.putAll(previousOccupants);
+      throw ex;
+    }
+    plugin.abilities.purge(MythicType.REND);
+    cooldowns.clear();
+    launches.clear();
+    linger.clear();
+    for (Player p : Bukkit.getOnlinePlayers()) {
+      boon(p, PotionEffectType.RESISTANCE, 0, 0);
+      boon(p, PotionEffectType.REGENERATION, 0, 0);
+    }
+    owned.clear();
+    plugin
+        .getLogger()
+        .info("Pocket dimension reset to " + sharedWorld + "; archived worlds: " + retired);
+    return "Pocket dimension reset. Players moved to spawn; portals and portal cooldowns cleared. "
+        + "Previous worlds preserved on disk. Rend and blink charges are unchanged.";
+  }
+
+  private Location escape(Player p) {
+    Location dest = landing(p, spawn(p));
+    if (dest != null) return dest;
+    for (World w : Bukkit.getWorlds())
+      if (!w.getName().startsWith("mythic_pocket_")
+          && !w.getName().equals(sharedWorld)
+          && !archives.contains(w.getName())) {
+        dest = landing(p, w.getSpawnLocation());
+        if (dest != null) return dest;
+      }
+    return null;
+  }
+
+  @EventHandler
+  public void respawn(PlayerRespawnEvent e) {
+    if (resetWorlds.contains(e.getRespawnLocation().getWorld().getName())) {
+      Location dest = escape(e.getPlayer());
+      if (dest != null) e.setRespawnLocation(dest);
+    }
   }
 
   @EventHandler
   public void quit(PlayerQuitEvent e) {
+    launches.remove(e.getPlayer().getUniqueId());
     track(e.getPlayer());
     queueSave();
   }
@@ -358,10 +487,29 @@ final class PocketDimensions implements Listener {
   @EventHandler
   public void worldChange(PlayerChangedWorldEvent e) {
     Player p = e.getPlayer();
+    launches.remove(p.getUniqueId());
     if (e.getFrom().getName().equals(sharedWorld) && eligible(p))
       linger.put(p.getUniqueId(), tick + (long) (v("linger") * 20));
     track(p);
     queueSave();
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void teleported(PlayerTeleportEvent e) {
+    launches.remove(e.getPlayer().getUniqueId());
+  }
+
+  @EventHandler
+  public void died(PlayerDeathEvent e) {
+    launches.remove(e.getEntity().getUniqueId());
+  }
+
+  @EventHandler
+  public void clientLoaded(io.papermc.paper.event.player.PlayerClientLoadedWorldEvent e) {
+    Player p = e.getPlayer();
+    Launch launch = launches.remove(p.getUniqueId());
+    if (launch != null && !p.isDead() && p.getWorld().getUID().equals(launch.world))
+      plugin.nativeBridge.portalLaunch(p, launch.velocity);
   }
 
   private boolean eligible(Player p) {
@@ -423,6 +571,7 @@ final class PocketDimensions implements Listener {
     }
     for (Player p : Bukkit.getOnlinePlayers()) {
       if (tick % 20 == 0 && archives.contains(p.getWorld().getName())) redirect(p);
+      if (portal == null && exit == null && p.getWorld().getName().equals(sharedWorld)) redirect(p);
       int duration =
           eligible(p)
               ? p.getWorld().getName().equals(sharedWorld)
@@ -447,6 +596,9 @@ final class PocketDimensions implements Listener {
       particles(p.inside);
       cross(p, p.outside, p.inside, true);
       cross(p, p.inside, p.outside, false);
+    } else if (fallbackActive()) {
+      particles(exit);
+      cross(null, exit, null, false);
     }
     cooldowns.entrySet().removeIf(e -> e.getValue() < tick);
     linger.entrySet().removeIf(e -> e.getValue() < tick);
@@ -490,10 +642,7 @@ final class PocketDimensions implements Listener {
   }
 
   private void open(Player player, UUID artifact) {
-    if (portal != null && occupied(portal)) {
-      tell(player, "Cannot replace a portal while a player is inside.");
-      return;
-    }
+    if (!readyToOpen(player)) return;
     if (player.getWorld().getName().startsWith("mythic_pocket_")) {
       tell(player, "Open portals from outside the pocket dimension.");
       return;
@@ -517,6 +666,8 @@ final class PocketDimensions implements Listener {
     }
     Portal previous = portal;
     portal = new Portal(UUID.randomUUID(), artifact, outside, inside);
+    exit = inside;
+    portalReadyAt = System.currentTimeMillis() + Math.round(v("portal-create-cooldown") * 1000);
     save();
     if (previous != null) closingSounds(previous);
     sound(outside, "block.amethyst_block.resonate", 1);
@@ -530,7 +681,7 @@ final class PocketDimensions implements Listener {
       return;
     }
     if (occupied(p)) {
-      tell(player, "Cannot close a portal while a player is inside.");
+      tell(player, "Cannot close the portal pair while an online player is inside.");
       return;
     }
     portal = null;
@@ -539,8 +690,11 @@ final class PocketDimensions implements Listener {
   }
 
   private boolean occupied(Portal p) {
-    return !p.inside.getWorld().getPlayers().isEmpty()
-        || occupants.containsValue(p.inside.getWorld().getName());
+    return !p.inside.getWorld().getPlayers().isEmpty();
+  }
+
+  private boolean fallbackActive() {
+    return portal == null && exit != null && !exit.getWorld().getPlayers().isEmpty();
   }
 
   private void closingSounds(Portal p) {
@@ -582,7 +736,9 @@ final class PocketDimensions implements Listener {
       if (e.isDead()
           || cooldowns.getOrDefault(e.getUniqueId(), 0L) > tick
           || e.getVehicle() != null) continue;
-      Location dest = landing(e, entering ? new Location(to.getWorld(), .5, 64, .5) : to);
+      Location center =
+          entering ? new Location(to.getWorld(), .5, 64, .5) : to == null ? spawn(e) : to;
+      Location dest = landing(e, center);
       if (dest == null) continue;
       dest.setYaw(e.getLocation().getYaw());
       dest.setPitch(e.getLocation().getPitch());
@@ -603,15 +759,40 @@ final class PocketDimensions implements Listener {
         for (Entity member : tree) {
           cooldowns.put(member.getUniqueId(), tick + (long) (v("portal-cooldown") * 20));
           if (member instanceof Player player) track(player);
+          double yaw = Math.toRadians(member.getLocation().getYaw());
+          Vector velocity = new Vector(-Math.sin(yaw), v("exit-up"), Math.cos(yaw));
+          velocity.setX(velocity.getX() * v("exit-forward"));
+          velocity.setZ(velocity.getZ() * v("exit-forward"));
+          plugin.nativeBridge.portalLaunch(member, velocity);
+          if (member instanceof Player)
+            launches.put(member.getUniqueId(), new Launch(member.getWorld().getUID(), velocity));
         }
-        double yaw = Math.toRadians(dest.getYaw());
-        Vector forward = new Vector(-Math.sin(yaw), 0, Math.cos(yaw)).multiply(v("exit-forward"));
-        e.setVelocity(forward.setY(v("exit-up")));
         sound(from, "block.amethyst_block.chime", .8f);
         sound(dest, "block.beacon.power_select", 1.8f);
         queueSave();
       }
     }
+  }
+
+  private boolean pocketWorld(World w) {
+    return w.getName().startsWith("mythic_pocket_")
+        || w.getName().equals(sharedWorld)
+        || archives.contains(w.getName());
+  }
+
+  private Location spawn(Entity entity) {
+    List<Entity> tree = new ArrayList<>();
+    collect(entity, tree);
+    for (Entity member : tree) {
+      if (!(member instanceof Player p)) continue;
+      Location at = p.getRespawnLocation(true);
+      if (at != null && !pocketWorld(at.getWorld())) return at;
+    }
+    return Bukkit.getWorlds().stream()
+        .filter(w -> !pocketWorld(w))
+        .findFirst()
+        .orElseThrow()
+        .getSpawnLocation();
   }
 
   private void collect(Entity entity, List<Entity> tree) {

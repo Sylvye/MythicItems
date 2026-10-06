@@ -1,4 +1,4 @@
-# Verification record — MythicItems 1.3.3
+# Verification record — MythicItems 1.3.7
 
 Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
 
@@ -8,30 +8,44 @@ Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran o
 
 | Project | Tests | Failures | Skipped |
 |---|---:|---:|---:|
-| MythicItems | 209 | 0 | 0 |
+| MythicItems | 222 | 0 | 0 |
 | ConfigurableCrafts | 109 | 0 | 0 |
-| ItemLock | 17 | 0 | 0 |
-| Total | 335 | 0 | 0 |
+| ItemLock | 38 | 0 | 0 |
+| Total | 369 | 0 | 0 |
 
 Rend coverage includes bossbar fading, release/resume, sneak changes, damage, dropped custody, recovery, death, logout, invalid identities, disabled abilities and shutdown. Config tests validate every Rend setting, exact persisted values and resets. Artifact state tests exercise sequential 20-second recharge, holder changes, reload, offline elapsed time and no banking at full capacity.
 
-Pocket tests cover invalid placement, protection against obstruction, entity-sized arrivals, occupied closure, portal replacement, invalid replacement preservation, online/offline occupancy, inventory storage, recovery/regrant, stale closure targets, restart persistence, newest legacy portal selection, retired portals, archived blocks, consolidated offline occupancy and preservation of stronger unrelated effects. MockBukkit's missing block passability implementation is supplied by the arrival fixture; native checks verify the actual Paper behavior.
+Pocket tests cover invalid placement, protection against obstruction, entity-sized arrivals, occupied closure, portal replacement, invalid replacement preservation, online occupancy prevents closure while offline occupancy permits it, saved fallback exits and personal/world spawn selection, inventory storage, recovery/regrant, stale closure targets, restart persistence, newest legacy portal selection, retired portals, archived blocks, consolidated offline occupancy and preservation of stronger unrelated effects. MockBukkit's missing block passability implementation is supplied by the arrival fixture; native checks verify the actual Paper behavior.
+
+Five new Guardian checks cover configurable wider-ray hits, spherical splash against entity bodies, outside/diagonal exclusions, single damage for beam/splash overlap, pet/team/PvP protections, wall occlusion, disabling splash, and water/steam particle positions within the radius. Existing setting slots keep their order. The splash fixture supplies nearby candidates because MockBukkit only searches entity positions; the native check verifies Paper's actual body-intersection query.
+
+Four reset tests cover admin/console access and completion, invalid syntax, safe evacuation with inventories intact, cancellation preserving the existing world/pair, repeated reset and reload, offline return and retired-world respawn handling. They verify retired portal protection is removed, charge progress and portal cooldowns clear, the replacement accepts a new pair, and artifact identity/blink recharge plus unrelated stronger effects remain unchanged. Their MockBukkit fixture supplies missing passability, respawn-validation and chunk-generation behavior; all four execute without skips.
 
 ## Native Paper acceptance
 
+`nativechecks pocketsreset` executes `/mythics resetdimension` through its registered command handler. A cancelled evacuation keeps the original pair and canonical world; a subsequent reset evacuates an online occupant, preserves inventory, retires the pair, clears portal cooldowns and Rend charge progress, and retains the artifact and blink recharge. The replacement has fresh concrete over bedrock, the configured border, noon, clear weather and disabled natural spawning/daylight cycle. The previous build and stored pig remain intact. After a clean stop/restart, `nativechecks pocketsresetreload` verifies the new authoritative world, absent pair, archived construction/entity, returning-player evacuation with inventory and safe respawn handling. Log: `test-server/revision-1.3.7-native-check.log`.
+
+The first native reset fixture incorrectly used Paper’s queued console dispatcher and asserted before the queued commands ran. The corrected fixture calls the registered plugin command synchronously; reset and restart checks pass. The initial run also logged one unrelated transient Windows file-lock error while saving artifact state; it did not recur in the reset/restart acceptance runs.
+
+`nativechecks guardiansplash` aims the real charged beam into a stone floor. It verifies an off-center cow is hit, a nearby cow receives splash damage, overlap takes exactly one hit, outside/diagonal/walled targets remain untouched, and outgoing packets include water splash and white smoke. Its checks also passed in this revision; the log is `test-server/revision-1.3.7-native-check.log`.
+
 `nativechecks renddash` checks a straight line of both end-rod and totem particles; one hit per intersected entity; the fangs attack sound; and exact 2 HP damage through full enchanted netherite armour, Resistance V, absorption and an active hurt cooldown. Absorption remains intact. Crossed players receive 60 ticks of Blindness I; missed players and contacted non-player mobs take no damage. Cancelled teleports cause no particles, damage or blindness. Cancelled damage and disabled PvP prevent harmful effects.
 
-`nativechecks pockets` verifies rotating end-rod/totem charging particles around the player and Blink bossbar naming; replacement at a new target retires the old entrance, retains the shared world, and rejects stale closure attempts. It also verifies the shared two-second creation charge, full-floor validation, one portal pair, origin arrival, live entity transit, cooldown and paired return. It checks 0.6 upward and 0.35 horizontal velocity; Resistance II; and exactly four HP healed over 100 native potion-effect ticks by Regeneration II, including renewal near expiry. Owned exit effects remain until the five-second deadline and then end.
+`nativechecks pockets` verifies rotating end-rod/totem charging particles around the player and Blink bossbar naming; replacement at a new target retires the old entrance, retains the shared world and guest inventory, and rejects stale closure attempts. Online occupants prevent closing the pair; offline occupants allow closure. A returning player uses the unlinked exit to reach a personal spawn with inventory intact; cancellation leaves the player inside without consuming the transit cooldown. Player launch packets apply immediately and again after client world loading. A mounted player and an item receive upward and forward velocity alongside their vehicle. It also verifies the shared two-second creation charge, full-floor validation, one portal pair, origin arrival, live entity transit, cooldown and paired return. It checks 0.6 upward and 0.35 horizontal velocity; Resistance II; and exactly four HP healed over 100 native potion-effect ticks by Regeneration II, including renewal near expiry. Owned exit effects remain until the five-second deadline and then end.
 
 The blink checks prove blocked paths and cancelled teleports consume nothing; successful six-block blinks apply a 1.6 boost and spend one charge; capacity is three; an empty pool cannot teleport; and twenty seconds restores one charge. Recovery and replacement grants preserve the world and portal pair.
 
 World checks verify fixed noon, clear weather, disabled natural spawning/daylight/weather cycles, the centered 1,000-block border, bedrock at minimum height and repair of an existing loaded chunk. Natural, patrol and raid spawns are rejected. Spawn eggs, breeding, spawners and custom/mythic summons are accepted.
 
-`nativechecks pocketsreload`, after a clean stop/restart, verifies the saved pair, a diamond-block construction and a named stored pig. Newly generated chunks retain white concrete over bedrock. A player returning from an archived dimension moves into the canonical world with inventory intact.
+Previously verified in 1.3.6, `nativechecks pocketsreload`, after a clean stop/restart, verifies the saved pair, a diamond-block construction and a named stored pig. Newly generated chunks retain white concrete over bedrock. A player returning from an archived dimension moves into the canonical world with inventory intact.
+
+Previously verified in 1.3.6, `nativechecks pocketsclose` then a further stop/restart and `nativechecks pocketsclosedreload` verify that a closed pair stays absent, its interior exit survives, and a returning guest waits to use that exit before reaching a personal spawn with inventory and launch velocity intact. This fixture restores its temporary entrance/spawn terrain after broad tests modify it and explicitly loads the exit chunk before adding the simulated returning player.
 
 `nativechecks selftest` also passes all existing server acceptance checks for grants/recovery, inventory transfers, offline removal, Guardian beams, Sculk, Blazing/Withered Hearts, Dial summons and Totem revival. The Dial fixture advances beyond its recorded used night before testing a second activation.
 
-World blocks and entities remain ordinary Minecraft saves. `pockets.yml` stores one canonical world, at most one active pair, archived world references and online/offline player occupancy. Legacy worlds retain their blocks/entities without an automatic merge. Opening/closing and shutdown flush state immediately; transit and occupancy writes are coalesced.
+Creation/replacement uses a shared ten-second cooldown, starts only on success, appears in a bossbar, and survives recovery, reload and closure. Failed placement consumes nothing. Legacy closed worlds acquire a fallback exit when a player returns.
+
+World blocks and entities remain ordinary Minecraft saves. `pockets.yml` stores one canonical world, at most one active pair, archived world references and online/offline player occupancy, the interior exit anchor, the creation cooldown deadline and reset-world references used to evacuate returning players. Legacy worlds retain their blocks/entities without an automatic merge. Opening/closing and shutdown flush state immediately; transit and occupancy writes are coalesced.
 
 ## Resource pack and release
 

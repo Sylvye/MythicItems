@@ -22,6 +22,7 @@ class PocketDimensionsTest {
     fixture = new GameplayTest();
     fixture.setup();
     pockets = fixture.plugin.pockets;
+    creationCooldown(0);
     id = fixture.grant(MythicType.REND).id;
     outside = fixture.player.getWorld();
     var pocketWorld =
@@ -49,6 +50,56 @@ class PocketDimensionsTest {
     Method m = PocketDimensions.class.getDeclaredMethod(name, types);
     m.setAccessible(true);
     return m.invoke(pockets, args);
+  }
+
+  void creationCooldown(double seconds) {
+    var spec =
+        fixture.plugin.settings.specs(MythicType.REND).stream()
+            .filter(s -> s.key().equals("portal-create-cooldown"))
+            .findFirst()
+            .orElseThrow();
+    fixture.plugin.settings.set(MythicType.REND, spec, seconds);
+  }
+
+  @Test
+  void creationCooldownPersistsAcrossRecoveryReloadAndClosure() throws Exception {
+    creationCooldown(10);
+    open();
+    Object first = pair();
+    assertTrue(pockets.creationRemaining() > 9000);
+    invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(6), id);
+    assertSame(first, pair());
+    var idMethod = first.getClass().getDeclaredMethod("id");
+    idMethod.setAccessible(true);
+    invoke(
+        "close",
+        new Class[] {org.bukkit.entity.Player.class, UUID.class},
+        aim(),
+        idMethod.invoke(first));
+    assertNull(pair());
+    fixture.plugin.protection.recover(MythicType.REND);
+    id = fixture.grant(MythicType.REND).id;
+    pockets = new PocketDimensions(fixture.plugin);
+    assertTrue(pockets.creationRemaining() > 9000);
+    open();
+    assertNull(pair());
+    var ready = PocketDimensions.class.getDeclaredField("portalReadyAt");
+    ready.setAccessible(true);
+    ready.setLong(pockets, System.currentTimeMillis() - 1);
+    open();
+    assertNotNull(pair());
+    assertTrue(pockets.creationRemaining() > 9000);
+  }
+
+  @Test
+  void invalidCreationDoesNotStartCooldown() throws Exception {
+    creationCooldown(10);
+    outside.getBlockAt(1, 63, 1).setType(Material.AIR);
+    open();
+    assertEquals(0, pockets.creationRemaining());
+    outside.getBlockAt(1, 63, 1).setType(Material.WHITE_CONCRETE);
+    open();
+    assertNotNull(pair());
   }
 
   org.bukkit.entity.Player aim() {
@@ -272,19 +323,73 @@ class PocketDimensionsTest {
   }
 
   @Test
-  void onlineAndOfflineOccupancyPreventReplacement() throws Exception {
+  void onlineOccupancyBlocksClosingButOfflineOccupancyLeavesReturningExit() throws Exception {
     open();
     Object first = pair();
     var guest = fixture.server.addPlayer();
     guest.teleport(new Location(inside, 5, 64, 5));
     invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(6), id);
-    assertSame(first, pair());
+    assertNotSame(first, pair());
+    Object onlinePair = pair();
+    assertEquals(inside, guest.getWorld());
+    assertFalse(pockets.protectedBlock(outside.getBlockAt(0, 64, 0)));
+    var idMethod = onlinePair.getClass().getDeclaredMethod("id");
+    idMethod.setAccessible(true);
+    invoke(
+        "close",
+        new Class[] {org.bukkit.entity.Player.class, UUID.class},
+        aim(6),
+        idMethod.invoke(onlinePair));
+    assertSame(onlinePair, pair());
     guest.teleport(new Location(outside, 5, 64, 5));
     var occupants = PocketDimensions.class.getDeclaredField("occupants");
     occupants.setAccessible(true);
     ((java.util.Map<UUID, String>) occupants.get(pockets)).put(UUID.randomUUID(), inside.getName());
-    invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(6), id);
-    assertSame(first, pair());
+    invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(12), id);
+    assertNotSame(onlinePair, pair());
+    Object offlinePair = pair();
+    assertFalse(pockets.protectedBlock(outside.getBlockAt(6, 64, 0)));
+    invoke(
+        "close",
+        new Class[] {org.bukkit.entity.Player.class, UUID.class},
+        aim(12),
+        idMethod.invoke(offlinePair));
+    assertNull(pair());
+    pockets = new PocketDimensions(fixture.plugin);
+    assertNull(pair());
+    assertFalse(pockets.protectedBlock(outside.getBlockAt(12, 64, 0)));
+    assertFalse(pockets.protectedBlock(inside.getBlockAt(0, 64, 0)));
+    guest.teleport(new Location(inside, 5, 64, 5));
+    pockets.join(new org.bukkit.event.player.PlayerJoinEvent(guest, ""));
+    assertEquals(inside, guest.getWorld(), "returning player stays until using exit");
+    assertTrue(pockets.protectedBlock(inside.getBlockAt(0, 64, 0)));
+  }
+
+  @Test
+  void legacyClosedWorldGainsExitWhenPlayerReturns() throws Exception {
+    var shared = PocketDimensions.class.getDeclaredField("sharedWorld");
+    shared.setAccessible(true);
+    shared.set(pockets, inside.getName());
+    pockets.save();
+    pockets = new PocketDimensions(fixture.plugin);
+    var guest = fixture.server.addPlayer();
+    guest.teleport(new Location(inside, 5, 64, 5));
+    pockets.join(new org.bukkit.event.player.PlayerJoinEvent(guest, ""));
+    assertNull(pair());
+    assertTrue(pockets.protectedBlock(inside.getBlockAt(0, 64, 0)));
+  }
+
+  @Test
+  void unlinkedExitUsesPersonalSpawnWithOrdinaryWorldFallback() throws Exception {
+    var guest = mock(org.bukkit.entity.Player.class);
+    when(guest.getPassengers()).thenReturn(java.util.List.of());
+    Location personal = new Location(outside, 9, 64, 9);
+    when(guest.getRespawnLocation(true)).thenReturn(personal);
+    assertEquals(personal, invoke("spawn", new Class[] {Entity.class}, guest));
+    when(guest.getRespawnLocation(true)).thenReturn(null);
+    assertEquals(outside.getSpawnLocation(), invoke("spawn", new Class[] {Entity.class}, guest));
+    when(guest.getRespawnLocation(true)).thenReturn(new Location(inside, 5, 64, 5));
+    assertEquals(outside.getSpawnLocation(), invoke("spawn", new Class[] {Entity.class}, guest));
   }
 
   @Test
