@@ -237,10 +237,10 @@ class GameplayRevisionTest {
   }
 
   @Test
-  void storedTotemRevivesAndRefreshesItsChargeLore() {
+  void offhandTotemRevivesAndRefreshesItsChargeLore() {
     var a = fixture.grant(MythicType.TOTEM);
     a.charges = 2;
-    fixture.player.getInventory().setItem(20, fixture.player.getInventory().getItem(0));
+    fixture.player.getInventory().setItemInOffHand(fixture.player.getInventory().getItem(0));
     fixture.player.getInventory().setItem(0, null);
     var revive = new EntityResurrectEvent(fixture.player, null);
     revive.setCancelled(true);
@@ -249,7 +249,7 @@ class GameplayRevisionTest {
     assertEquals(1, a.charges);
     fixture.server.getScheduler().performOneTick();
     assertTrue(
-        fixture.player.getInventory().getItem(20).lore().stream()
+        fixture.player.getInventory().getItemInOffHand().lore().stream()
             .anyMatch(line -> line.toString().contains("Charges: 1 /")));
   }
 

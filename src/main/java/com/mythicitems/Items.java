@@ -111,12 +111,12 @@ public final class Items {
             "mythicitems",
             t.key + (t == MythicType.TOTEM ? "_" + (a == null ? 3 : a.charges) : "")));
     List<Component> lore = new ArrayList<>();
-    lore.add(
-        text(
-            t.heart() ? "Bound curse · Offhand" : "Unique mythic · Inventory passives",
-            NamedTextColor.DARK_GRAY));
-    lore.add(Component.empty());
-    for (String line : description(t)) lore.add(text(line, NamedTextColor.GRAY));
+    for (var line : loreText(t)) {
+      var component = text(line.value(), line.color());
+      if (line.trigger() != null)
+        component = component.append(text(" · " + line.trigger(), NamedTextColor.YELLOW));
+      lore.add(component);
+    }
     if (a != null && t == MythicType.SCULK)
       lore.add(
           text(
@@ -125,6 +125,8 @@ public final class Items {
     if (a != null && (t == MythicType.TOTEM || t == MythicType.REND))
       lore.add(text("Charges: " + a.charges + " / " + settings.integer(t, "cap"), t.color));
     if (!settings.on(t, "enabled")) lore.add(text("Abilities disabled", NamedTextColor.RED));
+    lore.add(Component.empty());
+    lore.add(text("MYTHIC", t.color).decorate(TextDecoration.BOLD));
     meta.lore(lore);
     stack.setItemMeta(meta);
     if (t == MythicType.REND
@@ -154,144 +156,212 @@ public final class Items {
     stack.setItemMeta(made.getItemMeta());
   }
 
-  public List<String> description(MythicType t) {
-    var lines =
-        switch (t) {
-          case GUARDIAN ->
-              List.of(
-                  "Passive · Carry in your inventory",
-                  "In water: Dolphin’s Grace, Water Breathing",
-                  "and Strength " + settings.integer(t, "strength") + ".",
-                  "Beam · Sneak + hold right-click",
-                  "Charge " + f(t, "charge") + "s; channel for " + f(t, "duration") + "s.",
-                  "Range " + f(t, "range") + " blocks; " + f(t, "damage") + " HP per pulse.",
-                  "Pulse every " + f(t, "pulse") + "s, even during hurt immunity.",
-                  "Breaks targeted blocks and splashes nearby foes.",
-                  "Geyser · Hold right-click, then release",
-                  "Gain one pressure each second, up to five.",
-                  "Aim on release; range " + f(t, "geyser-range") + " blocks.",
-                  "Damage: "
-                      + f(t, "geyser-damage")
-                      + " + "
-                      + f(t, "geyser-pressure-damage")
-                      + " HP per local pressure.",
-                  "Launches allies and caster without direct damage.",
-                  "Landing damage still applies; damage interrupts charging.",
-                  "Cooldowns · Beam "
-                      + f(t, "cooldown")
-                      + "s; geyser "
-                      + f(t, "geyser-cooldown")
-                      + "s.");
-          case SCULK ->
-              List.of(
-                  "Passive · Carry in your inventory",
-                  "Sculk sensors and Wardens ignore you.",
-                  "Immune to Darkness; earned XP fills the heart.",
-                  "Bank capacity: " + settings.integer(t, "cap") + " levels.",
-                  "Blast · Hold right-click, then release",
-                  "Charge up to " + f(t, "charge") + "s to select banked levels.",
-                  "Spend at least " + settings.integer(t, "minimum") + " levels.",
-                  "Damage: "
-                      + f(t, "base-damage")
-                      + " + "
-                      + f(t, "damage-per-level")
-                      + " HP per level spent.",
-                  "More levels increase blast radius and knockback.",
-                  "Hits visible nearby foes and spreads sculk.",
-                  "Cost · Selected levels are removed from the bank.",
-                  "Cooldown · " + f(t, "cooldown") + "s after a successful blast.");
-          case DIAL ->
-              List.of(
-                  "Passive · Carry in your inventory",
-                  "Creakings ignore you; pale gardens grant",
-                  "Resistance " + settings.integer(t, "resistance") + ". Gain speed when watching",
-                  "a player who is not looking back at you.",
-                  "Summon · Sneak + hold right-click",
-                  "Charge "
-                      + f(t, "charge")
-                      + "s to call "
-                      + settings.integer(t, "count")
-                      + " Creakings.",
-                  "Their hits remove " + f(t, "health-loss") + " maximum HP.",
-                  "Health returns " + f(t, "health-recovery") + "s after the last summon hit.",
-                  "Limit · Once per night in each world.",
-                  "Converts nearby terrain into a permanent pale garden.");
-          case REND ->
-              List.of(
-                  "Passive · Carry in your inventory",
-                  "Pocket boons: Resistance "
-                      + f(t, "resistance")
-                      + " and Regeneration "
-                      + f(t, "regeneration")
-                      + ".",
-                  "Boons linger " + f(t, "linger") + "s after leaving.",
-                  "Portal · Sneak + hold right-click",
-                  "Charge " + f(t, "portal-charge") + "s to open or replace the portal pair.",
-                  "Select a clear 3×3 floor before charging; aim stays locked.",
-                  "Taking damage cancels charging; create from outside.",
-                  "Aim at a portal and charge " + f(t, "close-charge") + "s to close it.",
-                  "Closing requires the pocket to have no online players.",
-                  "Transit launches you upward and forward.",
-                  "Nether portals cannot open inside the pocket.",
-                  "Blink · Hold right-click for " + f(t, "charge") + "s",
-                  "Travel " + f(t, "distance") + " blocks with forward momentum.",
-                  "Crossed players take " + f(t, "damage") + " true HP damage",
-                  "and " + f(t, "blindness") + "s of Blindness.",
-                  "Cost · One blink charge; regain one every " + f(t, "recharge") + "s.",
-                  "Portal creation cooldown · " + f(t, "portal-create-cooldown") + "s.");
-          case TOTEM ->
-              List.of(
-                  "Passive · Carry in your inventory",
-                  "A stored charge saves you from a fatal blow.",
-                  "Regain " + f(t, "recharge") + " charge at each overworld dawn.",
-                  "Skipped nights count; the tracker follows world time.",
-                  "Revival · Triggers automatically",
-                  "Recover full health over " + f(t, "healing") + "s.",
-                  "Gain " + f(t, "absorption") + " bonus hearts, Strength " + f(t, "strength"),
-                  "and Speed " + f(t, "speed") + " for " + f(t, "rage") + "s.",
-                  "Cost · One stored charge per revival.");
-          case BLAZING ->
-              List.of(
-                  "Curse · Permanently bound to your offhand",
-                  "Undead creatures ignore you; gain " + f(t, "base-bonus") + " attack damage.",
-                  "Sunlight burns you and Smite deals extra damage.",
-                  "Healing and harming potions have undead effects.",
-                  "Kills spread the curse; nighttime attacks inflict Wither.",
-                  "Each infected soul grants " + f(t, "infection-hearts") + " bonus hearts",
-                  "up to " + f(t, "infection-cap") + " hearts.",
-                  "Revival · Lose 2 maximum hearts, revive at full health.",
-                  "Gain Resistance II for 5s; repel foes with Wither II for 30s.",
-                  "Recover 1 maximum heart per 5 minutes online.",
-                  "Totems fail; exhausted hearts permit death and reset on respawn.",
-                  "Skulls · Hold right-click for " + f(t, "charge") + "s",
-                  "Fire 15 blue skulls; " + f(t, "damage") + " HP per direct hit.",
-                  "Cooldown · " + f(t, "cooldown") + "s.",
-                  "Legion · Sneak + hold right-click for " + f(t, "summon-charge") + "s",
-                  "Call " + f(t, "count") + " undead allies for " + f(t, "summon-time") + "s.",
-                  "Cooldown · " + f(t, "summon-cooldown") + "s.",
-                  "Cure · Die to Smite while afflicted with Weakness.");
-          case WITHERED ->
-              List.of(
-                  "Curse · Permanently bound to your offhand",
-                  "Serve the Blazing Wither Heart’s holder.",
-                  "Revival · Lose 2 maximum hearts, revive at full health.",
-                  "Gain Resistance II for 5s; repel foes with Wither II for 30s.",
-                  "Recover 1 maximum heart per 5 minutes online.",
-                  "Totems fail; exhausted hearts permit death and reset on respawn.",
-                  "Undead creatures ignore you; gain " + f(t, "base-bonus") + " attack damage.",
-                  "Sunlight burns you and Smite deals extra damage.",
-                  "Healing and harming potions have undead effects.",
-                  "Cure · Die to Smite while afflicted with Weakness.");
-        };
-    if (t == MythicType.SCULK
-        || t == MythicType.DIAL
-        || t == MythicType.REND
-        || t == MythicType.BLAZING) {
-      var result = new ArrayList<>(lines);
-      result.add("Restriction · Taking damage resets charging without cost.");
-      return List.copyOf(result);
+  private record LoreLine(String value, TextColor color, String trigger) {
+    LoreLine(String value, TextColor color) {
+      this(value, color, null);
     }
-    return lines;
+
+    String plain() {
+      return trigger == null ? value : value + " · " + trigger;
+    }
+  }
+
+  public List<String> description(MythicType t) {
+    return loreText(t).stream().map(LoreLine::plain).toList();
+  }
+
+  private List<LoreLine> loreText(MythicType t) {
+    var lore = new ArrayList<LoreLine>();
+    String summary =
+        switch (t) {
+          case GUARDIAN -> "Command the power of the deep.";
+          case SCULK -> "Turn stored XP into sculk power.";
+          case DIAL -> "Call upon the pale garden.";
+          case REND -> "Tear a path through dimensions.";
+          case TOTEM -> "A second chance, fueled by dawn.";
+          case BLAZING -> "An undead curse that grows with kills.";
+          case WITHERED -> "Bound to the Blazing Heart's holder.";
+        };
+    addLines(lore, summary, NamedTextColor.GRAY);
+    switch (t) {
+      case GUARDIAN -> {
+        ability(
+            lore,
+            "Hydrodynamics",
+            "Carry in inventory",
+            "In water: Dolphin's Grace, Water",
+            "Breathing and Strength " + f(t, "strength") + ".");
+        ability(
+            lore,
+            "Guardian's Beam",
+            "Sneak + Hold Right Click",
+            "Charge " + f(t, "charge") + "s. Break blocks and",
+            "damage enemies caught in your path.",
+            "Interrupted by taking damage.");
+        detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
+        ability(
+            lore,
+            "Geyser",
+            "Hold Right Click to gain up to 5",
+            "pressure. Pressure increases damage",
+            "and size of the geyser.",
+            "Interrupted by taking damage.");
+        detail(lore, "Cooldown: " + f(t, "geyser-cooldown") + "s");
+      }
+      case SCULK -> {
+        ability(
+            lore,
+            "Sculk Veil",
+            "Carry in inventory",
+            "Sculk sensors and Wardens ignore you.",
+            "Block Darkness and store earned XP.");
+        detail(lore, "XP capacity: " + f(t, "cap") + " levels");
+        ability(
+            lore,
+            "Sonorous Detonation",
+            "Hold Right Click, then release",
+            "Spend more XP for a stronger blast.",
+            "Knock back enemies and spread sculk.");
+        detail(lore, "Cost: Selected XP (min. " + f(t, "minimum") + " levels)");
+        detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
+      }
+      case DIAL -> {
+        ability(
+            lore,
+            "Pale Watcher",
+            "Carry in inventory",
+            "Creakings ignore you; gain",
+            "resistance while in pale gardens.");
+        ability(
+            lore, "Stalk", "Look at a player's back", "Move faster when moving towards them.");
+        ability(
+            lore,
+            "Bleak Reckoning",
+            "Sneak + Hold Right Click",
+            "Charge " + f(t, "charge") + "s. Call Creakings that",
+            "temporarily drain maximum health.");
+        detail(lore, "Creates a permanent pale garden.");
+        detail(lore, "Limit: Once per night");
+      }
+      case REND -> {
+        ability(
+            lore,
+            "Pocket Boons",
+            "Carry in inventory",
+            "Gain Resistance and Regeneration",
+            "in your pocket dimension.");
+        ability(
+            lore,
+            "Tear Rift",
+            "Sneak + Hold Right Click",
+            "Aim at a clear 3×3 floor.",
+            "Charge " + f(t, "portal-charge") + "s to open a portal pair.");
+        detail(lore, "Cooldown: " + f(t, "portal-create-cooldown") + "s");
+        ability(
+            lore,
+            "Mend Rift",
+            "Sneak + Hold Right Click",
+            "Aim at portal; charge " + f(t, "close-charge") + "s to close.",
+            "The pocket must have no online players.");
+        ability(
+            lore,
+            "Blink",
+            "Hold Right Click",
+            "Charge " + f(t, "charge") + "s to dash forward.",
+            "Deal true damage and blind players hit.");
+        detail(lore, "Cost: 1 charge · Recharge: " + f(t, "recharge") + "s");
+      }
+      case TOTEM -> {
+        ability(
+            lore,
+            "Vexing Revival",
+            "Fatal hit; hold either hand",
+            "Heal to full; gain bonus hearts,",
+            "and strong Strength & Speed.");
+        detail(lore, "Cost: 1 charge");
+        detail(
+            lore,
+            "Regain "
+                + f(t, "recharge")
+                + (settings.integer(t, "recharge") == 1 ? " charge" : " charges")
+                + " each dawn.");
+      }
+      case BLAZING, WITHERED -> {
+        ability(
+            lore,
+            "Undead Curse",
+            "Bound offhand (permanent)",
+            "Undead ignore you; deal more damage.",
+            "Sunlight burns; Weak to smite.");
+        detail(lore, "Healing potions hurt; harming heals.");
+        if (t == MythicType.BLAZING) {
+          ability(
+              lore,
+              "Infection",
+              "Kills / Night attacks",
+              "Kills spread the curse and add hearts.",
+              "Nighttime attacks inflict Wither.");
+          ability(
+                  lore,
+                  "Withering Touch",
+                  "Attack during night",
+                  "Nighttime attacks inflict Wither.");
+        }
+        ability(
+            lore,
+            "Gruesome Revival",
+            "Fatal hit",
+            "Revive at full health and repel enemies,",
+            "but lose 2 hearts.",
+            "Fail to revive at 0 hearts remaining.");
+        detail(lore, "Recover 1 max heart per 2 min online.");
+        if (t == MythicType.BLAZING) {
+          ability(
+              lore,
+              "Spectral Salvo",
+              "Hold Right Click",
+              "Charge " + f(t, "charge") + "s to fire blue skulls.");
+          detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
+          ability(
+              lore,
+              "Haunting Legion",
+              "Sneak + Hold Right Click",
+              "Charge " + f(t, "summon-charge") + "s to call undead allies.",
+              "Summons copy your armor.");
+          detail(lore, "Cooldown: " + f(t, "summon-cooldown") + "s");
+        }
+        ability(lore, "Cure", "Die to Smite + Weakness", "Break the curse.");
+      }
+    }
+    return List.copyOf(lore);
+  }
+
+  private static void ability(List<LoreLine> lore, String name, String trigger, String... effects) {
+    lore.add(new LoreLine("", NamedTextColor.GRAY));
+    if (name.length() + 3 + trigger.length() <= 40)
+      lore.add(new LoreLine(name, NamedTextColor.GOLD, trigger));
+    else {
+      addLines(lore, name, NamedTextColor.GOLD);
+      addLines(lore, trigger, NamedTextColor.YELLOW);
+    }
+    for (String effect : effects) addLines(lore, effect, NamedTextColor.GRAY);
+  }
+
+  private static void detail(List<LoreLine> lore, String value) {
+    addLines(lore, value, NamedTextColor.GRAY);
+  }
+
+  private static void addLines(List<LoreLine> lore, String value, TextColor color) {
+    StringBuilder line = new StringBuilder();
+    for (String word : value.split(" ")) {
+      if (!line.isEmpty() && line.length() + 1 + word.length() > 40) {
+        lore.add(new LoreLine(line.toString(), color));
+        line.setLength(0);
+      }
+      if (!line.isEmpty()) line.append(' ');
+      line.append(word);
+    }
+    if (!line.isEmpty()) lore.add(new LoreLine(line.toString(), color));
   }
 
   private String f(MythicType t, String k) {

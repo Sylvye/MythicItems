@@ -17,6 +17,7 @@ import org.bukkit.util.Vector;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
 class ChargeDawnRevisionTest {
@@ -183,9 +184,14 @@ class ChargeDawnRevisionTest {
 
   @SuppressWarnings("unchecked")
   BossBar dawnBar() throws Exception {
+    return timerBar("Next charge at dawn");
+  }
+
+  @SuppressWarnings("unchecked")
+  BossBar timerBar(String title) throws Exception {
     call(f.plugin.abilities, "updateCooldowns", new Class<?>[] {Player.class}, f.player);
     var bars = (Map<UUID, Map<String, BossBar>>) field(f.plugin.abilities, "cooldownBars");
-    return bars.getOrDefault(f.player.getUniqueId(), Map.of()).get("Next charge at dawn");
+    return bars.getOrDefault(f.player.getUniqueId(), Map.of()).get(title);
   }
 
   @Test
@@ -210,6 +216,11 @@ class ChargeDawnRevisionTest {
     w.setFullTime(18000);
     f.plugin.store.dawn(w, 3, 1);
     assertEquals(1, a.charges);
+    assertTrue(dawnBar().name().toString().contains("30000 game ticks"));
+    w.setFullTime(24000);
+    f.plugin.store.dawn(w, 3, 1);
+    assertEquals(1, a.charges);
+    assertTrue(dawnBar().name().toString().contains("24000 game ticks"));
     f.player.getInventory().setItem(20, null);
     assertNull(dawnBar());
   }
@@ -221,5 +232,88 @@ class ChargeDawnRevisionTest {
     f.player.setItemOnCursor(f.player.getInventory().getItem(0));
     f.player.getInventory().setItem(0, null);
     assertNull(dawnBar());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 40, 20})
+  void DawnBarUsesPrimaryClockInAnyInventorySlotAndHidesAtCap(int slot) throws Exception {
+    var a = f.grant(MythicType.TOTEM);
+    f.player.getInventory().clear();
+    f.player.getInventory().setItem(slot, f.plugin.items.make(a));
+    a.charges = 2;
+    World clock = f.player.getWorld();
+    clock.setFullTime(23000);
+    f.plugin.store.dawn(clock, 3, 1);
+    var other =
+        new WorldMock(new WorldCreator("countdown_nether").environment(World.Environment.NETHER));
+    f.server.addWorld(other);
+    other.setFullTime(100);
+    f.player.teleport(new Location(other, 0, 64, 0));
+    assertTrue(dawnBar().name().toString().contains("1000 game ticks"));
+    clock.setFullTime(24000);
+    f.plugin.store.dawn(clock, 3, 1);
+    assertEquals(3, a.charges);
+    assertNull(dawnBar());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MythicType.class,
+      names = {"BLAZING", "WITHERED"})
+  void HeartBarTracksRecoveryAndHidesAtFullCapacity(MythicType type) throws Exception {
+    var heart = f.grant(type);
+    f.plugin.protection.bind(f.player, heart);
+    heart.healthDeficit = 2;
+    f.player.getInventory().clear();
+    var bar = timerBar("Next maximum heart");
+    assertNotNull(bar);
+    assertTrue(bar.name().toString().contains("2:00"));
+    assertEquals(1f, bar.progress());
+    heart.healthRecoveryTicks = 1200;
+    assertSame(bar, timerBar("Next maximum heart"));
+    assertTrue(bar.name().toString().contains("1:00"));
+    assertEquals(.5f, bar.progress());
+    heart.healthRecoveryTicks = 2399;
+    assertTrue(timerBar("Next maximum heart").name().toString().contains("0:01"));
+    f.plugin.hearts.tick();
+    assertEquals(0, heart.healthDeficit);
+    assertNull(timerBar("Next maximum heart"));
+  }
+
+  @Test
+  void HeartBarHidesOnDeathCureRemovalLogoutAndShutdown() throws Exception {
+    var heart = f.grant(MythicType.BLAZING);
+    f.plugin.protection.bind(f.player, heart);
+    heart.healthDeficit = 4;
+    assertNotNull(timerBar("Next maximum heart"));
+    f.player.setHealth(0);
+    assertNull(timerBar("Next maximum heart"));
+    f.player.respawn();
+    assertNotNull(timerBar("Next maximum heart"));
+    f.plugin.abilities.quit(
+        new org.bukkit.event.player.PlayerQuitEvent(
+            f.player, net.kyori.adventure.text.Component.empty()));
+    assertTrue(((Map<?, ?>) field(f.plugin.abilities, "cooldownBars")).isEmpty());
+    assertNotNull(timerBar("Next maximum heart"));
+    f.plugin.abilities.shutdown();
+    assertTrue(((Map<?, ?>) field(f.plugin.abilities, "cooldownBars")).isEmpty());
+    assertNotNull(timerBar("Next maximum heart"));
+    f.plugin.protection.cure(f.player);
+    assertNull(timerBar("Next maximum heart"));
+  }
+
+  @Test
+  void DisabledHeartPassivesHideRecoveryBar() throws Exception {
+    var heart = f.grant(MythicType.BLAZING);
+    f.plugin.protection.bind(f.player, heart);
+    heart.healthDeficit = 4;
+    assertNotNull(timerBar("Next maximum heart"));
+    var passive =
+        f.plugin.settings.specs(MythicType.BLAZING).stream()
+            .filter(s -> s.key().equals("passives"))
+            .findFirst()
+            .orElseThrow();
+    f.plugin.settings.set(MythicType.BLAZING, passive, 0);
+    assertNull(timerBar("Next maximum heart"));
   }
 }

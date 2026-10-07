@@ -2,6 +2,30 @@
 
 Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
 
+## Blink collision and recovery countdowns — 2026-10-07
+
+`bash gradlew :test` passed all 322 tests with zero failures, errors, or skips. The plugin JAR and native-check JAR build successfully. Coverage includes continuous diagonal collision checks, thin and partial shapes, world height/border limits, two-minute capacity recovery for both hearts, saved progress from the previous interval, recovery bar lifecycle, and inventory/hand totem countdowns across paused time, sleep, dimension changes, and clock rollback. Stored totems cannot revive; the older charge-lore fixture now verifies offhand revival.
+
+`nativechecks blinkpaths`, `nativechecks renddash`, and `nativechecks hearts` passed on Java 25 and Paper 26.2 build 129. Real collision shapes permit water, cobwebs, grasses, seagrass, waterlogged open trapdoors, and movement above slabs. Upward blink succeeds while touching the walls of a narrow hole. Solid walls, thin trapdoors, ceilings, and world borders shorten movement safely; shortened blinks spend one charge, while travel below 0.25 blocks and cancelled teleports spend none. Dash checks verify configured true damage and blindness, trail samples, protected damage, and PvP exclusions. Heart checks verify capacity-only recovery at the new interval. The dash fixture now derives its expectations from configured range, damage, and blindness instead of older defaults.
+
+Log: `test-server/blink-recovery-native-check.log`. The isolated server was stopped cleanly. Bossbars are verified through their server state; no new graphical-client inspection was performed.
+
+## Artifact revival animations — 2026-10-07
+
+Both hearts send a client-only bundle containing the artifact display, native activation event, and immediate restoration of the held item. Hexed Totems replace their existing activation event with the same bundle using the remaining-charge model. Server inventory and item components remain unchanged. Exhausted or cancelled heart revivals do not animate.
+
+`JAVA_HOME=<Java 25> bash gradlew :test :jar :nativeChecksJar` passed with 298 tests, zero failures, and zero skips. `nativechecks revivalanimations` passed actual lethal damage for all three artifacts: correct models, one activation each, unchanged held swords and components, remaining-charge accounting, no nested bundles, and no inventory spoof sent to observers. `nativechecks hearts` passed the existing revival, exhaustion, respawn, particle, sound, and recovery checks. `nativechecks selftest` passed all server checks. Log: `test-server/revival-animation-native-check.log`.
+
+Vanilla client bytecode confirms that activation captures the held item with a death-protection component before inventory restoration. The animation also produces vanilla totem particles and sound locally; heart burst effects remain unchanged. Verification covers packet contents and client handling, without a graphical client inspection.
+
+## Blazing targeting and legion equipment — 2026-10-07
+
+`JAVA_HOME=<Java 25> bash gradlew :test :jar :nativeChecksJar` passed: 297 tests, zero failures, zero skips. Six new regression cases cover passive/hostile skull hits, legion melee/projectiles and target selection, unchanged Dial targeting, protected targets, independent enchanted armor snapshots, empty slots, native weapons, retired armor settings, and both hearts’ mob bursts with undead/pet/radius exclusions.
+
+`nativechecks blazingtargets` passed on Paper 26.2 build 129: all six legion species copy body armor and wear gold helmets, preserve native bows/swords, copy neither caster hand, cannot pick up equipment, and have zero equipment drop chances. Legion AI selects a passive cow; real attributed skull, melee, and arrow damage reaches it. Changing caster or sibling armor does not alter other snapshots.
+
+`nativechecks hearts` verifies that both hearts repel passive mobs while sparing undead mobs and cursed players. Only the Blazing holder emits the Wither death sound; the Withered holder retains one zombie death cue without duplicate player/totem feedback. Existing resurrection, recovery, and infection-bonus checks remain covered. `nativechecks selftest` also passed all existing server checks. Current native log: `test-server/blazing-targets-native-check.log`.
+
 ## Heart curse revival — 2026-10-07
 
 Java 25 and Paper 26.2 build 129 verification passed. `bash gradlew :clean :test :jar :nativeChecksJar` passed after removing stale duplicate generated classes; the final `bash gradlew :test` run passed with 291 tests, zero failures, and zero skips.

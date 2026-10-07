@@ -1010,6 +1010,12 @@ public final class Abilities implements Listener {
   }
 
   void clearUndead(Player p) {
+    var timers = cooldownBars.get(p.getUniqueId());
+    if (timers != null) {
+      var recovery = timers.remove("Next maximum heart");
+      if (recovery != null) p.hideBossBar(recovery);
+      if (timers.isEmpty()) cooldownBars.remove(p.getUniqueId());
+    }
     plugin.hearts.clearModifier(p);
     modifier(p, Attribute.ATTACK_DAMAGE, ATTACK, 0, AttributeModifier.Operation.ADD_NUMBER);
     modifier(p, Attribute.MAX_HEALTH, INFECTION, 0, AttributeModifier.Operation.ADD_NUMBER);
@@ -1150,8 +1156,9 @@ public final class Abilities implements Listener {
     if (owner != null
         && e.getEntity() instanceof LivingEntity target
         && (source == null
-            || !eligible(source, target)
-            || origin instanceof Mob m && !summons.canAttack(m, source, target))) {
+            || !(origin instanceof Mob m
+                ? summons.canAttack(m, source, target)
+                : eligibleWild(source, target)))) {
       e.setCancelled(true);
       return;
     }
@@ -1159,7 +1166,7 @@ public final class Abilities implements Listener {
         && skull.getPersistentDataContainer().has(SKULL)) {
       if (e.getEntity() instanceof LivingEntity living
           && source != null
-          && !eligible(source, living)) {
+          && !eligibleWild(source, living)) {
         e.setCancelled(true);
         return;
       }
@@ -1311,14 +1318,15 @@ public final class Abilities implements Listener {
       return;
     }
     if (e.getHand() != null) return;
-    var a = plugin.protection.inventory(p);
-    if (a == null || !passive(p, MythicType.TOTEM)) return;
+    var a = plugin.protection.held(p);
+    if (a == null || a.type != MythicType.TOTEM || !passive(p, MythicType.TOTEM)) return;
     if (a.charges <= 0) return;
     a.charges--;
     plugin.store.save();
     double previousAbsorption = p.getAbsorptionAmount();
     PotionEffect previousAbsorptionEffect = p.getPotionEffect(PotionEffectType.ABSORPTION);
     e.setCancelled(false);
+    plugin.nativeBridge.prepareRevivalAnimation(p, plugin.items.make(a));
     plugin
         .getServer()
         .getScheduler()
@@ -1370,6 +1378,7 @@ public final class Abilities implements Listener {
     Player victim = e.getEntity();
     creakingDrain.restore(victim);
     cancelCharge(victim);
+    hideCooldowns(victim);
     clearRage(victim);
     var heart = plugin.protection.bound(victim);
     if (cureHits.remove(victim.getUniqueId()) && heart != null) {
@@ -1490,7 +1499,7 @@ public final class Abilities implements Listener {
     if (!p.isDead()) p.setHealth(Math.min(health, maxHealth(p)));
   }
 
-  private boolean eligibleWild(Player owner, LivingEntity target) {
+  boolean eligibleWild(Player owner, LivingEntity target) {
     if (target instanceof Player || target instanceof Enemy) return eligible(owner, target);
     if (target.equals(owner)
         || target.isDead()
@@ -1546,9 +1555,20 @@ public final class Abilities implements Listener {
   }
 
   private void updateCooldowns(Player p) {
+    if (p.isDead()) {
+      hideCooldowns(p);
+      return;
+    }
     var a = plugin.protection.held(p);
     Map<String, Double> remaining = new LinkedHashMap<>();
     Map<String, Double> total = new HashMap<>();
+    var heart = plugin.protection.bound(p);
+    if (heart != null && settings.passive(heart.type) && heart.healthDeficit > 0) {
+      remaining.put(
+          "Next maximum heart",
+          Math.max(0, HeartRevival.RECOVERY_TICKS - heart.healthRecoveryTicks) / 20.0);
+      total.put("Next maximum heart", HeartRevival.RECOVERY_TICKS / 20.0);
+    }
     if (a != null) {
       for (var entry : a.cooldowns.entrySet()) {
         double seconds = (entry.getValue() - System.currentTimeMillis()) / 1000.0;
@@ -1609,8 +1629,12 @@ public final class Abilities implements Listener {
                   .orElse(null)
               : plugin.getServer().getWorld(UUID.fromString(plugin.store.clockWorld));
       if (w != null) {
-        remaining.put(
-            "Next charge at dawn", (double) (24000 - Math.floorMod(w.getFullTime(), 24000)));
+        long nextDay =
+            Math.max(
+                    Math.floorDiv(w.getFullTime(), 24000),
+                    Math.max(plugin.store.clockDay, totem.rechargeDay))
+                + 1;
+        remaining.put("Next charge at dawn", (double) (nextDay * 24000 - w.getFullTime()));
         total.put("Next charge at dawn", 24000d);
       }
     }
@@ -1633,15 +1657,19 @@ public final class Abilities implements Listener {
                 p.showBossBar(created);
                 return created;
               });
-      MythicType barType = entry.getKey().equals("Next charge at dawn") ? MythicType.TOTEM : a.type;
+      MythicType barType =
+          entry.getKey().equals("Next charge at dawn")
+              ? MythicType.TOTEM
+              : entry.getKey().equals("Next maximum heart") ? heart.type : a.type;
+      long seconds = (long) Math.ceil(entry.getValue());
+      String countdown =
+          entry.getKey().equals("Next maximum heart")
+              ? seconds / 60 + ":" + String.format(Locale.ROOT, "%02d", seconds % 60)
+              : seconds + (barType == MythicType.TOTEM ? " game ticks" : "s");
       bar.name(
           Items.text(
               entry.getKey()
-                  + (barType == MythicType.REND && entry.getValue() == 0
-                      ? ""
-                      : " · "
-                          + (long) Math.ceil(entry.getValue())
-                          + (barType == MythicType.TOTEM ? " game ticks" : "s")),
+                  + (barType == MythicType.REND && entry.getValue() == 0 ? "" : " · " + countdown),
               barType.color));
       bar.color(barColor(barType));
       bar.progress(

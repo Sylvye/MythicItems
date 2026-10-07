@@ -868,18 +868,11 @@ final class PocketDimensions implements Listener {
   }
 
   private boolean blink(Player p) {
-    Location start = p.getLocation(), dest = start.clone();
+    Location start = p.getLocation();
     Vector direction = p.getEyeLocation().getDirection();
-    for (int step = 1; step <= Math.ceil(v("distance") / .25); step++) {
-      double d = Math.min(v("distance"), step * .25);
-      Location next = start.clone().add(direction.clone().multiply(d));
-      if (!clear(p, next)) {
-        tell(p, "The blink path is obstructed.");
-        return false;
-      }
-      dest = next;
-    }
-    if (dest.distanceSquared(start) < .1) {
+    Location dest =
+        BlinkPath.destination(start, p.getEyeLocation(), p.getBoundingBox(), v("distance"));
+    if (dest == null) {
       tell(p, "No clear space to blink.");
       return false;
     }

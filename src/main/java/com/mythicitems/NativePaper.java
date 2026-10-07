@@ -138,6 +138,44 @@ final class NativePaper implements NativeBridge {
   private volatile Map<Integer, Double> skullPowers = Map.of();
   private volatile Map<Integer, Subject> cursed = Map.of();
   private final Map<Integer, Long> heartDeaths = new java.util.concurrent.ConcurrentHashMap<>();
+  private final Map<UUID, Revival> revivals = new java.util.concurrent.ConcurrentHashMap<>();
+
+  private record Revival(int entityId, long deadline, ClientboundBundlePacket packet) {}
+
+  private ClientboundBundlePacket revivalPacket(
+      Player player, org.bukkit.inventory.ItemStack item) {
+    var handle = ((CraftPlayer) player).getHandle();
+    int slot = player.getInventory().getHeldItemSlot();
+    var display = org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(item);
+    display.set(
+        net.minecraft.core.component.DataComponents.DEATH_PROTECTION,
+        new net.minecraft.world.item.component.DeathProtection(List.of()));
+    var original =
+        org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(
+            player.getInventory().getItemInMainHand());
+    // The client captures the held death-protection item when handling event 35. Bundling
+    // presentation, activation and restoration prevents an intervening render or input.
+    return new ClientboundBundlePacket(
+        List.of(
+            new ClientboundSetPlayerInventoryPacket(slot, display),
+            new ClientboundEntityEventPacket(handle, (byte) 35),
+            new ClientboundSetPlayerInventoryPacket(slot, original)));
+  }
+
+  @Override
+  public void revivalAnimation(Player player, org.bukkit.inventory.ItemStack item) {
+    send(player, revivalPacket(player, item));
+  }
+
+  @Override
+  public void prepareRevivalAnimation(Player player, org.bukkit.inventory.ItemStack item) {
+    installSounds(player);
+    revivals.put(
+        player.getUniqueId(),
+        new Revival(
+            player.getEntityId(), System.nanoTime() + 2_000_000_000L, revivalPacket(player, item)));
+  }
+
   private volatile Map<UUID, UUID> viewerWorlds = Map.of();
   private volatile Set<UUID> dialHolders = Set.of();
   private long ticks;
@@ -369,6 +407,7 @@ final class NativePaper implements NativeBridge {
   public void tick() {
     ticks++;
     heartDeaths.values().removeIf(deadline -> System.nanoTime() >= deadline);
+    revivals.values().removeIf(revival -> System.nanoTime() >= revival.deadline);
     publishSkullPowers();
     Map<Integer, Subject> snapshot = new HashMap<>();
     Map<UUID, UUID> worlds = new HashMap<>();
@@ -534,11 +573,22 @@ final class NativePaper implements NativeBridge {
 
   private List<Object> transform(Object message, UUID viewer, Map<Integer, Long> deaths)
       throws IllegalAccessException {
+    if (message instanceof ClientboundEntityEventPacket event && event.getEventId() == 35) {
+      var revival = revivals.get(viewer);
+      if (revival != null
+          && revival.entityId == eventEntityId.getInt(event)
+          && revivals.remove(viewer, revival))
+        return System.nanoTime() < revival.deadline ? List.of(revival.packet) : List.of(message);
+    }
     if (message instanceof ClientboundRespawnPacket) clientWorldLoaded.put(viewer, false);
     if (message instanceof ClientboundBundlePacket bundle) {
       List<Packet<? super ClientGamePacketListener>> children = new ArrayList<>();
       for (var child : bundle.subPackets())
-        for (Object value : transform(child, viewer, deaths)) children.add((Packet) value);
+        for (Object value : transform(child, viewer, deaths)) {
+          if (value instanceof ClientboundBundlePacket nested)
+            for (var packet : nested.subPackets()) children.add((Packet) packet);
+          else children.add((Packet) value);
+        }
       return children.isEmpty() ? List.of() : List.of(new ClientboundBundlePacket(children));
     }
     if (message instanceof ClientboundAddEntityPacket added) {
@@ -996,6 +1046,7 @@ final class NativePaper implements NativeBridge {
 
   @Override
   public void close() {
+    revivals.clear();
     skulls.clear();
     skullPowers = Map.of();
     for (Player p : plugin.getServer().getOnlinePlayers()) {

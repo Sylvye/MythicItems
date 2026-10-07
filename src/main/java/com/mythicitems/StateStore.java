@@ -87,7 +87,7 @@ public final class StateStore {
         a.night = s.getLong("night", Long.MIN_VALUE);
         a.revision = s.getLong("revision");
         a.healthDeficit = Math.max(0, s.getDouble("health-deficit"));
-        a.healthRecoveryTicks = Math.clamp(s.getInt("health-recovery-ticks"), 0, 5999);
+        a.healthRecoveryTicks = Math.max(0, s.getInt("health-recovery-ticks"));
         a.rechargeDay = s.getLong("recharge-day", Long.MIN_VALUE);
         String parent = s.getString("parent");
         if (parent != null) a.parent = UUID.fromString(parent);

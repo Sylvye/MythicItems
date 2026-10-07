@@ -2,7 +2,7 @@ package com.mythicitems;
 
 import org.bukkit.*;
 import org.bukkit.attribute.*;
-import org.bukkit.entity.Player;
+import org.bukkit.entity.*;
 import org.bukkit.event.*;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.PlayerRespawnEvent;
@@ -11,6 +11,7 @@ import org.bukkit.util.Vector;
 
 /** Curse health loss is independent of infection health and other attribute bonuses. */
 final class HeartRevival implements Listener {
+  static final int RECOVERY_TICKS = 2400;
   private static final NamespacedKey LOSS = new NamespacedKey("mythicitems", "curse_health_loss");
   private final MythicItemsPlugin plugin;
   private long ticks;
@@ -29,10 +30,12 @@ final class HeartRevival implements Listener {
     for (Player player : plugin.getServer().getOnlinePlayers()) {
       if (player.isDead()) continue;
       var heart = active(player);
-      if (heart != null && heart.healthDeficit > 0 && ++heart.healthRecoveryTicks >= 6000) {
-        heart.healthDeficit = Math.max(0, heart.healthDeficit - 2);
-        heart.healthRecoveryTicks = 0;
-        plugin.store.save();
+      if (heart != null && heart.healthDeficit > 0) {
+        if (heart.healthRecoveryTicks >= RECOVERY_TICKS - 1) {
+          heart.healthDeficit = Math.max(0, heart.healthDeficit - 2);
+          heart.healthRecoveryTicks = 0;
+          plugin.store.save();
+        } else heart.healthRecoveryTicks++;
       }
       apply(player, heart);
       if (heart != null
@@ -97,16 +100,18 @@ final class HeartRevival implements Listener {
     apply(player, heart);
     player.setHealth(attribute.getValue());
     player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 100, 1));
+    plugin.nativeBridge.revivalAnimation(player, plugin.items.make(heart));
     var center = player.getLocation().add(0, 1, 0);
     var world = player.getWorld();
     world.spawnParticle(Particle.SOUL, center, 80, .5, .8, .5, .1);
     world.spawnParticle(Particle.SOUL_FIRE_FLAME, center, 80, .5, .8, .5, .1);
     world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 1);
     world.playSound(player.getLocation(), "minecraft:entity.wither_skeleton.death", 1, 1);
-    for (Player target : world.getNearbyPlayers(player.getLocation(), 5)) {
+    for (LivingEntity target : world.getNearbyLivingEntities(player.getLocation(), 5)) {
       if (target.getLocation().distanceSquared(player.getLocation()) > 25
-          || plugin.protection.bound(target) != null
-          || !plugin.abilities.eligible(player, target)) continue;
+          || Tag.ENTITY_TYPES_UNDEAD.isTagged(target.getType())
+          || target instanceof Player cursed && plugin.protection.bound(cursed) != null
+          || !plugin.abilities.eligibleWild(player, target)) continue;
       Vector away = target.getLocation().toVector().subtract(player.getLocation().toVector());
       away.setY(0);
       if (away.lengthSquared() < 1e-8) away = new Vector(1, 0, 0);
@@ -118,7 +123,8 @@ final class HeartRevival implements Listener {
   @EventHandler(priority = EventPriority.LOWEST)
   public void death(PlayerDeathEvent event) {
     Player player = event.getEntity();
-    if (active(player) == null) return;
+    var heart = active(player);
+    if (heart == null || heart.type != MythicType.BLAZING) return;
     plugin.nativeBridge.heartDeath(player);
     player.getWorld().playSound(player.getLocation(), "minecraft:entity.wither.death", 1, 1);
   }

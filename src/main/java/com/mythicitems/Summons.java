@@ -13,6 +13,7 @@ final class Summons {
   private final MythicItemsPlugin plugin;
   private final Map<UUID, Mob> mobs = new HashMap<>();
   private final Map<UUID, UUID> targets = new HashMap<>();
+  private final Map<UUID, UUID> undeadTargets = new HashMap<>();
 
   Summons(MythicItemsPlugin plugin) {
     this.plugin = plugin;
@@ -43,6 +44,8 @@ final class Summons {
 
   void assist(Player p, LivingEntity target) {
     if (plugin.abilities.eligible(p, target)) targets.put(p.getUniqueId(), target.getUniqueId());
+    if (plugin.abilities.eligibleWild(p, target))
+      undeadTargets.put(p.getUniqueId(), target.getUniqueId());
   }
 
   void spawn(Player p, boolean creakings, int count, double seconds) {
@@ -93,7 +96,7 @@ final class Summons {
               creakings ? MythicType.DIAL.color : MythicType.BLAZING.color));
       mob.setCustomNameVisible(false);
       if (mob.getEquipment() != null) {
-        if (!creakings) equip(mob);
+        if (!creakings) equip(mob, p);
         mob.getEquipment().setItemInMainHandDropChance(0);
         mob.getEquipment().setHelmetDropChance(0);
         mob.getEquipment().setChestplateDropChance(0);
@@ -130,9 +133,10 @@ final class Summons {
         mob.setTarget(null);
         continue;
       }
+      var selected = mob instanceof Creaking ? targets : undeadTargets;
       Entity candidate =
-          targets.containsKey(player.getUniqueId())
-              ? plugin.getServer().getEntity(targets.get(player.getUniqueId()))
+          selected.containsKey(player.getUniqueId())
+              ? plugin.getServer().getEntity(selected.get(player.getUniqueId()))
               : null;
       LivingEntity target =
           candidate instanceof LivingEntity living
@@ -169,26 +173,17 @@ final class Summons {
     return (mob.getUniqueId().getLeastSignificantBits() & 0xffffL) / 65536.0 * Math.PI * 2;
   }
 
-  private void equip(Mob mob) {
-    var random = java.util.concurrent.ThreadLocalRandom.current();
-    String[] families = {"LEATHER", "CHAINMAIL", "GOLDEN", "IRON"};
+  private void equip(Mob mob, Player owner) {
     var equipment = mob.getEquipment();
-    equipment.setHelmet(
-        new org.bukkit.inventory.ItemStack(
-            Material.valueOf(families[random.nextInt(families.length)] + "_HELMET")));
-    double chance = plugin.settings.value(MythicType.BLAZING, "armor");
-    if (random.nextDouble() < chance)
-      equipment.setChestplate(
-          new org.bukkit.inventory.ItemStack(
-              Material.valueOf(families[random.nextInt(families.length)] + "_CHESTPLATE")));
-    if (random.nextDouble() < chance)
-      equipment.setLeggings(
-          new org.bukkit.inventory.ItemStack(
-              Material.valueOf(families[random.nextInt(families.length)] + "_LEGGINGS")));
-    if (random.nextDouble() < chance)
-      equipment.setBoots(
-          new org.bukkit.inventory.ItemStack(
-              Material.valueOf(families[random.nextInt(families.length)] + "_BOOTS")));
+    var inventory = owner.getInventory();
+    equipment.setHelmet(new org.bukkit.inventory.ItemStack(Material.GOLDEN_HELMET));
+    equipment.setChestplate(copy(inventory.getChestplate()));
+    equipment.setLeggings(copy(inventory.getLeggings()));
+    equipment.setBoots(copy(inventory.getBoots()));
+  }
+
+  private static org.bukkit.inventory.ItemStack copy(org.bukkit.inventory.ItemStack stack) {
+    return Items.empty(stack) ? null : stack.clone();
   }
 
   void purge(MythicType type) {
@@ -207,7 +202,9 @@ final class Summons {
   }
 
   boolean canAttack(Mob mob, Player owner, LivingEntity target) {
-    return plugin.abilities.eligible(owner, target)
+    return (mob instanceof Creaking
+            ? plugin.abilities.eligible(owner, target)
+            : plugin.abilities.eligibleWild(owner, target))
         && (!(target instanceof Player p)
             || mob instanceof Creaking
             || plugin.protection.bound(p) == null);

@@ -199,7 +199,6 @@ public final class Settings {
     n(MythicType.BLAZING, "summon-charge", "Undead charge seconds", 2, .1, 30, .1, false);
     n(MythicType.BLAZING, "infection-cap", "Maximum infection bonus hearts", 10, 0, 40, 1, true);
     n(MythicType.BLAZING, "infection-hearts", "Hearts per infected player", 1, 0, 10, .5, false);
-    n(MythicType.BLAZING, "armor", "Additional armor chance", .65, 0, 1, .05, false);
     n(MythicType.BLAZING, "damage", "Skull direct damage", 25, 0, 100, 1, false);
     n(MythicType.BLAZING, "cooldown", "Skull cooldown seconds", 15, 0, 600, 5, false);
     n(MythicType.BLAZING, "summon-cooldown", "Summon cooldown seconds", 300, 0, 3600, 30, false);

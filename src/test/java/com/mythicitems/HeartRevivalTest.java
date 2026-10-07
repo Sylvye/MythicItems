@@ -13,6 +13,7 @@ import org.bukkit.potion.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
@@ -77,6 +78,8 @@ class HeartRevivalTest {
       value = MythicType.class,
       names = {"BLAZING", "WITHERED"})
   void repeatedRevivalExhaustsWithoutZeroAttributeOrDuplicateBurst(MythicType type) {
+    var bridge = mock(NativeBridge.class);
+    plugin.nativeBridge = bridge;
     var heart = bind(type);
     var world = (WorldMock) player.getWorld();
     world.clearSpawnedParticles();
@@ -101,6 +104,52 @@ class HeartRevivalTest {
     assertFalse(particles.stream().anyMatch(p -> p.particle() == Particle.TOTEM_OF_UNDYING));
     assertFalse(player.hasPotionEffect(PotionEffectType.ABSORPTION));
     assertFalse(player.hasPotionEffect(PotionEffectType.REGENERATION));
+    verify(bridge, times(4))
+        .revivalAnimation(eq(player), argThat(item -> Items.type(item) == type));
+  }
+
+  @Test
+  void hexedAnimationUsesRemainingChargeModelAndNeverTriggersWithoutRevival() {
+    var artifact = f.grant(MythicType.TOTEM);
+    var bridge = mock(NativeBridge.class);
+    plugin.nativeBridge = bridge;
+    plugin.abilities.resurrect(new EntityResurrectEvent(player, null));
+    verify(bridge)
+        .prepareRevivalAnimation(
+            eq(player),
+            argThat(item -> item.getItemMeta().getItemModel().getKey().equals("totem_2")));
+    artifact.charges = 0;
+    plugin.abilities.resurrect(new EntityResurrectEvent(player, null));
+    plugin.abilities.resurrect(
+        new EntityResurrectEvent(player, org.bukkit.inventory.EquipmentSlot.HAND));
+    verifyNoMoreInteractions(bridge);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 40, 1, 9})
+  void hexedRevivalRequiresEitherHand(int slot) {
+    var artifact = f.grant(MythicType.TOTEM);
+    player.getInventory().clear();
+    player.getInventory().setHeldItemSlot(0);
+    player.getInventory().setItem(slot, plugin.items.make(artifact));
+    var bridge = mock(NativeBridge.class);
+    plugin.nativeBridge = bridge;
+    var event = new EntityResurrectEvent(player, null);
+    event.setCancelled(true);
+
+    plugin.abilities.resurrect(event);
+
+    boolean held = slot == 0 || slot == 40;
+    assertEquals(!held, event.isCancelled());
+    assertEquals(held ? 2 : 3, artifact.charges);
+    if (held) verify(bridge).prepareRevivalAnimation(eq(player), any(ItemStack.class));
+    else {
+      verifyNoInteractions(bridge);
+      f.server.getScheduler().performOneTick();
+      assertFalse(player.hasPotionEffect(PotionEffectType.HEALTH_BOOST));
+      assertFalse(player.hasPotionEffect(PotionEffectType.STRENGTH));
+      assertFalse(player.hasPotionEffect(PotionEffectType.SPEED));
+    }
   }
 
   @ParameterizedTest
@@ -154,11 +203,11 @@ class HeartRevivalTest {
   void recoveryPreservesProgressAcrossFurtherDeathsAndDoesNotHeal() {
     var heart = bind(MythicType.BLAZING);
     lethal();
-    for (int i = 0; i < 3000; i++) plugin.hearts.tick();
+    for (int i = 0; i < 1200; i++) plugin.hearts.tick();
     lethal();
-    assertEquals(3000, heart.healthRecoveryTicks);
+    assertEquals(1200, heart.healthRecoveryTicks);
     player.setHealth(3);
-    for (int i = 0; i < 2999; i++) plugin.hearts.tick();
+    for (int i = 0; i < 1199; i++) plugin.hearts.tick();
     assertEquals(12, max());
     plugin.hearts.tick();
     assertEquals(14, max());
@@ -183,6 +232,38 @@ class HeartRevivalTest {
     assertEquals(20, max());
     plugin.hearts.tick();
     assertEquals(16, max());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MythicType.class,
+      names = {"BLAZING", "WITHERED"})
+  void bothHeartsRecoverCapacityAtTwoMinutes(MythicType type) {
+    var heart = bind(type);
+    lethal();
+    player.setHealth(3);
+    for (int i = 0; i < HeartRevival.RECOVERY_TICKS - 1; i++) plugin.hearts.tick();
+    assertEquals(16, max());
+    plugin.hearts.tick();
+    assertEquals(18, max());
+    assertEquals(3, player.getHealth());
+    assertEquals(2, heart.healthDeficit);
+    assertEquals(0, heart.healthRecoveryTicks);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1200, 2400, 5999})
+  void savedRecoveryProgressSurvivesIntervalChange(int elapsed) {
+    var heart = bind(MythicType.BLAZING);
+    heart.healthDeficit = 4;
+    heart.healthRecoveryTicks = elapsed;
+    plugin.store.save();
+    plugin.store = new StateStore(plugin.getDataFolder().toPath());
+    var loaded = plugin.protection.bound(player);
+    assertEquals(elapsed, loaded.healthRecoveryTicks);
+    plugin.hearts.tick();
+    assertEquals(elapsed >= 2400 ? 2 : 4, loaded.healthDeficit);
+    assertEquals(elapsed >= 2400 ? 0 : elapsed + 1, loaded.healthRecoveryTicks);
   }
 
   @Test
@@ -270,6 +351,27 @@ class HeartRevivalTest {
     player.getWorld().setPVP(false);
     lethal();
     assertFalse(enemy.hasPotionEffect(PotionEffectType.WITHER));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MythicType.class,
+      names = {"BLAZING", "WITHERED"})
+  void burstRepelsLivingMobsButSparesUndeadPetsAndOutsideRadius(MythicType type) {
+    bind(type);
+    var world = player.getWorld();
+    var cow = world.spawn(player.getLocation().add(3, 0, 0), org.bukkit.entity.Cow.class);
+    var zombie = world.spawn(player.getLocation().add(2, 0, 0), org.bukkit.entity.Zombie.class);
+    var pet = world.spawn(player.getLocation().add(2, 0, 1), org.bukkit.entity.Wolf.class);
+    pet.setOwner(player);
+    var outside = world.spawn(player.getLocation().add(4, 0, 4), org.bukkit.entity.Cow.class);
+    var stand = world.spawn(player.getLocation().add(2, 0, 0), org.bukkit.entity.ArmorStand.class);
+    lethal();
+    assertEquals(1.5, cow.getVelocity().getX(), .001);
+    assertEquals(.4, cow.getVelocity().getY(), .001);
+    assertEquals(600, cow.getPotionEffect(PotionEffectType.WITHER).getDuration());
+    for (var target : List.of(zombie, pet, outside, stand))
+      assertFalse(target.hasPotionEffect(PotionEffectType.WITHER));
   }
 
   @Test

@@ -69,6 +69,12 @@ interface NativeBridge {
   /** Suppress the ordinary player/zombie death feedback for a curse exhaustion. */
   default void heartDeath(Player player) {}
 
+  /** Display an artifact using the native revival animation, without changing inventory. */
+  default void revivalAnimation(Player player, org.bukkit.inventory.ItemStack item) {}
+
+  /** Replace the next native revival animation with this artifact's model. */
+  default void prepareRevivalAnimation(Player player, org.bukkit.inventory.ItemStack item) {}
+
   default void beam(Player owner, Location endpoint) {}
 
   default void endBeam(Player owner) {}
