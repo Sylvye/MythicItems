@@ -1653,21 +1653,11 @@ public final class Abilities implements Listener {
         && settings.passive(MythicType.TOTEM)
         && p.hasPermission("mythicitems.use")
         && totem.charges < settings.integer(MythicType.TOTEM, "cap")) {
-      World w =
-          plugin.store.clockWorld == null
-              ? plugin.getServer().getWorlds().stream()
-                  .filter(world -> world.getEnvironment() == World.Environment.NORMAL)
-                  .findFirst()
-                  .orElse(null)
-              : plugin.getServer().getWorld(UUID.fromString(plugin.store.clockWorld));
+      World w = plugin.store.primaryClock(plugin.getServer());
       if (w != null) {
-        long nextDay =
-            Math.max(
-                    Math.floorDiv(w.getFullTime(), 24000),
-                    Math.max(plugin.store.clockDay, totem.rechargeDay))
-                + 1;
-        remaining.put("Next charge at dawn", (double) (nextDay * 24000 - w.getFullTime()));
-        total.put("Next charge at dawn", 24000d);
+        remaining.put(
+            "Next charge at dawn", (24000 - Math.floorMod(w.getFullTime(), 24000)) / 20.0);
+        total.put("Next charge at dawn", 1200d);
       }
     }
     var visible = cooldownBars.computeIfAbsent(p.getUniqueId(), id -> new HashMap<>());
@@ -1697,7 +1687,7 @@ public final class Abilities implements Listener {
       String countdown =
           entry.getKey().equals("Next maximum heart")
               ? seconds / 60 + ":" + String.format(Locale.ROOT, "%02d", seconds % 60)
-              : seconds + (barType == MythicType.TOTEM ? " game ticks" : "s");
+              : seconds + "s";
       bar.name(
           Items.text(
               entry.getKey()

@@ -150,28 +150,20 @@ public class MythicItemsPlugin extends JavaPlugin {
           .runTaskTimer(
               this,
               () -> {
+                World clock = store.primaryClock(getServer());
+                if (clock != null
+                    && store.dawn(
+                        clock,
+                        settings.integer(MythicType.TOTEM, "cap"),
+                        settings.integer(MythicType.TOTEM, "recharge"))) {
+                  for (Player player : getServer().getOnlinePlayers())
+                    for (var stack : player.getInventory().getContents())
+                      if (Items.type(stack) == MythicType.TOTEM) items.refresh(stack);
+                }
                 protection.tick();
                 abilities.tick();
                 hearts.tick();
                 pockets.tick();
-                if (store.clockWorld == null)
-                  getServer().getWorlds().stream()
-                      .filter(w -> w.getEnvironment() == World.Environment.NORMAL)
-                      .findFirst()
-                      .ifPresent(
-                          w ->
-                              store.dawn(
-                                  w,
-                                  settings.integer(MythicType.TOTEM, "cap"),
-                                  settings.integer(MythicType.TOTEM, "recharge")));
-                else {
-                  World clock = getServer().getWorld(UUID.fromString(store.clockWorld));
-                  if (clock != null)
-                    store.dawn(
-                        clock,
-                        settings.integer(MythicType.TOTEM, "cap"),
-                        settings.integer(MythicType.TOTEM, "recharge"));
-                }
                 nativeBridge.tick();
               },
               1,

@@ -206,7 +206,7 @@ class ChargeDawnRevisionTest {
     var bar = dawnBar();
     assertNotNull(bar);
     assertEquals(.25f, bar.progress());
-    assertTrue(bar.name().toString().contains("6000 game ticks"));
+    assertTrue(bar.name().toString().contains("300s"));
     assertSame(bar, dawnBar());
     assertEquals(.25f, bar.progress());
     w.setFullTime(24000);
@@ -216,11 +216,11 @@ class ChargeDawnRevisionTest {
     w.setFullTime(18000);
     f.plugin.store.dawn(w, 3, 1);
     assertEquals(1, a.charges);
-    assertTrue(dawnBar().name().toString().contains("30000 game ticks"));
+    assertTrue(dawnBar().name().toString().contains("300s"));
     w.setFullTime(24000);
     f.plugin.store.dawn(w, 3, 1);
-    assertEquals(1, a.charges);
-    assertTrue(dawnBar().name().toString().contains("24000 game ticks"));
+    assertEquals(2, a.charges);
+    assertTrue(dawnBar().name().toString().contains("1200s"));
     f.player.getInventory().setItem(20, null);
     assertNull(dawnBar());
   }
@@ -249,7 +249,7 @@ class ChargeDawnRevisionTest {
     f.server.addWorld(other);
     other.setFullTime(100);
     f.player.teleport(new Location(other, 0, 64, 0));
-    assertTrue(dawnBar().name().toString().contains("1000 game ticks"));
+    assertTrue(dawnBar().name().toString().contains("50s"));
     clock.setFullTime(24000);
     f.plugin.store.dawn(clock, 3, 1);
     assertEquals(3, a.charges);

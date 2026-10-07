@@ -2,6 +2,16 @@
 
 Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
 
+## Hexed Totem dawn recharge and bossbars — 2026-10-07
+
+Java 25 / Paper 26.2 build 129: `:test` passed 332 tests with zero failures, errors, or skips. `:jar :nativeChecksJar` built successfully. Dawn and ability cooldown bars use the existing seconds format; the dawn bar follows primary-overworld time using the same 20-ticks-per-second conversion as Pale Dial. Recharge runs before display updates and refreshes Totem models and lore immediately when charges change.
+
+State schema 3 persists the observed world day separately from cumulative dawn progress. Tests cover consecutive dawns with charge spending, repeat polling, rollback followed by the next dawn, skipped/offline days and restart, legacy future-clock rebasing and forward catch-up, missing/malformed saved worlds, and simultaneous seconds-based bars. Existing inventory/mainhand/offhand visibility, cursor exclusion, and hiding at capacity checks pass.
+
+`nativechecks totemclock` passed asynchronously through the real plugin scheduler at tick rate 10000. Three consecutive natural dawns restored one charge each, with revival consuming the charge between dawns. Each dawn immediately updated the actual item model and charge lore and reset the visible countdown; ability cooldown and dawn bars coexisted with seconds labels. The fixture did not call recharge directly or manually advance days. The original tick rate (20), daylight-cycle setting, recharge settings, and world time were restored. No graphical-client inspection was performed.
+
+Log: `test-server/totem-clock-native-check.log`. The isolated server stopped cleanly.
+
 ## Item gameplay updates — 2026-10-07
 
 Java 25 / Paper 26.2 build 129: `:test` passed 328 tests with zero failures, errors, or skips; `:jar :nativeChecksJar` built successfully. Added coverage checks Hexed Totem charge completion, cooldown without revival costs, marked-fang Slowness IV for 60 ticks, cancelled/unrelated hits, caster/summon/PvP protection, item-switch persistence, disable cleanup, and item refresh/identity. Two old lore fixtures now assert the existing Sonorous Detonation title.

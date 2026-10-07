@@ -116,6 +116,10 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS pockets");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("totemclock")) {
+                  totemClockChecks(sender);
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("wrath")) {
                   wrathChecks();
                   sender.sendMessage("NATIVE PASS wrath");
@@ -2490,6 +2494,136 @@ public final class NativeChecks extends JavaPlugin {
     } finally {
       clearFakes();
     }
+  }
+
+  private void totemClockChecks(CommandSender sender) throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "requires empty isolated server");
+    World world =
+        (World)
+            call(field(mythics, "store"), "primaryClock", new Class[] {Server.class}, getServer());
+    var manager = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer().tickRateManager();
+    float previousRate = manager.tickrate();
+    boolean previousCycle = world.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE);
+    long previousTime = world.getFullTime();
+    Settings settings = (Settings) field(mythics, "settings");
+    var gainSpec =
+        settings.specs(MythicType.TOTEM).stream()
+            .filter(spec -> spec.key().equals("recharge"))
+            .findFirst()
+            .orElseThrow();
+    var capSpec =
+        settings.specs(MythicType.TOTEM).stream()
+            .filter(spec -> spec.key().equals("cap"))
+            .findFirst()
+            .orElseThrow();
+    double previousGain = settings.value(MythicType.TOTEM, "recharge");
+    double previousCap = settings.value(MythicType.TOTEM, "cap");
+    settings.set(MythicType.TOTEM, gainSpec, 1);
+    settings.set(MythicType.TOTEM, capSpec, 3);
+    purge(MythicType.TOTEM);
+    var handle = fake("DawnHolder", world, .5, 99, .5);
+    Player player = handle.getBukkitEntity();
+    grant(player, MythicType.TOTEM);
+    var a =
+        (StateStore.Artifact)
+            call(field(mythics, "protection"), "held", new Class[] {Player.class}, player);
+    a.charges = 0;
+    a.cooldowns.put("active", System.currentTimeMillis() + 60000);
+    world.setFullTime(Math.floorDiv(previousTime, 24000) * 24000 + 23000);
+    world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, true);
+    long initialDay = Math.floorDiv(world.getFullTime(), 24000);
+    Object abilities = field(mythics, "abilities");
+    long deadline = System.nanoTime() + 180_000_000_000L;
+    manager.setTickRate(10000);
+    new org.bukkit.scheduler.BukkitRunnable() {
+      long seenDay = initialDay;
+      int dawns, checks;
+
+      @SuppressWarnings("unchecked")
+      public void run() {
+        try {
+          require(System.nanoTime() < deadline, "accelerated dawn timeout");
+          require(manager.tickrate() == 10000, "tick rate changed");
+          long day = Math.floorDiv(world.getFullTime(), 24000);
+          var allBars =
+              (Map<UUID, Map<String, net.kyori.adventure.bossbar.BossBar>>)
+                  field(abilities, "cooldownBars");
+          var bars = allBars.getOrDefault(player.getUniqueId(), Map.of());
+          var dawn = bars.get("Next charge at dawn");
+          if (checks++ > 2 && day == seenDay) {
+            require(dawn != null, "missing depleted-totem countdown");
+            require(
+                dawn.name().toString().contains("s") && !dawn.name().toString().contains("ticks"),
+                "dawn units");
+            if (dawns == 0) {
+              var cooldown = bars.get(MythicType.TOTEM.title);
+              require(
+                  cooldown != null && !cooldown.name().toString().contains("ticks"),
+                  "ability cooldown seconds");
+            }
+          }
+          if (day > seenDay) {
+            require(day == seenDay + 1, "fixture missed a dawn");
+            require(a.charges == 1, "dawn failed to replenish charge: " + a.charges);
+            require(
+                player
+                    .getInventory()
+                    .getItemInMainHand()
+                    .getItemMeta()
+                    .getItemModel()
+                    .getKey()
+                    .equals("totem_1"),
+                "stale charge model");
+            require(
+                player
+                    .getInventory()
+                    .getItemInMainHand()
+                    .lore()
+                    .toString()
+                    .contains("Charges: 1 / 3"),
+                "stale charge lore");
+            require(dawn != null && dawn.progress() > .99f, "dawn bar did not reset");
+            dawns++;
+            getLogger().info("NATIVE PASS totem-natural-dawn-" + dawns + "-rate-10000");
+            seenDay = day;
+            if (dawns == 3) {
+              sender.sendMessage("NATIVE PASS totemclock");
+              finish();
+              return;
+            }
+            var event = new org.bukkit.event.entity.EntityResurrectEvent(player, null);
+            event.setCancelled(true);
+            call(
+                abilities,
+                "resurrect",
+                new Class[] {org.bukkit.event.entity.EntityResurrectEvent.class},
+                event);
+            require(!event.isCancelled() && a.charges == 0, "charge was not spent by revival");
+          }
+        } catch (Throwable ex) {
+          sender.sendMessage("NATIVE FAIL totemclock: " + ex);
+          getLogger().log(java.util.logging.Level.SEVERE, "Totem clock check failed", ex);
+          finish();
+        }
+      }
+
+      private void finish() {
+        cancel();
+        manager.setTickRate(previousRate);
+        world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, previousCycle);
+        world.setFullTime(previousTime);
+        settings.set(MythicType.TOTEM, gainSpec, previousGain);
+        settings.set(MythicType.TOTEM, capSpec, previousCap);
+        try {
+          purge(MythicType.TOTEM);
+          clearFakes();
+        } catch (Exception ex) {
+          getLogger().log(java.util.logging.Level.SEVERE, "Totem fixture cleanup", ex);
+        }
+        getLogger().info("NATIVE restored tick rate " + manager.tickrate());
+      }
+    }.runTaskTimer(this, 1, 1);
+    sender.sendMessage("NATIVE RUNNING totemclock at tick rate 10000");
   }
 
   private void wrathChecks() throws Exception {

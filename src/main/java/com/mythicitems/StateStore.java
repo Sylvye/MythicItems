@@ -53,6 +53,7 @@ public final class StateStore {
   public final Set<MythicType> pendingAllowanceResets = EnumSet.noneOf(MythicType.class);
   public String clockWorld;
   public long clockDay = Long.MIN_VALUE;
+  private long clockObservedDay = Long.MIN_VALUE;
 
   public StateStore(Path folder) {
     file = folder.resolve("state.yml");
@@ -70,6 +71,7 @@ public final class StateStore {
     }
     clockWorld = yaml.getString("clock-world");
     clockDay = yaml.getLong("clock-day", Long.MIN_VALUE);
+    clockObservedDay = yaml.getLong("clock-observed-day", clockDay);
     for (String k : yaml.getStringList("pending-allowance-resets")) {
       var t = MythicType.parse(k);
       if (t != null) pendingAllowanceResets.add(t);
@@ -130,9 +132,10 @@ public final class StateStore {
 
   public void save() {
     var y = new YamlConfiguration();
-    y.set("schema-version", 2);
+    y.set("schema-version", 3);
     y.set("clock-world", clockWorld);
     y.set("clock-day", clockDay);
+    y.set("clock-observed-day", clockObservedDay);
     y.set("pending-allowance-resets", pendingAllowanceResets.stream().map(t -> t.key).toList());
     y.set("crafted", crafted.stream().map(t -> t.key).toList());
     for (var a : artifacts.values()) {
@@ -169,22 +172,55 @@ public final class StateStore {
         .count();
   }
 
-  void dawn(org.bukkit.World world, int cap, int gain) {
+  org.bukkit.World primaryClock(org.bukkit.Server server) {
+    if (clockWorld != null) {
+      try {
+        var saved = server.getWorld(UUID.fromString(clockWorld));
+        if (saved != null && saved.getEnvironment() == org.bukkit.World.Environment.NORMAL)
+          return saved;
+      } catch (IllegalArgumentException ignored) {
+      }
+    }
+    var fallback =
+        server.getWorlds().stream()
+            .filter(world -> world.getEnvironment() == org.bukkit.World.Environment.NORMAL)
+            .findFirst()
+            .orElse(null);
+    if (fallback != null) {
+      // A replacement world starts observation here; its age is not elapsed recharge time.
+      if (clockWorld != null) clockObservedDay = Math.floorDiv(fallback.getFullTime(), 24000);
+      clockWorld = fallback.getUID().toString();
+      save();
+    }
+    return fallback;
+  }
+
+  boolean dawn(org.bukkit.World world, int cap, int gain) {
     if (clockWorld == null) clockWorld = world.getUID().toString();
-    if (!clockWorld.equals(world.getUID().toString())) return;
+    if (!clockWorld.equals(world.getUID().toString())) return false;
     long day = Math.floorDiv(world.getFullTime(), 24000);
-    boolean changed = clockDay == Long.MIN_VALUE || day > clockDay;
-    clockDay = clockDay == Long.MIN_VALUE ? day : Math.max(day, clockDay);
+    boolean changed = clockObservedDay != day || clockDay == Long.MIN_VALUE;
+    if (clockDay == Long.MIN_VALUE) clockDay = day;
+    else if (clockObservedDay != Long.MIN_VALUE && day > clockObservedDay)
+      clockDay += day - clockObservedDay;
+    // Rewinding the world grants nothing, but the next forward dawn still counts.
+    clockObservedDay = day;
+    boolean recharged = false;
     for (var a : artifacts.values())
       if (a.type == MythicType.TOTEM) {
         if (a.rechargeDay != Long.MIN_VALUE && clockDay > a.rechargeDay) {
+          int before = a.charges;
           a.charges =
               (int) Math.min(cap, a.charges + Math.min(cap, clockDay - a.rechargeDay) * gain);
+          recharged |= before != a.charges;
+        }
+        if (a.rechargeDay == Long.MIN_VALUE || clockDay > a.rechargeDay) {
+          a.rechargeDay = clockDay;
           changed = true;
         }
-        if (a.rechargeDay == Long.MIN_VALUE || clockDay > a.rechargeDay) a.rechargeDay = clockDay;
       }
     if (changed) save();
+    return recharged;
   }
 
   public static int xpAtLevel(int level) {
