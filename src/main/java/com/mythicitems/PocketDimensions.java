@@ -38,7 +38,49 @@ final class PocketDimensions implements Listener {
 
   private record Launch(UUID world, Vector velocity) {}
 
-  record Action(boolean sneak, UUID closing) {}
+  record Action(boolean sneak, UUID closing, Location target, Location destination) {
+    Action(boolean sneak, UUID closing) {
+      this(sneak, closing, null, null);
+    }
+  }
+
+  Action prepare(Player p, Action action) {
+    if (!action.sneak || action.closing != null) return action;
+    if (!readyToOpen(p)) return null;
+    if (pocketWorld(p.getWorld())) {
+      tell(p, "Open portals from outside the pocket dimension.");
+      return null;
+    }
+    var hit = p.rayTraceBlocks(v("range"), FluidCollisionMode.NEVER);
+    if (hit == null
+        || hit.getHitBlock() == null
+        || hit.getHitBlockFace() != org.bukkit.block.BlockFace.UP) {
+      tell(p, "Target a flat, clear 3×3 floor.");
+      return null;
+    }
+    Location target = hit.getHitBlock().getLocation().clone().add(.5, 1, .5);
+    if (!valid(target)) {
+      tell(p, "Portal needs a solid 3×3 floor and two clear blocks above it.");
+      return null;
+    }
+    Location destination = pad(shared());
+    if (destination == null) {
+      tell(p, "No valid portal space near the pocket origin.");
+      return null;
+    }
+    return new Action(true, null, target, destination);
+  }
+
+  void preview(Action action) {
+    if (action.target == null || !valid(action.target)) return;
+    for (int x = -1; x <= 1; x++)
+      for (int z = -1; z <= 1; z++)
+        action
+            .target
+            .getWorld()
+            .spawnParticle(
+                Particle.END_ROD, action.target.clone().add(x, .1, z), 1, .2, .05, .2, 0);
+  }
 
   Action action(Player p) {
     Portal aimed = p.isSneaking() ? aimed(p) : null;
@@ -69,7 +111,7 @@ final class PocketDimensions implements Listener {
         || !p.hasPermission("mythicitems.use")
         || !plugin.settings.active(MythicType.REND)) return;
     if (action.sneak) {
-      if (action.closing == null) open(p, id);
+      if (action.closing == null) open(p, id, action);
       else close(p, action.closing);
     } else {
       recharge(held);
@@ -670,26 +712,21 @@ final class PocketDimensions implements Listener {
   }
 
   private void open(Player player, UUID artifact) {
+    Action action = prepare(player, new Action(true, null));
+    if (action != null) open(player, artifact, action);
+  }
+
+  private void open(Player player, UUID artifact, Action action) {
+    if (action.target == null) {
+      open(player, artifact);
+      return;
+    }
     if (!readyToOpen(player)) return;
-    if (player.getWorld().getName().startsWith("mythic_pocket_")) {
-      tell(player, "Open portals from outside the pocket dimension.");
-      return;
-    }
-    var hit = player.rayTraceBlocks(v("range"), FluidCollisionMode.NEVER);
-    if (hit == null
-        || hit.getHitBlock() == null
-        || hit.getHitBlockFace() != org.bukkit.block.BlockFace.UP) {
-      tell(player, "Target a flat, clear 3×3 floor.");
-      return;
-    }
-    Location outside = hit.getHitBlock().getLocation().clone().add(.5, 1, .5);
-    if (!valid(outside)) {
-      tell(player, "Portal needs a solid 3×3 floor and two clear blocks above it.");
-      return;
-    }
-    Location inside = pad(shared());
-    if (inside == null) {
-      tell(player, "No valid portal space near the pocket origin.");
+    Location outside = action.target, inside = action.destination;
+    if (!player.getWorld().getUID().equals(outside.getWorld().getUID())
+        || !valid(outside)
+        || !valid(inside)) {
+      tell(player, "Portal space is no longer clear.");
       return;
     }
     Portal previous = portal;

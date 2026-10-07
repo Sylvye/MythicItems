@@ -155,123 +155,135 @@ public final class Items {
   }
 
   public List<String> description(MythicType t) {
-    return switch (t) {
-      case GUARDIAN ->
-          List.of(
-              "Passive · Carry in your inventory",
-              "In water: Dolphin’s Grace, Water Breathing",
-              "and Strength " + settings.integer(t, "strength") + ".",
-              "Beam · Sneak + hold right-click",
-              "Charge " + f(t, "charge") + "s; channel for " + f(t, "duration") + "s.",
-              "Range " + f(t, "range") + " blocks; " + f(t, "damage") + " HP per pulse.",
-              "Pulse every " + f(t, "pulse") + "s, even during hurt immunity.",
-              "Breaks targeted blocks and splashes nearby foes.",
-              "Geyser · Hold right-click, then release",
-              "Gain one pressure each second, up to five.",
-              "Aim on release; range " + f(t, "geyser-range") + " blocks.",
-              "Damage: "
-                  + f(t, "geyser-damage")
-                  + " + "
-                  + f(t, "geyser-pressure-damage")
-                  + " HP per local pressure.",
-              "Launches allies and caster without direct damage.",
-              "Landing damage still applies; damage interrupts charging.",
-              "Cooldowns · Beam "
-                  + f(t, "cooldown")
-                  + "s; geyser "
-                  + f(t, "geyser-cooldown")
-                  + "s.");
-      case SCULK ->
-          List.of(
-              "Passive · Carry in your inventory",
-              "Sculk sensors and Wardens ignore you.",
-              "Immune to Darkness; earned XP fills the heart.",
-              "Bank capacity: " + settings.integer(t, "cap") + " levels.",
-              "Blast · Hold right-click, then release",
-              "Charge up to " + f(t, "charge") + "s to select banked levels.",
-              "Spend at least " + settings.integer(t, "minimum") + " levels.",
-              "Damage: "
-                  + f(t, "base-damage")
-                  + " + "
-                  + f(t, "damage-per-level")
-                  + " HP per level spent.",
-              "More levels increase blast radius and knockback.",
-              "Hits visible nearby foes and spreads sculk.",
-              "Cost · Selected levels are removed from the bank.",
-              "Cooldown · " + f(t, "cooldown") + "s after a successful blast.");
-      case DIAL ->
-          List.of(
-              "Passive · Carry in your inventory",
-              "Creakings ignore you; pale gardens grant",
-              "Resistance " + settings.integer(t, "resistance") + ". Gain speed when watching",
-              "a player who is not looking back at you.",
-              "Summon · Sneak + hold right-click",
-              "Charge "
-                  + f(t, "charge")
-                  + "s to call "
-                  + settings.integer(t, "count")
-                  + " Creakings.",
-              "Their hits remove " + f(t, "health-loss") + " maximum HP.",
-              "Health returns " + f(t, "health-recovery") + "s after the last summon hit.",
-              "Limit · Once per night in each world.",
-              "Converts nearby terrain into a permanent pale garden.");
-      case REND ->
-          List.of(
-              "Passive · Carry in your inventory",
-              "Pocket boons: Resistance "
-                  + f(t, "resistance")
-                  + " and Regeneration "
-                  + f(t, "regeneration")
-                  + ".",
-              "Boons linger " + f(t, "linger") + "s after leaving.",
-              "Portal · Sneak + hold right-click",
-              "Charge " + f(t, "portal-charge") + "s to open or replace the portal pair.",
-              "Taking damage cancels opening; create from outside.",
-              "Aim at a portal and charge " + f(t, "close-charge") + "s to close it.",
-              "Closing requires the pocket to have no online players.",
-              "Transit launches you upward and forward.",
-              "Nether portals cannot open inside the pocket.",
-              "Blink · Hold right-click for " + f(t, "charge") + "s",
-              "Travel " + f(t, "distance") + " blocks with forward momentum.",
-              "Crossed players take " + f(t, "damage") + " true HP damage",
-              "and " + f(t, "blindness") + "s of Blindness.",
-              "Cost · One blink charge; regain one every " + f(t, "recharge") + "s.",
-              "Portal creation cooldown · " + f(t, "portal-create-cooldown") + "s.");
-      case TOTEM ->
-          List.of(
-              "Passive · Carry in your inventory",
-              "A stored charge saves you from a fatal blow.",
-              "Regain " + f(t, "recharge") + " charge at each overworld dawn.",
-              "Revival · Triggers automatically",
-              "Recover full health over " + f(t, "healing") + "s.",
-              "Gain " + f(t, "absorption") + " bonus hearts, Strength " + f(t, "strength"),
-              "and Speed " + f(t, "speed") + " for " + f(t, "rage") + "s.",
-              "Cost · One stored charge per revival.");
-      case BLAZING ->
-          List.of(
-              "Curse · Permanently bound to your offhand",
-              "Undead creatures ignore you; gain " + f(t, "base-bonus") + " attack damage.",
-              "Sunlight burns you and Smite deals extra damage.",
-              "Healing and harming potions have undead effects.",
-              "Kills spread the curse; nighttime attacks inflict Wither.",
-              "Each infected soul grants " + f(t, "infection-hearts") + " bonus hearts",
-              "up to " + f(t, "infection-cap") + " hearts.",
-              "Skulls · Hold right-click for " + f(t, "charge") + "s",
-              "Fire 15 blue skulls; " + f(t, "damage") + " HP per direct hit.",
-              "Cooldown · " + f(t, "cooldown") + "s.",
-              "Legion · Sneak + hold right-click for " + f(t, "summon-charge") + "s",
-              "Call " + f(t, "count") + " undead allies for " + f(t, "summon-time") + "s.",
-              "Cooldown · " + f(t, "summon-cooldown") + "s.",
-              "Cure · Die to Smite while afflicted with Weakness.");
-      case WITHERED ->
-          List.of(
-              "Curse · Permanently bound to your offhand",
-              "Serve the Blazing Wither Heart’s holder.",
-              "Undead creatures ignore you; gain " + f(t, "base-bonus") + " attack damage.",
-              "Sunlight burns you and Smite deals extra damage.",
-              "Healing and harming potions have undead effects.",
-              "Cure · Die to Smite while afflicted with Weakness.");
-    };
+    var lines =
+        switch (t) {
+          case GUARDIAN ->
+              List.of(
+                  "Passive · Carry in your inventory",
+                  "In water: Dolphin’s Grace, Water Breathing",
+                  "and Strength " + settings.integer(t, "strength") + ".",
+                  "Beam · Sneak + hold right-click",
+                  "Charge " + f(t, "charge") + "s; channel for " + f(t, "duration") + "s.",
+                  "Range " + f(t, "range") + " blocks; " + f(t, "damage") + " HP per pulse.",
+                  "Pulse every " + f(t, "pulse") + "s, even during hurt immunity.",
+                  "Breaks targeted blocks and splashes nearby foes.",
+                  "Geyser · Hold right-click, then release",
+                  "Gain one pressure each second, up to five.",
+                  "Aim on release; range " + f(t, "geyser-range") + " blocks.",
+                  "Damage: "
+                      + f(t, "geyser-damage")
+                      + " + "
+                      + f(t, "geyser-pressure-damage")
+                      + " HP per local pressure.",
+                  "Launches allies and caster without direct damage.",
+                  "Landing damage still applies; damage interrupts charging.",
+                  "Cooldowns · Beam "
+                      + f(t, "cooldown")
+                      + "s; geyser "
+                      + f(t, "geyser-cooldown")
+                      + "s.");
+          case SCULK ->
+              List.of(
+                  "Passive · Carry in your inventory",
+                  "Sculk sensors and Wardens ignore you.",
+                  "Immune to Darkness; earned XP fills the heart.",
+                  "Bank capacity: " + settings.integer(t, "cap") + " levels.",
+                  "Blast · Hold right-click, then release",
+                  "Charge up to " + f(t, "charge") + "s to select banked levels.",
+                  "Spend at least " + settings.integer(t, "minimum") + " levels.",
+                  "Damage: "
+                      + f(t, "base-damage")
+                      + " + "
+                      + f(t, "damage-per-level")
+                      + " HP per level spent.",
+                  "More levels increase blast radius and knockback.",
+                  "Hits visible nearby foes and spreads sculk.",
+                  "Cost · Selected levels are removed from the bank.",
+                  "Cooldown · " + f(t, "cooldown") + "s after a successful blast.");
+          case DIAL ->
+              List.of(
+                  "Passive · Carry in your inventory",
+                  "Creakings ignore you; pale gardens grant",
+                  "Resistance " + settings.integer(t, "resistance") + ". Gain speed when watching",
+                  "a player who is not looking back at you.",
+                  "Summon · Sneak + hold right-click",
+                  "Charge "
+                      + f(t, "charge")
+                      + "s to call "
+                      + settings.integer(t, "count")
+                      + " Creakings.",
+                  "Their hits remove " + f(t, "health-loss") + " maximum HP.",
+                  "Health returns " + f(t, "health-recovery") + "s after the last summon hit.",
+                  "Limit · Once per night in each world.",
+                  "Converts nearby terrain into a permanent pale garden.");
+          case REND ->
+              List.of(
+                  "Passive · Carry in your inventory",
+                  "Pocket boons: Resistance "
+                      + f(t, "resistance")
+                      + " and Regeneration "
+                      + f(t, "regeneration")
+                      + ".",
+                  "Boons linger " + f(t, "linger") + "s after leaving.",
+                  "Portal · Sneak + hold right-click",
+                  "Charge " + f(t, "portal-charge") + "s to open or replace the portal pair.",
+                  "Select a clear 3×3 floor before charging; aim stays locked.",
+                  "Taking damage cancels charging; create from outside.",
+                  "Aim at a portal and charge " + f(t, "close-charge") + "s to close it.",
+                  "Closing requires the pocket to have no online players.",
+                  "Transit launches you upward and forward.",
+                  "Nether portals cannot open inside the pocket.",
+                  "Blink · Hold right-click for " + f(t, "charge") + "s",
+                  "Travel " + f(t, "distance") + " blocks with forward momentum.",
+                  "Crossed players take " + f(t, "damage") + " true HP damage",
+                  "and " + f(t, "blindness") + "s of Blindness.",
+                  "Cost · One blink charge; regain one every " + f(t, "recharge") + "s.",
+                  "Portal creation cooldown · " + f(t, "portal-create-cooldown") + "s.");
+          case TOTEM ->
+              List.of(
+                  "Passive · Carry in your inventory",
+                  "A stored charge saves you from a fatal blow.",
+                  "Regain " + f(t, "recharge") + " charge at each overworld dawn.",
+                  "Skipped nights count; the tracker follows world time.",
+                  "Revival · Triggers automatically",
+                  "Recover full health over " + f(t, "healing") + "s.",
+                  "Gain " + f(t, "absorption") + " bonus hearts, Strength " + f(t, "strength"),
+                  "and Speed " + f(t, "speed") + " for " + f(t, "rage") + "s.",
+                  "Cost · One stored charge per revival.");
+          case BLAZING ->
+              List.of(
+                  "Curse · Permanently bound to your offhand",
+                  "Undead creatures ignore you; gain " + f(t, "base-bonus") + " attack damage.",
+                  "Sunlight burns you and Smite deals extra damage.",
+                  "Healing and harming potions have undead effects.",
+                  "Kills spread the curse; nighttime attacks inflict Wither.",
+                  "Each infected soul grants " + f(t, "infection-hearts") + " bonus hearts",
+                  "up to " + f(t, "infection-cap") + " hearts.",
+                  "Skulls · Hold right-click for " + f(t, "charge") + "s",
+                  "Fire 15 blue skulls; " + f(t, "damage") + " HP per direct hit.",
+                  "Cooldown · " + f(t, "cooldown") + "s.",
+                  "Legion · Sneak + hold right-click for " + f(t, "summon-charge") + "s",
+                  "Call " + f(t, "count") + " undead allies for " + f(t, "summon-time") + "s.",
+                  "Cooldown · " + f(t, "summon-cooldown") + "s.",
+                  "Cure · Die to Smite while afflicted with Weakness.");
+          case WITHERED ->
+              List.of(
+                  "Curse · Permanently bound to your offhand",
+                  "Serve the Blazing Wither Heart’s holder.",
+                  "Undead creatures ignore you; gain " + f(t, "base-bonus") + " attack damage.",
+                  "Sunlight burns you and Smite deals extra damage.",
+                  "Healing and harming potions have undead effects.",
+                  "Cure · Die to Smite while afflicted with Weakness.");
+        };
+    if (t == MythicType.SCULK
+        || t == MythicType.DIAL
+        || t == MythicType.REND
+        || t == MythicType.BLAZING) {
+      var result = new ArrayList<>(lines);
+      result.add("Restriction · Taking damage resets charging without cost.");
+      return List.copyOf(result);
+    }
+    return lines;
   }
 
   private String f(MythicType t, String k) {

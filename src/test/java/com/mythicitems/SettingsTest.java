@@ -11,6 +11,40 @@ class SettingsTest {
   @TempDir Path folder;
 
   @Test
+  void suppliedDefaultsAndBorderMigrationPreserveOverrides() throws Exception {
+    var s = new Settings(folder);
+    var guardian =
+        java.util.Map.ofEntries(
+            java.util.Map.entry("cooldown", 5d), java.util.Map.entry("damage", 10d),
+            java.util.Map.entry("mine-max", 2d), java.util.Map.entry("range", 32d),
+            java.util.Map.entry("mine-min", .1), java.util.Map.entry("hardness", .1),
+            java.util.Map.entry("knockback", .15), java.util.Map.entry("pulse", .25),
+            java.util.Map.entry("geyser-damage", 30d),
+                java.util.Map.entry("geyser-pressure-damage", 5d));
+    for (var entry : guardian.entrySet())
+      assertEquals(entry.getValue(), s.value(MythicType.GUARDIAN, entry.getKey()), entry.getKey());
+    assertEquals(5, s.value(MythicType.SCULK, "cooldown"));
+    assertEquals(4.5, s.value(MythicType.BLAZING, "base-bonus"));
+    assertEquals(3.5, s.value(MythicType.WITHERED, "base-bonus"));
+    assertEquals(15, s.value(MythicType.BLAZING, "cooldown"));
+    assertEquals(32, s.value(MythicType.REND, "border-radius"));
+    s.close();
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"),
+        "revision: 6\nrend:\n  border-radius: 500\nguardian:\n  damage: 7\n  pulse: 0.25\n");
+    s = new Settings(folder);
+    assertEquals(32, s.value(MythicType.REND, "border-radius"));
+    assertEquals(7, s.value(MythicType.GUARDIAN, "damage"));
+    assertEquals(.25, s.value(MythicType.GUARDIAN, "pulse"));
+    s.close();
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"), "revision: 6\nrend:\n  border-radius: 96\n");
+    s = new Settings(folder);
+    assertEquals(96, s.value(MythicType.REND, "border-radius"));
+    s.close();
+  }
+
+  @Test
   void sculkDamageAndRendDefaultMigrationPreserveCustomSettings() throws Exception {
     java.nio.file.Files.writeString(
         folder.resolve("settings.yml"),
@@ -59,7 +93,7 @@ class SettingsTest {
     var yaml =
         org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
             folder.resolve("settings.yml").toFile());
-    assertEquals(6, yaml.getInt("revision"));
+    assertEquals(7, yaml.getInt("revision"));
     for (String key : Set.of("charge-min", "skulls", "skulls-max"))
       assertFalse(yaml.isSet("blazing." + key));
     var charge =
@@ -100,7 +134,7 @@ class SettingsTest {
     assertEquals(8.25, restored.value(MythicType.GUARDIAN, "damage"));
     restored.close();
     settings.reset(MythicType.GUARDIAN);
-    assertEquals(4, settings.value(MythicType.GUARDIAN, "damage"));
+    assertEquals(10, settings.value(MythicType.GUARDIAN, "damage"));
     settings.close();
   }
 
@@ -165,11 +199,11 @@ class SettingsTest {
     java.nio.file.Files.writeString(
         folder.resolve("settings.yml"), "revision: 4\nguardian:\n  pulse: 0.5\n");
     var settings = new Settings(folder);
-    assertEquals(1.0 / 3, settings.value(MythicType.GUARDIAN, "pulse"));
+    assertEquals(.25, settings.value(MythicType.GUARDIAN, "pulse"));
     assertEquals(64, settings.value(MythicType.GUARDIAN, "geyser-range"));
     assertEquals(30, settings.value(MythicType.GUARDIAN, "geyser-cooldown"));
-    assertEquals(20, settings.value(MythicType.GUARDIAN, "geyser-damage"));
-    assertEquals(10, settings.value(MythicType.GUARDIAN, "geyser-pressure-damage"));
+    assertEquals(30, settings.value(MythicType.GUARDIAN, "geyser-damage"));
+    assertEquals(5, settings.value(MythicType.GUARDIAN, "geyser-pressure-damage"));
     settings.close();
     java.nio.file.Files.writeString(
         folder.resolve("settings.yml"), "revision: 4\nguardian:\n  pulse: 0.7\n");
@@ -254,12 +288,12 @@ class SettingsTest {
             java.util.Map.entry("close-charge", 1d),
             java.util.Map.entry("portal-create-cooldown", 10d),
             java.util.Map.entry("charge", .5),
-            java.util.Map.entry("distance", 6d),
+            java.util.Map.entry("distance", 8d),
             java.util.Map.entry("boost", 1.6),
-            java.util.Map.entry("damage", 2d),
+            java.util.Map.entry("damage", 6d),
             java.util.Map.entry("blindness", 3d),
             java.util.Map.entry("cap", 3d),
-            java.util.Map.entry("recharge", 20d),
+            java.util.Map.entry("recharge", 30d),
             java.util.Map.entry("decay", 2d),
             java.util.Map.entry("range", 32d),
             java.util.Map.entry("portal-cooldown", 3d),
@@ -268,7 +302,7 @@ class SettingsTest {
             java.util.Map.entry("resistance", 2d),
             java.util.Map.entry("regeneration", 2d),
             java.util.Map.entry("linger", 5d),
-            java.util.Map.entry("border-radius", 500d));
+            java.util.Map.entry("border-radius", 32d));
     defaults.forEach((key, value) -> assertEquals(value, settings.value(MythicType.REND, key)));
     for (var spec : settings.specs(MythicType.REND)) {
       assertThrows(

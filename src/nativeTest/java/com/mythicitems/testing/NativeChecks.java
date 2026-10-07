@@ -283,7 +283,7 @@ public final class NativeChecks extends JavaPlugin {
       require(
           fresh.getBlockAt(8, fresh.getMinHeight(), 8).getType() == Material.BEDROCK,
           "fresh dimension has bedrock bottom");
-      require(fresh.getWorldBorder().getSize() == 1000, "reset preserves configured border");
+      require(fresh.getWorldBorder().getSize() == 64, "reset preserves configured border");
       require(
           fresh.getTime() == 6000
               && !fresh.hasStorm()
@@ -645,7 +645,13 @@ public final class NativeChecks extends JavaPlugin {
         team.removeEntry(target.getUniqueId().toString());
         call(geysers, "erupt", new Class[] {Player.class, List.class}, owner, columns);
         require(
-            target.getHealth() == 100 - 20 - 10 * pressure,
+            target.getHealth()
+                == 100
+                    - ((com.mythicitems.Settings) field(mythics, "settings"))
+                        .value(MythicType.GUARDIAN, "geyser-damage")
+                    - ((com.mythicitems.Settings) field(mythics, "settings"))
+                            .value(MythicType.GUARDIAN, "geyser-pressure-damage")
+                        * pressure,
             "one native geyser damage hit at pressure " + pressure);
         target.setHealth(100);
         team.addEntry(target.getUniqueId().toString());
@@ -1207,8 +1213,28 @@ public final class NativeChecks extends JavaPlugin {
                   new Class[] {Location.class},
                   new Location(outside, .5, 99, .5)),
           "partial floor rejected");
-      outside.getBlockAt(1, 98, 1).setType(Material.STONE);
       p.setSneaking(true);
+      var invalid =
+          new org.bukkit.event.player.PlayerInteractEvent(
+              p,
+              org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
+              p.getInventory().getItemInMainHand(),
+              null,
+              null,
+              EquipmentSlot.HAND);
+      invalid.setUseItemInHand(org.bukkit.event.Event.Result.ALLOW);
+      call(
+          field(mythics, "abilities"),
+          "use",
+          new Class[] {org.bukkit.event.player.PlayerInteractEvent.class},
+          invalid);
+      require(
+          !((Map<?, ?>) field(field(mythics, "abilities"), "charges")).containsKey(p.getUniqueId()),
+          "invalid placement must reject before charging");
+      require(
+          (long) call(pockets, "creationRemaining", new Class[] {}) == 0,
+          "invalid placement spends no cooldown");
+      outside.getBlockAt(1, 98, 1).setType(Material.STONE);
       var event =
           new org.bukkit.event.player.PlayerInteractEvent(
               p,
@@ -1224,6 +1250,8 @@ public final class NativeChecks extends JavaPlugin {
           new Class[] {org.bukkit.event.player.PlayerInteractEvent.class},
           event);
       first.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
+      first.setXRot(0);
+      first.setYRot(180);
       for (int t = 0; t < 199; t++) call(field(mythics, "abilities"), "tick", new Class[] {});
       require(field(pockets, "portal") == null, "ten-second charge must not activate early");
       call(field(mythics, "abilities"), "tick", new Class[] {});
@@ -1248,7 +1276,7 @@ public final class NativeChecks extends JavaPlugin {
           in.getWorld().getBlockAt(0, 63, 0).getType() == Material.WHITE_CONCRETE,
           "white terrain generator");
       require(in.getWorld().getBlockAt(0, 64, 0).getType() == Material.AIR, "clear pocket surface");
-      require(in.getWorld().getWorldBorder().getSize() == 1000, "500-block radius border");
+      require(in.getWorld().getWorldBorder().getSize() == 64, "32-block radius border");
       require(
           in.getWorld().getTime() == 6000 && !in.getWorld().hasStorm(),
           "fixed noon and clear weather");
@@ -1696,9 +1724,12 @@ public final class NativeChecks extends JavaPlugin {
           a.id,
           dash);
       require(empty.distance(p.getLocation()) < .001, "empty dash pool cannot teleport");
-      a.recharge = System.currentTimeMillis() - 20001;
+      double rechargeSeconds =
+          ((com.mythicitems.Settings) field(mythics, "settings"))
+              .value(MythicType.REND, "recharge");
+      a.recharge = System.currentTimeMillis() - Math.round(rechargeSeconds * 1000) - 1;
       call(pockets, "recharge", new Class[] {StateStore.Artifact.class}, a);
-      require(a.charges == 1, "one sequential recharge after twenty seconds");
+      require(a.charges == 1, "one sequential recharge after the configured interval");
       p.teleport(new Location(outside, .5, 99, .5, 0, 90));
       in.getWorld().getBlockAt(8, 64, 8).setType(Material.DIAMOND_BLOCK);
       Pig stored = in.getWorld().spawn(new Location(in.getWorld(), 8.5, 64, 10.5), Pig.class);

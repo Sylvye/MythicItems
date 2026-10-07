@@ -181,7 +181,7 @@ class GeysersTest {
     Location base = new Location(world, .5, 64.01, .5);
     geysers.erupt(
         owner, List.of(new Geysers.Column(base, 1, 68.01), new Geysers.Column(base, 5, 88.01)));
-    verify(victim, times(1)).damage(70, owner);
+    verify(victim, times(1)).damage(55, owner);
     verify(pet, never()).damage(anyDouble(), any(Entity.class));
     verify(owner, never()).damage(anyDouble(), any(Entity.class));
     for (Entity entity : List.of(victim, pet, owner, item)) {

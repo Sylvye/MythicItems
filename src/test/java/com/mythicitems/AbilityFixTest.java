@@ -232,11 +232,14 @@ class AbilityFixTest {
     fixture.player.getInventory().setHeldItemSlot(0);
     fixture.player.setSneaking(false);
     plugin.abilities.use(use(EquipmentSlot.HAND, Action.RIGHT_CLICK_AIR, null));
-    assertTrue((boolean) field(c, "suspended"));
+    assertNotSame(c, charge());
+    assertFalse((boolean) field(charge(), "summoning"));
+    assertEquals(0d, field(charge(), "work"));
     fixture.player.setSneaking(true);
     plugin.abilities.use(use(EquipmentSlot.HAND, Action.RIGHT_CLICK_AIR, null));
-    assertFalse((boolean) field(c, "suspended"));
-    assertEquals(15d, (double) field(c, "work"));
+    assertNotSame(c, charge());
+    assertTrue((boolean) field(charge(), "summoning"));
+    assertEquals(0d, field(charge(), "work"));
     assertTrue(a.cooldowns.isEmpty());
   }
 

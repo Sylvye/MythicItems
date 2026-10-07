@@ -70,3 +70,11 @@ Install the rebuilt MythicItems and ConfigurableCrafts JARs together; viewer-awa
 ## Limits
 
 No graphical Minecraft client was used. Bossbars, sounds, particles and item models have server/pixel checks; their visual appearance and sound mix have not had a new graphical-client acceptance run.
+
+## Locked Rend placement, shared damage interruption, and game-time dawn tracking
+
+The clean build passes 424 tests (275 MythicItems, 111 ConfigurableCrafts, 38 ItemLock), with no failures, errors, or skips. New tests verify immediate rejection of invalid portal terrain without charge/cooldown, nine-column charging previews, initial target retention after aim changes, completion-time terrain revalidation, common non-Guardian damage reset without resource spending, inventory dawn bars, cursor exclusion, paused game time, skipped-night recharge, clock rollback protection, supplied defaults, and custom-setting preservation. Existing mode-switch and damage-interruption expectations now match the shared policy.
+
+Paper 26.2 build 129 passes `nativechecks pockets`, `nativechecks tomus`, `nativechecks guardiansplash`, and `nativechecks selftest`. Pocket checks now reject invalid placement before charging and change the player's view during the ten-second charge while preserving the selected location. Native cooldown and geyser damage expectations use configured values. Geyser payloads and launch apexes remain verified at pressures 1–5; custom three-hit-per-second beam cadence and mitigation checks still pass. Log: `test-server/charge-dawn-native-check.log`. The isolated server was stopped cleanly. No new graphical-client acceptance check was performed.
+
+Only supplied settings informed defaults; attached player/world state and purge timestamps were not imported. Revision 7 migrates the former 500-block border and one-third-second pulse defaults; other custom values are retained.

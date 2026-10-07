@@ -153,10 +153,7 @@ public final class Abilities implements Listener {
     if (a.type == MythicType.DIAL && !p.isSneaking()) return;
     e.setUseInteractedBlock(Event.Result.DENY);
     Charge existing = charges.get(p.getUniqueId());
-    if (existing != null
-        && a.type == MythicType.GUARDIAN
-        && existing.id.equals(a.id)
-        && existing.geyser == p.isSneaking()) {
+    if (existing != null && (!existing.id.equals(a.id) || !chargeMode(p, existing))) {
       cancelCharge(p);
       existing = null;
     }
@@ -172,7 +169,9 @@ public final class Abilities implements Listener {
           || existing.summoning != (a.type == MythicType.BLAZING && p.isSneaking())
           || a.type == MythicType.REND
               && (existing.rend.sneak() != p.isSneaking()
-                  || !existing.rend.equals(plugin.pockets.action(p)))) return;
+                  || existing.rend.closing() != null
+                      && !existing.rend.closing().equals(plugin.pockets.action(p).closing())))
+        return;
       if (existing.suspended || existing.released >= 0) existing.inputStart = tick;
       existing.suspended = false;
       existing.released = -1;
@@ -183,12 +182,13 @@ public final class Abilities implements Listener {
         a.type == MythicType.GUARDIAN && !p.isSneaking()
             ? "geyser"
             : a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
-    if (a.type == MythicType.REND
-        && p.isSneaking()
-        && plugin.pockets.action(p).closing() == null
-        && !plugin.pockets.readyToOpen(p)) {
-      e.setUseItemInHand(Event.Result.DENY);
-      return;
+    PocketDimensions.Action rend = null;
+    if (a.type == MythicType.REND) {
+      rend = plugin.pockets.prepare(p, plugin.pockets.action(p));
+      if (rend == null) {
+        e.setUseItemInHand(Event.Result.DENY);
+        return;
+      }
     }
     if (a.type != MythicType.REND && !ready(p, a, key)) {
       e.setUseItemInHand(Event.Result.DENY);
@@ -209,7 +209,7 @@ public final class Abilities implements Listener {
     Charge c = new Charge(a, tick);
     c.geyser = a.type == MythicType.GUARDIAN && !p.isSneaking();
     c.summoning = a.type == MythicType.BLAZING && p.isSneaking();
-    if (a.type == MythicType.REND) c.rend = plugin.pockets.action(p);
+    if (a.type == MythicType.REND) c.rend = rend;
     charges.put(p.getUniqueId(), c);
     if (a.type == MythicType.GUARDIAN) {
       p.getWorld()
@@ -378,12 +378,26 @@ public final class Abilities implements Listener {
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void sneakChanged(PlayerToggleSneakEvent e) {
     Charge c = charges.get(e.getPlayer().getUniqueId());
-    if (c != null && (c.type == MythicType.REND || c.geyser)) suspend(e.getPlayer());
+    if (c != null
+        && (c.type == MythicType.REND
+            || c.type == MythicType.GUARDIAN
+            || c.type == MythicType.BLAZING
+            || c.type == MythicType.DIAL)) suspend(e.getPlayer());
   }
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void dragged(org.bukkit.event.inventory.InventoryDragEvent e) {
-    if (e.getWhoClicked() instanceof Player p) suspend(p);
+    if (e.getWhoClicked() instanceof Player p)
+      plugin
+          .getServer()
+          .getScheduler()
+          .runTask(
+              plugin,
+              () -> {
+                Charge c = charges.get(p.getUniqueId());
+                var held = plugin.protection.held(p);
+                if (c != null && (held == null || !held.id.equals(c.id))) suspend(p);
+              });
   }
 
   private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
@@ -491,6 +505,7 @@ public final class Abilities implements Listener {
     var world = p.getWorld();
     Location at = p.getLocation().add(0, 1, 0);
     if (tick % 5 == 0) {
+      if (c.type == MythicType.REND && c.rend.sneak()) plugin.pockets.preview(c.rend);
       if (c.type == MythicType.GUARDIAN)
         world.spawnParticle(
             Particle.DUST,
@@ -1233,13 +1248,12 @@ public final class Abilities implements Listener {
   public void damaged(EntityDamageEvent e) {
     if (e.getEntity() instanceof Player p) {
       Charge c = charges.get(p.getUniqueId());
-      if (e.getFinalDamage() > 0
-          && c != null
-          && (c.type == MythicType.GUARDIAN || c.type == MythicType.REND)) {
-        if (c.type == MythicType.REND && c.rend.sneak() && c.rend.closing() == null) {
+      if (e.getFinalDamage() > 0 && c != null) {
+        if (c.type == MythicType.GUARDIAN) suspend(p);
+        else {
           cancelCharge(p);
           p.clearActiveItem();
-        } else suspend(p);
+        }
       }
       if (!(e instanceof EntityDamageByEntityEvent)
           && e.getCause() != EntityDamageEvent.DamageCause.WITHER) cureHits.remove(p.getUniqueId());
@@ -1567,15 +1581,24 @@ public final class Abilities implements Listener {
         remaining.put(title, next);
         total.put(title, v(a.type, "recharge"));
       }
-      if (a.type == MythicType.TOTEM && a.charges < settings.integer(a.type, "cap")) {
-        World w =
-            plugin.store.clockWorld == null
-                ? p.getWorld()
-                : plugin.getServer().getWorld(UUID.fromString(plugin.store.clockWorld));
-        if (w != null) {
-          remaining.put("Next charge at dawn", (24000 - w.getTime()) / 20.0);
-          total.put("Next charge at dawn", 1200.0);
-        }
+    }
+    var totem = plugin.protection.inventory(p);
+    if (totem != null
+        && totem.type == MythicType.TOTEM
+        && settings.passive(MythicType.TOTEM)
+        && p.hasPermission("mythicitems.use")
+        && totem.charges < settings.integer(MythicType.TOTEM, "cap")) {
+      World w =
+          plugin.store.clockWorld == null
+              ? plugin.getServer().getWorlds().stream()
+                  .filter(world -> world.getEnvironment() == World.Environment.NORMAL)
+                  .findFirst()
+                  .orElse(null)
+              : plugin.getServer().getWorld(UUID.fromString(plugin.store.clockWorld));
+      if (w != null) {
+        remaining.put(
+            "Next charge at dawn", (double) (24000 - Math.floorMod(w.getFullTime(), 24000)));
+        total.put("Next charge at dawn", 24000d);
       }
     }
     var visible = cooldownBars.computeIfAbsent(p.getUniqueId(), id -> new HashMap<>());
@@ -1597,19 +1620,22 @@ public final class Abilities implements Listener {
                 p.showBossBar(created);
                 return created;
               });
+      MythicType barType = entry.getKey().equals("Next charge at dawn") ? MythicType.TOTEM : a.type;
       bar.name(
           Items.text(
               entry.getKey()
-                  + (a.type == MythicType.REND && entry.getValue() == 0
+                  + (barType == MythicType.REND && entry.getValue() == 0
                       ? ""
-                      : " · " + (long) Math.ceil(entry.getValue()) + "s"),
-              a.type.color));
-      bar.color(barColor(a.type));
+                      : " · "
+                          + (long) Math.ceil(entry.getValue())
+                          + (barType == MythicType.TOTEM ? " game ticks" : "s")),
+              barType.color));
+      bar.color(barColor(barType));
       bar.progress(
           (float)
               Math.max(
                   0,
-                  a.type == MythicType.REND && entry.getValue() == 0
+                  barType == MythicType.REND && entry.getValue() == 0
                       ? 1
                       : Math.min(1, entry.getValue() / Math.max(.01, total.get(entry.getKey())))));
     }

@@ -59,7 +59,25 @@ class GameplayRevisionTest {
 
   Object charge(StateStore.Artifact a) throws Exception {
     var input = spy(fixture.player);
-    doReturn(null).when(input).rayTraceBlocks(anyDouble(), any(FluidCollisionMode.class));
+    if (a.type == MythicType.REND && fixture.player.isSneaking()) {
+      var world = fixture.player.getWorld();
+      World inside = fixture.server.getWorld("mythic_pocket_shared");
+      if (inside == null) {
+        inside =
+            new org.mockbukkit.mockbukkit.world.WorldMock(new WorldCreator("mythic_pocket_shared"));
+        fixture.server.addWorld((org.mockbukkit.mockbukkit.world.WorldMock) inside);
+      }
+      for (var w : List.of(world, inside))
+        for (int x = -2; x <= 2; x++)
+          for (int z = -2; z <= 2; z++) w.getBlockAt(x, 63, z).setType(Material.WHITE_CONCRETE);
+      doReturn(
+              new org.bukkit.util.RayTraceResult(
+                  new Vector(.5, 64, .5),
+                  world.getBlockAt(0, 63, 0),
+                  org.bukkit.block.BlockFace.UP))
+          .when(input)
+          .rayTraceBlocks(anyDouble(), any(FluidCollisionMode.class));
+    } else doReturn(null).when(input).rayTraceBlocks(anyDouble(), any(FluidCollisionMode.class));
     plugin.abilities.use(
         new PlayerInteractEvent(
             input,

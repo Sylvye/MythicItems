@@ -72,7 +72,7 @@ class GuardianSplashTest {
     assertEquals(before, target.getHealth());
     setting("hit-padding", .6);
     pulse(null);
-    assertEquals(before - 4, target.getHealth());
+    assertEquals(before - 10, target.getHealth());
   }
 
   @Test
@@ -89,7 +89,7 @@ class GuardianSplashTest {
     double outsideBefore = outside.getHealth(), diagonalBefore = diagonal.getHealth();
     setting("impact-damage", 7);
     pulse(impact);
-    assertEquals(directBefore - 4, direct.getHealth());
+    assertEquals(directBefore - 10, direct.getHealth());
     assertEquals(splashBefore - 7, splash.getHealth());
     assertEquals(outsideBefore, outside.getHealth());
     assertEquals(diagonalBefore, diagonal.getHealth());

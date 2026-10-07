@@ -56,9 +56,11 @@ class ActiveRevisionTest {
         Items.type(fixture.player.getInventory().getItemInMainHand()) == null
             ? EquipmentSlot.OFF_HAND
             : EquipmentSlot.HAND;
+    var input = spy(fixture.player);
+    doReturn(null).when(input).rayTraceBlocks(anyDouble(), any(FluidCollisionMode.class));
     plugin.abilities.use(
         new PlayerInteractEvent(
-            fixture.player,
+            input,
             Action.RIGHT_CLICK_AIR,
             fixture.player.getInventory().getItem(hand),
             null,
@@ -222,6 +224,19 @@ class ActiveRevisionTest {
       assertEquals(0d, (double) field(charge(), "work"));
       return;
     }
+    if (type == MythicType.BLAZING) {
+      assertNotSame(c, charge());
+      assertEquals(0d, field(charge(), "work"));
+      return;
+    }
+    if (type == MythicType.REND) {
+      assertNull(charge()); // The newly selected opening action has no valid target.
+      fixture.player.setSneaking(false);
+      use();
+      assertNotSame(c, charge());
+      assertEquals(0d, field(charge(), "work"));
+      return;
+    }
     fixture.player.setSneaking(type == MythicType.GUARDIAN || type == MythicType.DIAL || summons);
     use();
     assertFalse((boolean) field(c, "suspended"));
@@ -370,13 +385,15 @@ class ActiveRevisionTest {
   }
 
   @Test
-  void rendDropDamageAndTransferFadeWhileRecoveryClears() throws Exception {
+  void rendDamageResetsWhileDropAndTransferFadeAndRecoveryClears() throws Exception {
     Object c = begin(MythicType.REND, false);
     field(c, "work", 8d);
     plugin.abilities.damaged(
         new EntityDamageEvent(fixture.player, EntityDamageEvent.DamageCause.CUSTOM, 1));
-    assertTrue((boolean) field(c, "suspended"));
+    assertNull(charge());
     use();
+    c = charge();
+    field(c, "work", 8d);
     fixture.player.getInventory().setItemInMainHand(null);
     artifact.holder = null;
     plugin.abilities.tick();

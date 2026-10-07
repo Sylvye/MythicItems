@@ -130,7 +130,7 @@ class PocketResetTest {
     assertEquals(recharge, a.recharge);
     assertEquals(3, guest.getPotionEffect(PotionEffectType.REGENERATION).getAmplifier());
     World fresh = Bukkit.getWorld((String) field("sharedWorld"));
-    assertEquals(1000, fresh.getWorldBorder().getSize());
+    assertEquals(64, fresh.getWorldBorder().getSize());
     assertEquals(false, fresh.getGameRuleValue(GameRule.DO_MOB_SPAWNING));
     fixture.invoke("open", new Class[] {Player.class, UUID.class}, fixture.aim(6), fixture.id);
     assertNotNull(field("portal"));

@@ -55,15 +55,15 @@ public final class Settings {
     n(MythicType.GUARDIAN, "breathing", "Water breathing", 1, 0, 1, 1, true);
     n(MythicType.GUARDIAN, "charge", "Charge seconds", 3, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "duration", "Beam seconds", 5, .1, 60, .5, false);
-    n(MythicType.GUARDIAN, "range", "Beam range", 24, 1, 128, 1, false);
-    n(MythicType.GUARDIAN, "damage", "Damage per pulse", 4, 0, 100, 1, false);
-    n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", 1.0 / 3, .1, 5, .1, false);
+    n(MythicType.GUARDIAN, "range", "Beam range", 32, 1, 128, 1, false);
+    n(MythicType.GUARDIAN, "damage", "Damage per pulse", 10, 0, 100, 1, false);
+    n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", .25, .1, 5, .1, false);
     n(MythicType.GUARDIAN, "knockback", "Knockback", .15, 0, 4, .05, false);
-    n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 5, 0, 600, 5, false);
     n(MythicType.GUARDIAN, "mining", "Block mining enabled", 1, 0, 1, 1, true);
-    n(MythicType.GUARDIAN, "hardness", "Mining hardness multiplier", .75, .05, 10, .05, false);
-    n(MythicType.GUARDIAN, "mine-min", "Minimum mining seconds", .5, .1, 60, .1, false);
-    n(MythicType.GUARDIAN, "mine-max", "Maximum mining seconds", 4, .1, 60, .5, false);
+    n(MythicType.GUARDIAN, "hardness", "Mining hardness multiplier", .1, .05, 10, .05, false);
+    n(MythicType.GUARDIAN, "mine-min", "Minimum mining seconds", .1, .1, 60, .1, false);
+    n(MythicType.GUARDIAN, "mine-max", "Maximum mining seconds", 2, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     n(MythicType.GUARDIAN, "hit-padding", "Beam hitbox padding", .6, 0, 3, .1, false);
     n(MythicType.GUARDIAN, "impact-radius", "Block impact splash radius", 1.5, 0, 8, .25, false);
@@ -71,12 +71,12 @@ public final class Settings {
     n(MythicType.GUARDIAN, "impact-particles", "Splash particles per burst", 48, 0, 200, 8, true);
     n(MythicType.GUARDIAN, "geyser-range", "Geyser range", 64, 1, 128, 1, false);
     n(MythicType.GUARDIAN, "geyser-cooldown", "Geyser cooldown seconds", 30, 0, 600, 5, false);
-    n(MythicType.GUARDIAN, "geyser-damage", "Geyser base damage", 20, 0, 100, 1, false);
+    n(MythicType.GUARDIAN, "geyser-damage", "Geyser base damage", 30, 0, 100, 1, false);
     n(
         MythicType.GUARDIAN,
         "geyser-pressure-damage",
         "Damage per geyser pressure",
-        10,
+        5,
         0,
         100,
         1,
@@ -84,7 +84,7 @@ public final class Settings {
     n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
     n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
     n(MythicType.SCULK, "charge", "Full charge seconds", 5, .1, 60, .5, false);
-    n(MythicType.SCULK, "cooldown", "Cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.SCULK, "cooldown", "Cooldown seconds", 5, 0, 600, 5, false);
     n(MythicType.SCULK, "base-damage", "Blast base damage (HP)", 0, 0, 1000, 1, false);
     n(MythicType.SCULK, "damage-per-level", "Blast damage per level (HP)", 2, 0, 100, .5, false);
     for (String k : List.of("radius", "knockback")) {
@@ -156,12 +156,12 @@ public final class Settings {
         1,
         false);
     n(MythicType.REND, "charge", "Blink charge seconds", 0.5, 0.05, 60, 0.05, false);
-    n(MythicType.REND, "distance", "Blink distance", 6, 0.25, 32, 0.25, false);
+    n(MythicType.REND, "distance", "Blink distance", 8, 0.25, 32, 0.25, false);
     n(MythicType.REND, "boost", "Blink boost", 1.6, 0, 4, 0.1, false);
-    n(MythicType.REND, "damage", "Blink true damage (HP)", 2, 0, 100, .5, false);
+    n(MythicType.REND, "damage", "Blink true damage (HP)", 6, 0, 100, .5, false);
     n(MythicType.REND, "blindness", "Blink blindness seconds", 3, 0, 60, .5, false);
     n(MythicType.REND, "cap", "Maximum blink charges", 3, 1, 10, 1, true);
-    n(MythicType.REND, "recharge", "Sequential blink recharge seconds", 20, 1, 600, 1, false);
+    n(MythicType.REND, "recharge", "Sequential blink recharge seconds", 30, 1, 600, 1, false);
     n(MythicType.REND, "range", "Portal targeting range", 32, 1, 128, 1, false);
     n(
         MythicType.REND,
@@ -177,7 +177,7 @@ public final class Settings {
     n(MythicType.REND, "resistance", "Pocket resistance level", 2, 0, 10, 1, true);
     n(MythicType.REND, "regeneration", "Pocket regeneration level", 2, 0, 10, 1, true);
     n(MythicType.REND, "linger", "Exit boon linger seconds", 5, 0, 120, 1, false);
-    n(MythicType.REND, "border-radius", "Pocket border radius", 500, 32, 10000, 32, true);
+    n(MythicType.REND, "border-radius", "Pocket border radius", 32, 32, 10000, 32, true);
     n(MythicType.TOTEM, "cap", "Maximum charges", 3, 1, 3, 1, true);
     n(MythicType.TOTEM, "recharge", "Charges per overworld dawn", 1, 1, 3, 1, true);
     n(MythicType.TOTEM, "healing", "Full healing seconds", 3, .1, 60, .5, false);
@@ -201,7 +201,7 @@ public final class Settings {
     n(MythicType.BLAZING, "infection-hearts", "Hearts per infected player", 1, 0, 10, .5, false);
     n(MythicType.BLAZING, "armor", "Additional armor chance", .65, 0, 1, .05, false);
     n(MythicType.BLAZING, "damage", "Skull direct damage", 25, 0, 100, 1, false);
-    n(MythicType.BLAZING, "cooldown", "Skull cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.BLAZING, "cooldown", "Skull cooldown seconds", 15, 0, 600, 5, false);
     n(MythicType.BLAZING, "summon-cooldown", "Summon cooldown seconds", 300, 0, 3600, 30, false);
     n(MythicType.BLAZING, "count", "Undead summon count", 8, 1, 32, 1, true);
     n(MythicType.BLAZING, "summon-time", "Undead lifetime seconds", 120, 1, 600, 10, false);
@@ -210,7 +210,15 @@ public final class Settings {
     n(MythicType.BLAZING, "terrain", "Skulls damage terrain", 1, 0, 1, 1, true);
     n(MythicType.BLAZING, "cursing", "Spread child curses", 1, 0, 1, 1, true);
     for (var t : List.of(MythicType.BLAZING, MythicType.WITHERED)) {
-      n(t, "base-bonus", "Base attack damage bonus", 3.5, 0, 30, .5, false);
+      n(
+          t,
+          "base-bonus",
+          "Base attack damage bonus",
+          t == MythicType.BLAZING ? 4.5 : 3.5,
+          0,
+          30,
+          .5,
+          false);
       n(t, "sunburn", "Daylight burning", 1, 0, 1, 1, true);
       n(t, "smite", "Smite vulnerability", 1, 0, 1, 1, true);
       n(t, "potions", "Undead potion properties", 1, 0, 1, 1, true);
@@ -244,12 +252,17 @@ public final class Settings {
     yaml.set("blazing.skulls", null);
     yaml.set("blazing.skulls-max", null);
     if (yaml.getInt("revision", 1) < 5) {
-      if (yaml.getDouble("guardian.pulse", .5) == .5) yaml.set("guardian.pulse", 1.0 / 3);
+      if (yaml.getDouble("guardian.pulse", .5) == .5) yaml.set("guardian.pulse", .25);
       yaml.set("revision", 5);
     }
     if (yaml.getInt("revision", 1) < 6) {
       if (yaml.getDouble("rend.portal-charge", 2) == 2) yaml.set("rend.portal-charge", 10);
       yaml.set("revision", 6);
+    }
+    if (yaml.getInt("revision", 1) < 7) {
+      if (yaml.getDouble("guardian.pulse", .25) == 1.0 / 3) yaml.set("guardian.pulse", .25);
+      if (yaml.getDouble("rend.border-radius", 500) == 500) yaml.set("rend.border-radius", 32);
+      yaml.set("revision", 7);
     }
     yaml.set("sculk.damage-min", null);
     yaml.set("sculk.damage-max", null);
