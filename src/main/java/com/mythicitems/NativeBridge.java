@@ -19,6 +19,10 @@ interface NativeBridge {
     }
   }
 
+  default void summonTarget(org.bukkit.entity.Mob mob, org.bukkit.entity.LivingEntity target) {
+    mob.setTarget(target);
+  }
+
   default void preparePortalLaunch(Player player) {}
 
   default boolean portalLaunchReady(Player player) {

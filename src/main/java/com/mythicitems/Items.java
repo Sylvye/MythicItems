@@ -133,7 +133,8 @@ public final class Items {
         || t == MythicType.GUARDIAN
         || t == MythicType.SCULK
         || t == MythicType.DIAL
-        || t == MythicType.BLAZING)
+        || t == MythicType.BLAZING
+        || t == MythicType.TOTEM)
       stack.setData(
           DataComponentTypes.CONSUMABLE,
           Consumable.consumable()
@@ -149,8 +150,8 @@ public final class Items {
     var a = state(stack);
     if (a == null) return;
     var made = make(a);
-    if (a.type == MythicType.REND) {
-      stack.setType(Material.PAPER);
+    if (a.type == MythicType.REND || a.type == MythicType.TOTEM) {
+      if (a.type == MythicType.REND) stack.setType(Material.PAPER);
       stack.setData(DataComponentTypes.CONSUMABLE, made.getData(DataComponentTypes.CONSUMABLE));
     }
     stack.setItemMeta(made.getItemMeta());
@@ -232,8 +233,7 @@ public final class Items {
             "Carry in inventory",
             "Creakings ignore you; gain",
             "resistance while in pale gardens.");
-        ability(
-            lore, "Stalk", "Look at a player's back", "Move faster when moving towards them.");
+        ability(lore, "Stalk", "Look at a player's back", "Move faster when moving towards them.");
         ability(
             lore,
             "Bleak Reckoning",
@@ -275,7 +275,7 @@ public final class Items {
         ability(
             lore,
             "Vexing Revival",
-            "Fatal hit; hold either hand",
+            "Fatal hit while held in hand",
             "Heal to full; gain bonus hearts,",
             "and strong Strength & Speed.");
         detail(lore, "Cost: 1 charge");
@@ -285,6 +285,13 @@ public final class Items {
                 + f(t, "recharge")
                 + (settings.integer(t, "recharge") == 1 ? " charge" : " charges")
                 + " each dawn.");
+        ability(
+            lore,
+            "Evoker's Wrath",
+            "Hold Right Click",
+            "Charge " + f(t, "charge") + "s; summon fangs for " + f(t, "duration") + "s.",
+            "Slowness " + f(t, "slow-level") + " for " + f(t, "slow-time") + "s on hit.");
+        detail(lore, "Radius: " + f(t, "radius") + " blocks · Cooldown: " + f(t, "cooldown") + "s");
       }
       case BLAZING, WITHERED -> {
         ability(
@@ -302,10 +309,7 @@ public final class Items {
               "Kills spread the curse and add hearts.",
               "Nighttime attacks inflict Wither.");
           ability(
-                  lore,
-                  "Withering Touch",
-                  "Attack during night",
-                  "Nighttime attacks inflict Wither.");
+              lore, "Withering Touch", "Attack during night", "Nighttime attacks inflict Wither.");
         }
         ability(
             lore,

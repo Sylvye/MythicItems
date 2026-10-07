@@ -45,6 +45,28 @@ import org.bukkit.entity.Player;
 @SuppressWarnings({"unchecked", "rawtypes"})
 final class NativePaper implements NativeBridge {
   @Override
+  public void summonTarget(org.bukkit.entity.Mob mob, org.bukkit.entity.LivingEntity target) {
+    if (!(mob instanceof Creaking creaking)) {
+      mob.setTarget(target);
+      return;
+    }
+    var event =
+        new org.bukkit.event.entity.EntityTargetLivingEntityEvent(
+            mob, target, org.bukkit.event.entity.EntityTargetEvent.TargetReason.CUSTOM);
+    org.bukkit.Bukkit.getPluginManager().callEvent(event);
+    if (event.isCancelled()) return;
+    var brain = ((CraftCreaking) creaking).getHandle().getBrain();
+    if (event.getTarget() == null) {
+      brain.eraseMemory(MemoryModuleType.ATTACK_TARGET);
+      brain.eraseMemory(MemoryModuleType.WALK_TARGET);
+    } else {
+      brain.setMemory(
+          MemoryModuleType.ATTACK_TARGET,
+          ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getTarget()).getHandle());
+    }
+  }
+
+  @Override
   public void guardianDamage(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
     var attacker = ((CraftPlayer) owner).getHandle();
     var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();

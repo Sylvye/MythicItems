@@ -13,7 +13,7 @@ public enum MythicType {
       Material.HEART_OF_THE_SEA),
   SCULK(
       "sculk",
-      "Heart of the Sculk",
+      "Sculk-Encrusted Jewel",
       0x19bdb4,
       Material.SCULK_CATALYST,
       Material.ECHO_SHARD,

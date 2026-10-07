@@ -116,6 +116,11 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS pockets");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("wrath")) {
+                  wrathChecks();
+                  sender.sendMessage("NATIVE PASS wrath");
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("selftest")) {
                   selftest(sender);
                   return true;
@@ -2483,6 +2488,133 @@ public final class NativeChecks extends JavaPlugin {
               "NATIVE PASS pockets: white world, entity transit, origin, cooldown, return, boons,"
                   + " closure, blink");
     } finally {
+      clearFakes();
+    }
+  }
+
+  private void wrathChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "requires empty isolated server");
+    World world = getServer().getWorlds().getFirst();
+    for (int x = -20; x <= 20; x++)
+      for (int z = -20; z <= 20; z++) {
+        world.loadChunk(x >> 4, z >> 4);
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y <= 105; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    Object abilities = field(mythics, "abilities");
+    Object wrath = field(abilities, "wrath");
+    Cow cow = null;
+    try {
+      purge(MythicType.TOTEM);
+      Player player = fake("WrathCaster", world, .5, 99, .5).getBukkitEntity();
+      grant(player, MythicType.TOTEM);
+      begin(player, false);
+      for (int n = 0; n < 59; n++) call(abilities, "tick", new Class[] {});
+      require(((Map) field(wrath, "casts")).isEmpty(), "early activation");
+      call(abilities, "tick", new Class[] {});
+      require(((Map) field(wrath, "casts")).size() == 1, "missing activation");
+      var artifact =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "held", new Class[] {Player.class}, player);
+      require(artifact.charges == 3 && artifact.cooldowns.containsKey("active"), "cost/cooldown");
+      for (int n = 0; n < 200; n++) call(wrath, "tick", new Class[] {});
+      var fangs =
+          world.getEntitiesByClass(EvokerFangs.class).stream()
+              .filter(
+                  f ->
+                      f.getPersistentDataContainer()
+                          .has(new NamespacedKey("mythicitems", "wrath_fang")))
+              .toList();
+      require(fangs.size() == 40, "fang rate/duration: " + fangs.size());
+      for (var fang : fangs) {
+        require(fang.getLocation().distanceSquared(player.getLocation()) <= 64.001, "fang radius");
+        require(fang.getLocation().getY() == 99, "fang ground");
+        require(fang.getOwner().equals(player), "fang owner");
+      }
+      var fang = fangs.getFirst();
+      cow = world.spawn(fang.getLocation(), Cow.class);
+      var handle = ((org.bukkit.craftbukkit.entity.CraftEvokerFangs) fang).getHandle();
+      for (int n = 0; n < 10; n++) handle.tick();
+      require(cow.getHealth() < 20, "native fang damage");
+      var slow = cow.getPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
+      require(
+          slow != null && slow.getAmplifier() == 3 && slow.getDuration() == 60, "native fang slow");
+      call(wrath, "tick", new Class[] {});
+      require(((Map) field(wrath, "casts")).isEmpty(), "duration cleanup");
+      purge(MythicType.TOTEM);
+      purge(MythicType.DIAL);
+      grant(player, MythicType.DIAL);
+      Object summons = field(abilities, "summons");
+      world.setTime(18000);
+      call(
+          summons,
+          "spawn",
+          new Class[] {Player.class, boolean.class, int.class, double.class},
+          player,
+          true,
+          8,
+          0d);
+      var creakings =
+          world.getEntitiesByClass(Creaking.class).stream()
+              .filter(
+                  c ->
+                      c.getPersistentDataContainer()
+                          .has(new NamespacedKey("mythicitems", "summoner")))
+              .toList();
+      require(creakings.size() == 8, "creaking count");
+      for (var c : creakings) {
+        require(
+            c.getLocation().distanceSquared(player.getLocation()) >= 81 - .001, "owner separation");
+        for (var other : creakings)
+          if (c != other)
+            require(c.getLocation().distanceSquared(other.getLocation()) >= 9, "ally separation");
+      }
+      Location before = creakings.getFirst().getLocation();
+      call(summons, "tick", new Class[] {});
+      require(creakings.getFirst().getLocation().equals(before), "formation teleported creaking");
+      var constructor = summons.getClass().getDeclaredConstructor(MythicItemsPlugin.class);
+      constructor.setAccessible(true);
+      Object adopted = constructor.newInstance(mythics);
+      Set<Double> angles = new HashSet<>();
+      for (var c : creakings) {
+        double angle = (double) call(summons, "formationAngle", new Class[] {Mob.class}, c);
+        angles.add(angle);
+        require(
+            angle == (double) call(adopted, "formationAngle", new Class[] {Mob.class}, c),
+            "reload changed formation slot");
+      }
+      require(angles.size() == 8, "duplicate formation slots");
+      creakings.getFirst().remove();
+      angles.clear();
+      for (var c : creakings)
+        if (c.isValid())
+          angles.add((double) call(summons, "formationAngle", new Class[] {Mob.class}, c));
+      require(angles.size() == 7, "removal did not rebuild slots");
+      Player victim = fake("FormationVictim", world, 15, 99, 0).getBukkitEntity();
+      require(
+          (boolean)
+              call(
+                  abilities,
+                  "eligible",
+                  new Class[] {Player.class, LivingEntity.class},
+                  player,
+                  victim),
+          "combat target eligible, pvp=" + world.getPVP());
+      call(summons, "assist", new Class[] {Player.class, LivingEntity.class}, player, victim);
+      call(summons, "tick", new Class[] {});
+      require(
+          creakings.stream().filter(Entity::isValid).filter(c -> c.getTarget() != null).count()
+              == 1,
+          "combat formation permits one melee approach, targets="
+              + creakings.stream()
+                  .filter(Entity::isValid)
+                  .filter(c -> c.getTarget() != null)
+                  .count());
+      getLogger().info("NATIVE PASS wrath-charge-rate-ground-damage-slow-and-creaking-spacing");
+    } finally {
+      if (cow != null) cow.remove();
+      purge(MythicType.TOTEM);
+      purge(MythicType.DIAL);
       clearFakes();
     }
   }

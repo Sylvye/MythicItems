@@ -11,6 +11,7 @@ final class Summons {
       CREATED = new NamespacedKey("mythicitems", "summon_created"),
       DAWN = new NamespacedKey("mythicitems", "dawn");
   private final MythicItemsPlugin plugin;
+  private long formationTick;
   private final Map<UUID, Mob> mobs = new HashMap<>();
   private final Map<UUID, UUID> targets = new HashMap<>();
   private final Map<UUID, UUID> undeadTargets = new HashMap<>();
@@ -59,10 +60,7 @@ final class Summons {
     };
     for (int i = 0; i < count; i++) {
       double angle = 2 * Math.PI * i / count;
-      double radius =
-          creakings
-              ? plugin.settings.value(MythicType.DIAL, "formation") * (i % 2 == 0 ? 1 : .75)
-              : 4;
+      double radius = creakings ? formationRadius(count) : 4;
       Location l = p.getLocation().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
       if (!l.getWorld().isChunkLoaded(l.getBlockX() >> 4, l.getBlockZ() >> 4)) continue;
       for (int dy = 0; dy < 4 && !l.getBlock().isPassable(); dy++) l.add(0, 1, 0);
@@ -109,6 +107,7 @@ final class Summons {
   }
 
   void tick() {
+    formationTick++;
     for (var iterator = mobs.values().iterator(); iterator.hasNext(); ) {
       Mob mob = iterator.next();
       if (!mob.isValid()) {
@@ -130,7 +129,7 @@ final class Summons {
       }
       Player player = plugin.getServer().getPlayer(owner(mob));
       if (player == null || player.isDead() || player.getWorld() != mob.getWorld()) {
-        mob.setTarget(null);
+        plugin.nativeBridge.summonTarget(mob, null);
         continue;
       }
       var selected = mob instanceof Creaking ? targets : undeadTargets;
@@ -146,20 +145,30 @@ final class Summons {
                   && canAttack(mob, player, living)
               ? living
               : null;
+      if (mob instanceof Creaking && separate(mob, player)) {
+        plugin.nativeBridge.summonTarget(mob, null);
+        continue;
+      }
       if (target != null) {
-        mob.setTarget(target);
         if (mob instanceof Creaking c && target instanceof Player victim && !c.isActive())
           c.activate(victim);
-        if (mob instanceof Creaking
-            && mob.getLocation().distanceSquared(target.getLocation()) > 16) {
+        plugin.nativeBridge.summonTarget(
+            mob, mob instanceof Creaking && !meleeSlot(mob) ? null : target);
+        if (mob instanceof Creaking && !meleeSlot(mob)) {
           double angle = formationAngle(mob);
           mob.getPathfinder()
-              .moveTo(target.getLocation().add(Math.cos(angle) * 3, 0, Math.sin(angle) * 3), 1.2);
+              .moveTo(
+                  target
+                      .getLocation()
+                      .add(
+                          Math.cos(angle) * approachRadius(mob),
+                          0,
+                          Math.sin(angle) * approachRadius(mob)),
+                  1.2);
         } else mob.getPathfinder().moveTo(target, 1.2);
       } else {
-        mob.setTarget(null);
-        double radius =
-            mob instanceof Creaking ? plugin.settings.value(MythicType.DIAL, "formation") : 3;
+        plugin.nativeBridge.summonTarget(mob, null);
+        double radius = mob instanceof Creaking ? formationRadius(group(mob).size()) : 3;
         double angle = formationAngle(mob);
         Location position =
             player.getLocation().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
@@ -169,8 +178,68 @@ final class Summons {
     }
   }
 
-  private static double formationAngle(Mob mob) {
-    return (mob.getUniqueId().getLeastSignificantBits() & 0xffffL) / 65536.0 * Math.PI * 2;
+  private List<Mob> group(Mob mob) {
+    return mobs.values().stream()
+        .filter(
+            other ->
+                other.isValid()
+                    && other instanceof Creaking
+                    && other.getWorld().equals(mob.getWorld())
+                    && Objects.equals(owner(other), owner(mob)))
+        .sorted(Comparator.comparing(Entity::getUniqueId))
+        .toList();
+  }
+
+  private double formationRadius(int count) {
+    double separation = plugin.settings.value(MythicType.DIAL, "separation");
+    return Math.max(
+        plugin.settings.value(MythicType.DIAL, "formation"),
+        count < 2 ? separation : separation / (2 * Math.sin(Math.PI / count)));
+  }
+
+  private double formationAngle(Mob mob) {
+    if (!(mob instanceof Creaking))
+      return (mob.getUniqueId().getLeastSignificantBits() & 0xffffL) / 65536.0 * Math.PI * 2;
+    List<Mob> group = group(mob);
+    return Math.PI * 2 * Math.max(0, group.indexOf(mob)) / Math.max(1, group.size());
+  }
+
+  private boolean meleeSlot(Mob mob) {
+    List<Mob> group = group(mob);
+    return group.indexOf(mob) == (formationTick / 4) % Math.max(1, group.size());
+  }
+
+  private double approachRadius(Mob mob) {
+    int count = group(mob).size();
+    return Math.max(
+        3,
+        count < 2
+            ? 3
+            : plugin.settings.value(MythicType.DIAL, "separation")
+                / (2 * Math.sin(Math.PI / count)));
+  }
+
+  private boolean separate(Mob mob, Player player) {
+    double minimum = plugin.settings.value(MythicType.DIAL, "separation");
+    org.bukkit.util.Vector push = new org.bukkit.util.Vector();
+    List<Entity> neighbors = new ArrayList<>(group(mob));
+    neighbors.add(player);
+    for (Entity other : neighbors) {
+      if (other.equals(mob)) continue;
+      var delta = mob.getLocation().toVector().subtract(other.getLocation().toVector()).setY(0);
+      double distance = delta.length();
+      if (distance >= minimum) continue;
+      if (distance < .001) {
+        double angle = formationAngle(mob);
+        delta = new org.bukkit.util.Vector(Math.cos(angle), 0, Math.sin(angle));
+      } else delta.normalize();
+      push.add(delta.multiply(minimum - distance + .5));
+    }
+    if (push.lengthSquared() < .01) return false;
+    Location destination = EvokerWrath.ground(mob.getLocation().add(push));
+    if (destination == null) return false;
+    mob.getPathfinder().moveTo(destination, 1.2);
+    return true;
   }
 
   private void equip(Mob mob, Player owner) {

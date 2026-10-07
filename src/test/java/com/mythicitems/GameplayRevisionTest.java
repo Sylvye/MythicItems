@@ -308,7 +308,7 @@ class GameplayRevisionTest {
     assertTrue(
         sculk.lore().stream()
             .anyMatch(l -> l.decoration(TextDecoration.OBFUSCATED) == TextDecoration.State.TRUE));
-    assertFalse(sculk.lore().toString().contains("Blast"));
+    assertFalse(sculk.lore().toString().contains("Sonorous Detonation"));
     var click =
         new InventoryClickEvent(
             fixture.player.getOpenInventory(),
@@ -331,10 +331,10 @@ class GameplayRevisionTest {
         Items.type(fixture.player.getOpenInventory().getTopInventory().getItem(16)));
     assertNotNull(fixture.player.getOpenInventory().getTopInventory().getItem(22));
     assertTrue(
-        plugin.items.preview(MythicType.SCULK, fixture.player).lore().toString().contains("Blast"));
+        plugin.items.preview(MythicType.SCULK, fixture.player).lore().toString().contains("Sonorous Detonation"));
     fixture.player.setOp(false);
     assertTrue(
-        plugin.items.make(fixture.grant(MythicType.SCULK)).lore().toString().contains("Blast"));
+        plugin.items.make(fixture.grant(MythicType.SCULK)).lore().toString().contains("Sonorous Detonation"));
   }
 
   @Test
@@ -362,10 +362,10 @@ class GameplayRevisionTest {
     assertTrue(
         preview.lore().stream()
             .anyMatch(l -> l.decoration(TextDecoration.OBFUSCATED) == TextDecoration.State.TRUE));
-    assertTrue(owner.preview().lore().toString().contains("Blast"));
+    assertTrue(owner.preview().lore().toString().contains("Sonorous Detonation"));
     assertTrue(
-        plugin.crafts.registry().byId("mythic_sculk").result().lore().toString().contains("Blast"));
-    assertTrue(owner.create(fixture.player).lore().toString().contains("Blast"));
+        plugin.crafts.registry().byId("mythic_sculk").result().lore().toString().contains("Sonorous Detonation"));
+    assertTrue(owner.create(fixture.player).lore().toString().contains("Sonorous Detonation"));
     plugin.crafts.openRecipe(fixture.player, "mythic_sculk");
     var result =
         Arrays.stream(fixture.player.getOpenInventory().getTopInventory().getContents())
@@ -373,7 +373,7 @@ class GameplayRevisionTest {
             .filter(i -> Items.type(i) == MythicType.SCULK)
             .findFirst()
             .orElseThrow();
-    assertFalse(result.lore().toString().contains("Blast"));
+    assertFalse(result.lore().toString().contains("Sonorous Detonation"));
   }
 
   @Test

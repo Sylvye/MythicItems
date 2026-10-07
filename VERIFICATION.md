@@ -2,6 +2,14 @@
 
 Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
 
+## Item gameplay updates — 2026-10-07
+
+Java 25 / Paper 26.2 build 129: `:test` passed 328 tests with zero failures, errors, or skips; `:jar :nativeChecksJar` built successfully. Added coverage checks Hexed Totem charge completion, cooldown without revival costs, marked-fang Slowness IV for 60 ticks, cancelled/unrelated hits, caster/summon/PvP protection, item-switch persistence, disable cleanup, and item refresh/identity. Two old lore fixtures now assert the existing Sonorous Detonation title.
+
+`nativechecks wrath` passed on the isolated loopback server: native hold-use activates after 60 ticks; 40 fangs spawn over 200 ticks on valid ground within eight blocks; actual native fang damage applies the slow and retains caster ownership. Formation checks verify owner/ally spacing, distinct stable slots after re-adoption, rebuilding after removal, no formation teleport, and one melee target while other summons maintain approach slots. Creaking brain targets are updated through the native adapter because ordinary Bukkit targeting does not replace their attack memory. Final fangs may complete their natural strike after the spawning window; lifecycle cleanup removes them. No graphical-client verification was performed.
+
+Log: `test-server/item-gameplay-native-check.log`. The isolated server stopped cleanly.
+
 ## Blink collision and recovery countdowns — 2026-10-07
 
 `bash gradlew :test` passed all 322 tests with zero failures, errors, or skips. The plugin JAR and native-check JAR build successfully. Coverage includes continuous diagonal collision checks, thin and partial shapes, world height/border limits, two-minute capacity recovery for both hearts, saved progress from the previous interval, recovery bar lifecycle, and inventory/hand totem countdowns across paused time, sleep, dimension changes, and clock rollback. Stored totems cannot revive; the older charge-lore fixture now verifies offhand revival.

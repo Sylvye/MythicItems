@@ -32,6 +32,7 @@ public final class Abilities implements Listener {
   final CreakingDrain creakingDrain;
   final SculkParticles sculkParticles;
   final Geysers geysers;
+  final EvokerWrath wrath;
   private long tick;
   private final Map<UUID, Charge> charges = new HashMap<>();
   private final Map<UUID, BossBar> bars = new HashMap<>();
@@ -82,6 +83,7 @@ public final class Abilities implements Listener {
   Abilities(MythicItemsPlugin p) {
     plugin = p;
     settings = p.settings;
+    wrath = new EvokerWrath(p);
     terrain = new Terrain(p);
     summons = new Summons(p);
     creakingDrain = new CreakingDrain(settings, System::currentTimeMillis);
@@ -148,7 +150,7 @@ public final class Abilities implements Listener {
     Player p = e.getPlayer();
     var a = plugin.items.state(e.getItem());
     // Passive hearts must never suppress the player's ordinary interaction.
-    if (a == null || a.type == MythicType.WITHERED || a.type == MythicType.TOTEM) return;
+    if (a == null || a.type == MythicType.WITHERED) return;
     if (!settings.active(a.type) || !p.hasPermission("mythicitems.use")) return;
     if (a.type == MythicType.DIAL && !p.isSneaking()) return;
     e.setUseInteractedBlock(Event.Result.DENY);
@@ -402,10 +404,15 @@ public final class Abilities implements Listener {
 
   private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
     if (c.activated) return;
+    if (c.type == MythicType.TOTEM && c.work < chargeSeconds(c) * 20) return;
     if (c.type == MythicType.BLAZING && !c.summoning && c.work < chargeSeconds(c) * 20) return;
     if (c.type == MythicType.REND) {
       c.activated = true;
       plugin.pockets.activate(p, a.id, c.rend);
+    } else if (c.type == MythicType.TOTEM) {
+      c.activated = true;
+      cooldown(a, "active", v(a.type, "cooldown"));
+      wrath.start(p);
     } else if (c.type == MythicType.DIAL) {
       if (!dialReady(p, a)) return;
       long night = p.getWorld().getFullTime() / 24000;
@@ -516,7 +523,13 @@ public final class Abilities implements Listener {
             .5,
             0,
             new Particle.DustOptions(Color.fromRGB(c.type.color.value()), 1));
-      else if (c.type == MythicType.DIAL) dialParticles(p, false);
+      else if (c.type == MythicType.TOTEM) {
+        for (int i = 0; i < 8; i++) {
+          double angle = tick * .15 + i * Math.PI / 4;
+          world.spawnParticle(
+              Particle.WITCH, at.clone().add(Math.cos(angle), 0, Math.sin(angle)), 1, 0, 0, 0, 0);
+        }
+      } else if (c.type == MythicType.DIAL) dialParticles(p, false);
       else if (c.type == MythicType.REND && !c.rend.sneak()) {
         for (int i = 0; i < 8; i++) {
           double angle = tick * .15 + Math.PI * 2 * i / 8;
@@ -534,6 +547,7 @@ public final class Abilities implements Listener {
       sculkParticles.charge(p.getLocation(), sculkRadius(c, artifact));
     String sound =
         switch (c.type) {
+          case TOTEM -> "minecraft:entity.evoker.prepare_attack";
           case SCULK -> "minecraft:block.sculk_sensor.clicking";
           case DIAL -> "minecraft:block.beacon.power_select";
           case REND -> "minecraft:block.amethyst_block.chime";
@@ -544,7 +558,13 @@ public final class Abilities implements Listener {
         };
     if (sound != null && tick - c.lastChargeSound >= 20) {
       c.lastChargeSound = tick;
-      world.playSound(at, sound, .5f, .8f);
+      world.playSound(
+          at,
+          sound,
+          .5f,
+          c.type == MythicType.TOTEM
+              ? (float) (.6 + Math.min(1, c.work / (chargeSeconds(c) * 20)) * .8)
+              : .8f);
     }
   }
 
@@ -649,6 +669,7 @@ public final class Abilities implements Listener {
 
   void tick() {
     tick++;
+    wrath.tick();
     creakingDrain.tick();
     sculkParticles.tick();
     terrain.tick();
@@ -709,7 +730,9 @@ public final class Abilities implements Listener {
                                   : "Rend blink charge"
                               : c.type == MythicType.DIAL
                                   ? "Awakening creakings"
-                                  : c.summoning ? "Raising undead" : "Wither skull charge";
+                                  : c.type == MythicType.TOTEM
+                                      ? "Evoker’s Wrath"
+                                      : c.summoning ? "Raising undead" : "Wither skull charge";
                   bar(
                       p,
                       title,
@@ -1189,6 +1212,7 @@ public final class Abilities implements Listener {
     if (e.isCancelled()) return;
     Player source = attacker(e);
     if (source != null && e.getEntity() instanceof LivingEntity target && e.getFinalDamage() > 0) {
+      wrath.slow(e, target);
       credit.put(target.getUniqueId(), source.getUniqueId());
       creditTime.put(target.getUniqueId(), tick);
       summons.assist(source, target);
@@ -1375,6 +1399,7 @@ public final class Abilities implements Listener {
 
   @EventHandler(priority = EventPriority.HIGH)
   public void death(PlayerDeathEvent e) {
+    wrath.stop(e.getEntity().getUniqueId());
     Player victim = e.getEntity();
     creakingDrain.restore(victim);
     cancelCharge(victim);
@@ -1467,6 +1492,7 @@ public final class Abilities implements Listener {
 
   @EventHandler
   public void quit(PlayerQuitEvent e) {
+    wrath.stop(e.getPlayer().getUniqueId());
     Player p = e.getPlayer();
     cancelCharge(p);
     hideBar(p);
@@ -1529,6 +1555,7 @@ public final class Abilities implements Listener {
   }
 
   void purge(MythicType type) {
+    if (type == MythicType.TOTEM) wrath.clear();
     if (type == MythicType.SCULK) sculkParticles.clear();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       Charge c = charges.get(p.getUniqueId());
@@ -1547,6 +1574,11 @@ public final class Abilities implements Listener {
         for (WitherSkull skull : w.getEntitiesByClass(WitherSkull.class))
           if (skull.getPersistentDataContainer().has(SKULL)) skull.remove();
     }
+  }
+
+  @EventHandler
+  public void wrathWorldChange(PlayerChangedWorldEvent e) {
+    wrath.stop(e.getPlayer().getUniqueId());
   }
 
   private void hideCooldowns(Player p) {
@@ -1703,6 +1735,7 @@ public final class Abilities implements Listener {
   }
 
   void shutdown() {
+    wrath.clear();
     sculkParticles.clear();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       cancelCharge(p);

@@ -47,7 +47,8 @@ public final class Settings {
       if (t == MythicType.SCULK
           || t == MythicType.DIAL
           || t == MythicType.BLAZING
-          || t == MythicType.REND)
+          || t == MythicType.REND
+          || t == MythicType.TOTEM)
         add(t, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     }
     n(MythicType.GUARDIAN, "strength", "Water strength level", 3, 0, 10, 1, true);
@@ -141,6 +142,7 @@ public final class Settings {
     n(MythicType.DIAL, "tree-density", "Tree attempts per 256 blocks", 16, 0, 64, 1, true);
     n(MythicType.DIAL, "conversion", "Garden conversion enabled", 1, 0, 1, 1, true);
     n(MythicType.DIAL, "charge", "Summon charge seconds", 2, .1, 30, .1, false);
+    n(MythicType.DIAL, "separation", "Minimum summon separation", 3, 1, 12, .5, false);
     n(MythicType.DIAL, "formation", "Summon formation radius", 9, 3, 24, 1, false);
     n(MythicType.DIAL, "summon-particles", "Summon announcement particles", 120, 0, 600, 20, true);
     n(MythicType.DIAL, "summon-volume", "Summon announcement volume", 1, 0, 4, .1, false);
@@ -178,6 +180,13 @@ public final class Settings {
     n(MythicType.REND, "regeneration", "Pocket regeneration level", 2, 0, 10, 1, true);
     n(MythicType.REND, "linger", "Exit boon linger seconds", 5, 0, 120, 1, false);
     n(MythicType.REND, "border-radius", "Pocket border radius", 32, 32, 10000, 32, true);
+    n(MythicType.TOTEM, "charge", "Fang charge seconds", 3, 0.1, 30, 0.1, false);
+    n(MythicType.TOTEM, "duration", "Fang casting seconds", 10, 1, 60, 1, false);
+    n(MythicType.TOTEM, "radius", "Fang radius", 8, 1, 32, 1, false);
+    n(MythicType.TOTEM, "fang-rate", "Fangs per second", 4, 1, 40, 1, true);
+    n(MythicType.TOTEM, "cooldown", "Fang cooldown seconds", 60, 0, 600, 5, false);
+    n(MythicType.TOTEM, "slow-level", "Fang slowness level", 4, 1, 10, 1, true);
+    n(MythicType.TOTEM, "slow-time", "Fang slowness seconds", 3, 0.1, 30, 0.1, false);
     n(MythicType.TOTEM, "cap", "Maximum charges", 3, 1, 3, 1, true);
     n(MythicType.TOTEM, "recharge", "Charges per overworld dawn", 1, 1, 3, 1, true);
     n(MythicType.TOTEM, "healing", "Full healing seconds", 3, .1, 60, .5, false);
