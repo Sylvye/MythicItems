@@ -2,6 +2,14 @@
 
 Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
 
+## Heart curse revival — 2026-10-07
+
+Java 25 and Paper 26.2 build 129 verification passed. `bash gradlew :clean :test :jar :nativeChecksJar` passed after removing stale duplicate generated classes; the final `bash gradlew :test` run passed with 291 tests, zero failures, and zero skips.
+
+Fifteen heart regression cases cover both heart types, repeated revival and exhaustion, cancelled/nonlethal damage, duplicate processing, totems in both hands, action-bar cadence, crafting sounds, exact recovery timing without healing, partial progress across revival, offline/dead pauses, saved deficit/progress, infection bonus changes, respawn restoration, foreign health modifiers, burst eligibility, and Smite/Weakness curing only after exhaustion. State-store coverage also verifies older saves default to no deficit and saved loss/progress survives reload.
+
+`nativechecks hearts` passed actual lethal-damage and respawn checks for both curses: intact held totems; full healing at the reduced maximum; Resistance II for 100 ticks; soul, soul-fire-flame and explosion-emitter packets; Wither skeleton death sound without vanilla totem activation; 1.5 horizontal/0.4 upward burst velocity; Wither II for 600 ticks; undead exclusion; capacity-only recovery; infection bonus providing an additional revival; terminal Wither death sounds without zombie/player death duplication; and restored infection bonuses and full health after real respawn. Fake clients acknowledge world loading before receiving damage. `nativechecks selftest` also passed all existing server checks. Log: `test-server/hearts-native-check.log`.
+
 ## Automated tests
 
 `gradlew.bat build nativeChecksJar` builds all three projects and runs their regression suites.

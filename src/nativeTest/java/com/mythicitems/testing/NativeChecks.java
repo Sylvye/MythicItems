@@ -115,6 +115,10 @@ public final class NativeChecks extends JavaPlugin {
                   selftest(sender);
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("hearts")) {
+                  heartRevivalChecks();
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("guardiansplash")) {
                   guardianSplashChecks();
                   sender.sendMessage("NATIVE PASS guardiansplash");
@@ -155,6 +159,193 @@ public final class NativeChecks extends JavaPlugin {
   }
 
   private final List<net.minecraft.server.level.ServerPlayer> fakes = new ArrayList<>();
+
+  private void heartRevivalChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    world.setPVP(true);
+    for (int x = -8; x <= 8; x++)
+      for (int z = -8; z <= 8; z++) {
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y < 105; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    purge(MythicType.BLAZING);
+    Object hearts = field(mythics, "hearts");
+    Object protection = field(mythics, "protection");
+    Object bridge = field(mythics, "nativeBridge");
+    try {
+      var parentHandle = fake("HeartParent", world, .5, 99, .5);
+      var childHandle = fake("HeartChild", world, 2.5, 99, .5);
+      var observer = fake("HeartEnemy", world, 3.5, 99, .5);
+      for (var handle : List.of(parentHandle, childHandle, observer))
+        call(handle.connection, "markClientLoaded", new Class[] {});
+      Player parent = parentHandle.getBukkitEntity(), child = childHandle.getBukkitEntity();
+      Player enemy = observer.getBukkitEntity();
+      grant(parent, MythicType.BLAZING);
+      var parentHeart =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, parent);
+      call(
+          protection,
+          "curse",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          child,
+          parentHeart);
+      call(protection, "tick", new Class[] {});
+      var childHeart =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, child);
+      require(parent.getAttribute(Attribute.MAX_HEALTH).getValue() == 22, "parent infection bonus");
+      call(bridge, "tick", new Class[] {});
+      packets(observer);
+      parent.getInventory().setItemInMainHand(new ItemStack(Material.TOTEM_OF_UNDYING));
+      parent.setNoDamageTicks(0);
+      parent.damage(100);
+      require(
+          !parent.isDead() && parent.getHealth() == 18,
+          "native parent full-health revival: hp="
+              + parent.getHealth()
+              + " deficit="
+              + parentHeart.healthDeficit);
+      require(parentHeart.healthDeficit == 4, "native parent health deficit");
+      require(
+          parent.getInventory().getItemInMainHand().getAmount() == 1, "main-hand totem consumed");
+      var resistance = parent.getPotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+      require(
+          resistance != null && resistance.getAmplifier() == 1 && resistance.getDuration() == 100,
+          "native Resistance II duration");
+      require(
+          !parent.hasPotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION)
+              && !parent.hasPotionEffect(org.bukkit.potion.PotionEffectType.REGENERATION),
+          "vanilla totem effects leaked");
+      require(
+          enemy.getPotionEffect(org.bukkit.potion.PotionEffectType.WITHER).getDuration() == 600
+              && enemy.getPotionEffect(org.bukkit.potion.PotionEffectType.WITHER).getAmplifier()
+                  == 1,
+          "native burst Wither II duration");
+      require(
+          Math.abs(enemy.getVelocity().getX() - 1.5) < .001
+              && Math.abs(enemy.getVelocity().getY() - .4) < .001,
+          "native burst velocity");
+      require(
+          !child.hasPotionEffect(org.bukkit.potion.PotionEffectType.WITHER),
+          "burst harmed undead child");
+      var output = packets(observer);
+      for (var type :
+          List.of(
+              net.minecraft.core.particles.ParticleTypes.SOUL,
+              net.minecraft.core.particles.ParticleTypes.SOUL_FIRE_FLAME,
+              net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER))
+        require(
+            output.stream()
+                .anyMatch(
+                    packet ->
+                        packet
+                                instanceof
+                                net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                                    particle
+                            && particle.getParticle().getType() == type),
+            "native revival particle " + type);
+      require(
+          soundCount(output, "minecraft:entity.wither_skeleton.death") == 1,
+          "native revival sound");
+      require(soundCount(output, "minecraft:item.totem.use") == 0, "vanilla totem sound leaked");
+      require(
+          output.stream()
+              .noneMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundEntityEventPacket event
+                          && event.getEventId() == 35),
+          "vanilla totem animation leaked");
+
+      parentHeart.healthRecoveryTicks = 5999;
+      parent.setHealth(5);
+      call(hearts, "tick", new Class[] {});
+      require(
+          parent.getAttribute(Attribute.MAX_HEALTH).getValue() == 20 && parent.getHealth() == 5,
+          "native recovery heals capacity only");
+      parentHeart.healthDeficit = 16;
+      call(hearts, "tick", new Class[] {});
+      parent.setHealth(6);
+      parent.removePotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+      parent.setNoDamageTicks(0);
+      parent.damage(100);
+      require(!parent.isDead() && parent.getHealth() == 2, "infection bonus permits extra revival");
+      child.getInventory().setItemInOffHand(new ItemStack(Material.TOTEM_OF_UNDYING));
+      child.setNoDamageTicks(0);
+      child.damage(100);
+      require(
+          !child.isDead() && child.getHealth() == 16 && childHeart.healthDeficit == 4,
+          "native child revival");
+      require(child.getInventory().getItemInOffHand().getAmount() == 1, "offhand totem consumed");
+      childHeart.healthDeficit = 16;
+      call(hearts, "tick", new Class[] {});
+      packets(observer);
+      for (Player victim : List.of(parent, child)) {
+        victim.removePotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+        victim.setNoDamageTicks(0);
+        victim.damage(100);
+        require(victim.isDead(), "native exhausted curse did not die");
+      }
+      output = packets(observer);
+      require(soundCount(output, "minecraft:entity.wither.death") == 2, "exhaustion death sounds");
+      require(
+          soundCount(output, "minecraft:entity.zombie.death") == 0
+              && soundCount(output, "minecraft:entity.player.death") == 0
+              && soundCount(output, "minecraft:item.totem.use") == 0,
+          "duplicate/vanilla death feedback");
+      // Real respawn retains the Bukkit player wrapper but replaces the native handle.
+      var server = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer();
+      for (var handle : List.of(parentHandle, childHandle)) {
+        var replacement =
+            server
+                .getPlayerList()
+                .respawn(
+                    handle,
+                    false,
+                    net.minecraft.world.entity.Entity.RemovalReason.KILLED,
+                    org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.DEATH);
+        fakes.set(fakes.indexOf(handle), replacement);
+      }
+      getServer()
+          .getScheduler()
+          .runTaskLater(
+              this,
+              () -> {
+                try {
+                  require(
+                      parentHeart.healthDeficit == 0 && childHeart.healthDeficit == 0,
+                      "respawn clears deficit");
+                  require(
+                      parent.getAttribute(Attribute.MAX_HEALTH).getValue() == 22
+                          && parent.getHealth() == 22,
+                      "native respawn restores infection bonus and full health");
+                  require(
+                      child.getAttribute(Attribute.MAX_HEALTH).getValue() == 20
+                          && child.getHealth() == 20,
+                      "native child respawn restores full health");
+                  getLogger()
+                      .info(
+                          "NATIVE PASS hearts: revival, particles, sounds, totem suppression,"
+                              + " recovery, exhaustion and respawn bonuses");
+                } catch (Throwable ex) {
+                  getLogger().log(java.util.logging.Level.SEVERE, "NATIVE FAIL hearts respawn", ex);
+                } finally {
+                  try {
+                    purge(MythicType.BLAZING);
+                    clearFakes();
+                  } catch (Exception ex) {
+                    getLogger().log(java.util.logging.Level.SEVERE, "hearts cleanup", ex);
+                  }
+                }
+              },
+              2);
+    } catch (Throwable ex) {
+      purge(MythicType.BLAZING);
+      clearFakes();
+      throw ex;
+    }
+  }
 
   void pocketResetChecks(boolean reload) throws Exception {
     require(

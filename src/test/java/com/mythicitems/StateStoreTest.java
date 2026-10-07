@@ -11,6 +11,16 @@ class StateStoreTest {
   @TempDir Path folder;
 
   @Test
+  void legacyHeartStartsWithoutDeficitOrRecoveryProgress() throws Exception {
+    UUID id = UUID.randomUUID();
+    java.nio.file.Files.writeString(
+        folder.resolve("state.yml"), "artifacts:\n  " + id + ":\n    type: blazing\n");
+    var heart = new StateStore(folder).artifacts.get(id);
+    assertEquals(0, heart.healthDeficit);
+    assertEquals(0, heart.healthRecoveryTicks);
+  }
+
+  @Test
   void levelSpendingPreservesTheRemainingLevelValue() {
     assertEquals(StateStore.xpAtLevel(10), StateStore.spendLevels(StateStore.xpAtLevel(100), 90));
     assertEquals(0, StateStore.spendLevels(StateStore.xpAtLevel(100), 100));
@@ -50,6 +60,8 @@ class StateStoreTest {
     a.night = 123;
     a.nights.put("world", 123L);
     a.revision = 7;
+    a.healthDeficit = 8;
+    a.healthRecoveryTicks = 5927;
     a.cooldowns.put("active", 98765L);
     first.bindings.put(player, a.id);
     first.crafted.add(a.type);
@@ -63,6 +75,8 @@ class StateStoreTest {
     assertEquals(1, loaded.charges);
     assertEquals(1234, loaded.recharge);
     assertEquals(7, loaded.revision);
+    assertEquals(8, loaded.healthDeficit);
+    assertEquals(5927, loaded.healthRecoveryTicks);
     assertEquals(123L, loaded.nights.get("world"));
     assertEquals(98765L, loaded.cooldowns.get("active"));
   }

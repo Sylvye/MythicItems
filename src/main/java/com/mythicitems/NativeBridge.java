@@ -66,6 +66,9 @@ interface NativeBridge {
 
   default void tick() {}
 
+  /** Suppress the ordinary player/zombie death feedback for a curse exhaustion. */
+  default void heartDeath(Player player) {}
+
   default void beam(Player owner, Location endpoint) {}
 
   default void endBeam(Player owner) {}

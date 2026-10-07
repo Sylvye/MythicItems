@@ -1,0 +1,298 @@
+package com.mythicitems;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import java.util.*;
+import org.bukkit.*;
+import org.bukkit.attribute.*;
+import org.bukkit.event.entity.*;
+import org.bukkit.event.player.*;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.potion.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockbukkit.mockbukkit.world.WorldMock;
+
+class HeartRevivalTest {
+  GameplayTest f;
+  MythicItemsPlugin plugin;
+  PlayerMock player;
+
+  @BeforeEach
+  void setup() {
+    f = new GameplayTest();
+    f.setup();
+    plugin = f.plugin;
+    player = f.player;
+    player.teleport(new Location(player.getWorld(), 0, 64, 0));
+  }
+
+  @AfterEach
+  void cleanup() {
+    f.cleanup();
+  }
+
+  StateStore.Artifact bind(MythicType type) {
+    var heart = f.grant(type);
+    plugin.protection.bind(player, heart);
+    return heart;
+  }
+
+  EntityDamageEvent lethal() {
+    var event = new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 100);
+    f.server.getPluginManager().callEvent(event);
+    return event;
+  }
+
+  double max() {
+    return player.getAttribute(Attribute.MAX_HEALTH).getValue();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MythicType.class,
+      names = {"BLAZING", "GUARDIAN"})
+  void craftingUsesWitherSpawnOnlyForBlazing(MythicType type) {
+    var audience = f.server.addPlayer();
+    var recipe = plugin.crafts.registry().owner("mythic_" + type.key);
+    var item = recipe.create(player);
+    recipe.completed(player, item);
+    String expected =
+        type == MythicType.BLAZING
+            ? "minecraft:entity.wither.spawn"
+            : "minecraft:ui.toast.challenge_complete";
+    for (var listener : List.of(player, audience))
+      assertEquals(
+          1,
+          listener.getHeardSounds().stream()
+              .filter(sound -> sound.getSound().equals(expected))
+              .count());
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MythicType.class,
+      names = {"BLAZING", "WITHERED"})
+  void repeatedRevivalExhaustsWithoutZeroAttributeOrDuplicateBurst(MythicType type) {
+    var heart = bind(type);
+    var world = (WorldMock) player.getWorld();
+    world.clearSpawnedParticles();
+    for (int hp : new int[] {16, 12, 8, 4}) {
+      var event = lethal();
+      assertTrue(event.isCancelled());
+      assertEquals(hp, max());
+      assertEquals(hp, player.getHealth());
+      assertEquals(1, player.getPotionEffect(PotionEffectType.RESISTANCE).getAmplifier());
+      assertEquals(100, player.getPotionEffect(PotionEffectType.RESISTANCE).getDuration());
+      plugin.hearts.damage(event);
+      assertEquals(hp, max());
+    }
+    assertFalse(lethal().isCancelled());
+    assertEquals(4, max());
+    assertEquals(16, heart.healthDeficit);
+    var particles = world.getSpawnedParticles();
+    assertEquals(
+        4, particles.stream().filter(p -> p.particle() == Particle.EXPLOSION_EMITTER).count());
+    assertTrue(particles.stream().anyMatch(p -> p.particle() == Particle.SOUL));
+    assertTrue(particles.stream().anyMatch(p -> p.particle() == Particle.SOUL_FIRE_FLAME));
+    assertFalse(particles.stream().anyMatch(p -> p.particle() == Particle.TOTEM_OF_UNDYING));
+    assertFalse(player.hasPotionEffect(PotionEffectType.ABSORPTION));
+    assertFalse(player.hasPotionEffect(PotionEffectType.REGENERATION));
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MythicType.class,
+      names = {"BLAZING", "WITHERED"})
+  void curseDeniesTotemsInEitherHandWithoutConsumption(MythicType type) {
+    bind(type);
+    for (var hand :
+        List.of(
+            org.bukkit.inventory.EquipmentSlot.HAND, org.bukkit.inventory.EquipmentSlot.OFF_HAND)) {
+      player.getInventory().setItem(hand, new ItemStack(Material.TOTEM_OF_UNDYING));
+      var event = new EntityResurrectEvent(player, hand);
+      plugin.abilities.resurrect(event);
+      assertTrue(event.isCancelled());
+      assertEquals(1, player.getInventory().getItem(hand).getAmount());
+    }
+  }
+
+  @Test
+  void heldTotemWarningIsOncePerSecondAndStopsWhenReleased() {
+    bind(MythicType.BLAZING);
+    player.getInventory().setItemInMainHand(new ItemStack(Material.TOTEM_OF_UNDYING));
+    for (int i = 0; i < 19; i++) plugin.hearts.tick();
+    assertNull(player.nextActionBar());
+    plugin.hearts.tick();
+    assertEquals(
+        Items.text(
+            "Totems of Undying will not work while you are cursed.", MythicType.BLAZING.color),
+        player.nextActionBar());
+    assertNull(player.nextActionBar());
+    player.getInventory().setItemInMainHand(null);
+    for (int i = 0; i < 20; i++) plugin.hearts.tick();
+    assertNull(player.nextActionBar());
+  }
+
+  @Test
+  void cancelledAndNonlethalDamageDoNotSpendHealth() {
+    var heart = bind(MythicType.BLAZING);
+    var cancelled = new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 100);
+    cancelled.setCancelled(true);
+    f.server.getPluginManager().callEvent(cancelled);
+    f.server
+        .getPluginManager()
+        .callEvent(new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 1));
+    assertEquals(0, heart.healthDeficit);
+    assertEquals(20, max());
+  }
+
+  @Test
+  void recoveryPreservesProgressAcrossFurtherDeathsAndDoesNotHeal() {
+    var heart = bind(MythicType.BLAZING);
+    lethal();
+    for (int i = 0; i < 3000; i++) plugin.hearts.tick();
+    lethal();
+    assertEquals(3000, heart.healthRecoveryTicks);
+    player.setHealth(3);
+    for (int i = 0; i < 2999; i++) plugin.hearts.tick();
+    assertEquals(12, max());
+    plugin.hearts.tick();
+    assertEquals(14, max());
+    assertEquals(3, player.getHealth());
+    assertEquals(0, heart.healthRecoveryTicks);
+    heart.healthRecoveryTicks = 5999;
+    heart.healthDeficit = 1;
+    plugin.hearts.tick();
+    assertEquals(20, max());
+    assertEquals(0, heart.healthDeficit);
+  }
+
+  @Test
+  void logoutRemovesModifierButRetainsSavedDeficitAndClock() {
+    var heart = bind(MythicType.BLAZING);
+    lethal();
+    for (int i = 0; i < 57; i++) plugin.hearts.tick();
+    plugin.abilities.quit(new PlayerQuitEvent(player, net.kyori.adventure.text.Component.empty()));
+    var reloaded = new StateStore(plugin.getDataFolder().toPath()).artifacts.get(heart.id);
+    assertEquals(4, reloaded.healthDeficit);
+    assertEquals(57, reloaded.healthRecoveryTicks);
+    assertEquals(20, max());
+    plugin.hearts.tick();
+    assertEquals(16, max());
+  }
+
+  @Test
+  void offlineAndDeadTimeDoNotAdvanceRecovery() {
+    var heart = bind(MythicType.BLAZING);
+    lethal();
+    heart.healthRecoveryTicks = 123;
+    f.server.getPlayerList().disconnectPlayer(player);
+    for (int i = 0; i < 6000; i++) plugin.hearts.tick();
+    assertEquals(123, heart.healthRecoveryTicks);
+    assertEquals(4, heart.healthDeficit);
+    f.server.addPlayer(player);
+    player.setHealth(0);
+    for (int i = 0; i < 6000; i++) plugin.hearts.tick();
+    assertEquals(123, heart.healthRecoveryTicks);
+  }
+
+  @Test
+  void infectionBonusesRemainIndependentAndRespawnResetsDeficit() {
+    var heart = bind(MythicType.BLAZING);
+    var child = f.server.addPlayer();
+    plugin.protection.curse(child, heart);
+    assertEquals(22, max());
+    lethal();
+    assertEquals(18, max());
+    var second = f.server.addPlayer();
+    plugin.protection.curse(second, heart);
+    assertEquals(20, max());
+    plugin.protection.cure(child);
+    assertEquals(18, max());
+    heart.healthRecoveryTicks = 500;
+    plugin.hearts.respawn(new PlayerRespawnEvent(player, player.getLocation(), false));
+    f.server.getScheduler().performOneTick();
+    assertEquals(22, max());
+    assertEquals(22, player.getHealth());
+    assertEquals(0, heart.healthDeficit);
+    assertEquals(0, heart.healthRecoveryTicks);
+  }
+
+  @Test
+  void foreignHealthModifiersSurviveWithExactHpCost() {
+    var heart = bind(MythicType.WITHERED);
+    var attribute = player.getAttribute(Attribute.MAX_HEALTH);
+    var bonus =
+        new AttributeModifier(
+            new NamespacedKey("other", "bonus"), 4, AttributeModifier.Operation.ADD_NUMBER);
+    var scalar =
+        new AttributeModifier(
+            new NamespacedKey("other", "scalar"), .5, AttributeModifier.Operation.ADD_SCALAR);
+    attribute.addModifier(bonus);
+    attribute.addModifier(scalar);
+    assertEquals(36, max());
+    lethal();
+    assertEquals(32, max());
+    assertEquals(bonus, attribute.getModifier(bonus.getKey()));
+    assertEquals(scalar, attribute.getModifier(scalar.getKey()));
+    plugin.protection.cure(player);
+    assertEquals(36, max());
+    assertEquals(0, heart.healthDeficit);
+  }
+
+  @Test
+  void burstRespectsUndeadTeamsPvpAndRadius() {
+    bind(MythicType.BLAZING);
+    var enemy = f.server.addPlayer();
+    var ally = f.server.addPlayer();
+    var undead = f.server.addPlayer();
+    var outside = f.server.addPlayer();
+    for (var target : List.of(enemy, ally, undead))
+      target.teleport(player.getLocation().add(3, 0, 0));
+    outside.teleport(player.getLocation().add(6, 0, 0));
+    plugin.protection.curse(undead);
+    var team = player.getScoreboard().registerNewTeam("allies");
+    team.addEntry(player.getName());
+    team.addEntry(ally.getName());
+    player.getWorld().setPVP(true);
+    lethal();
+    assertEquals(1.5, enemy.getVelocity().getX(), .001);
+    assertEquals(.4, enemy.getVelocity().getY(), .001);
+    assertEquals(600, enemy.getPotionEffect(PotionEffectType.WITHER).getDuration());
+    assertEquals(1, enemy.getPotionEffect(PotionEffectType.WITHER).getAmplifier());
+    for (var target : List.of(ally, undead, outside))
+      assertFalse(target.hasPotionEffect(PotionEffectType.WITHER));
+    enemy.removePotionEffect(PotionEffectType.WITHER);
+    player.getWorld().setPVP(false);
+    lethal();
+    assertFalse(enemy.hasPotionEffect(PotionEffectType.WITHER));
+  }
+
+  @Test
+  void smiteWithWeaknessRevivesBeforeTerminalCure() {
+    var heart = bind(MythicType.BLAZING);
+    var killer = f.server.addPlayer();
+    var sword = new ItemStack(Material.DIAMOND_SWORD);
+    sword.addEnchantment(org.bukkit.enchantments.Enchantment.SMITE, 3);
+    killer.getInventory().setItemInMainHand(sword);
+    player.addPotionEffect(new PotionEffect(PotionEffectType.WEAKNESS, 200, 0));
+    for (int i = 0; i < 5; i++) {
+      var hit =
+          new EntityDamageByEntityEvent(
+              killer, player, EntityDamageEvent.DamageCause.ENTITY_ATTACK, 100);
+      f.server.getPluginManager().callEvent(hit);
+      assertEquals(i < 4, hit.isCancelled());
+    }
+    assertSame(heart, plugin.protection.bound(player));
+    var death = mock(PlayerDeathEvent.class);
+    when(death.getEntity()).thenReturn(player);
+    when(death.getDrops()).thenReturn(new ArrayList<>(List.of(plugin.items.make(heart))));
+    plugin.abilities.death(death);
+    assertNull(plugin.protection.bound(player));
+    assertEquals(0, heart.healthDeficit);
+  }
+}

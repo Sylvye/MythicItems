@@ -137,6 +137,7 @@ final class NativePaper implements NativeBridge {
       skulls = new HashMap<>();
   private volatile Map<Integer, Double> skullPowers = Map.of();
   private volatile Map<Integer, Subject> cursed = Map.of();
+  private final Map<Integer, Long> heartDeaths = new java.util.concurrent.ConcurrentHashMap<>();
   private volatile Map<UUID, UUID> viewerWorlds = Map.of();
   private volatile Set<UUID> dialHolders = Set.of();
   private long ticks;
@@ -367,6 +368,7 @@ final class NativePaper implements NativeBridge {
   @Override
   public void tick() {
     ticks++;
+    heartDeaths.values().removeIf(deadline -> System.nanoTime() >= deadline);
     publishSkullPowers();
     Map<Integer, Subject> snapshot = new HashMap<>();
     Map<UUID, UUID> worlds = new HashMap<>();
@@ -554,10 +556,13 @@ final class NativePaper implements NativeBridge {
       }
     }
     if (message instanceof ClientboundEntityEventPacket event && event.getEventId() == 3) {
+      if (heartDeaths.containsKey(eventEntityId.getInt(event))) return List.of();
       Subject subject = cursed.get(eventEntityId.getInt(event));
       if (subject != null) return deathSound(subject, deaths);
     }
     if (message instanceof ClientboundSoundEntityPacket audio) {
+      if (heartDeaths.containsKey(audio.getId()) && playerSound(audio.getSound(), true))
+        return List.of();
       Subject subject = cursed.get(audio.getId());
       if (subject != null && playerSound(audio.getSound(), false)) return List.of();
       if (subject != null && playerSound(audio.getSound(), true))
@@ -596,7 +601,13 @@ final class NativePaper implements NativeBridge {
         java.util.concurrent.ThreadLocalRandom.current().nextLong());
   }
 
-  private static List<Object> deathSound(Subject subject, Map<Integer, Long> deaths) {
+  @Override
+  public void heartDeath(Player player) {
+    heartDeaths.put(player.getEntityId(), System.nanoTime() + 2_000_000_000L);
+  }
+
+  private List<Object> deathSound(Subject subject, Map<Integer, Long> deaths) {
+    if (heartDeaths.containsKey(subject.id)) return List.of();
     long now = System.nanoTime();
     Long previous = deaths.put(subject.id, now);
     deaths.entrySet().removeIf(e -> now - e.getValue() > 10_000_000_000L);

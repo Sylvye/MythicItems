@@ -99,6 +99,7 @@ public final class Protection implements Listener {
   public void cure(Player p) {
     var a = bound(p);
     if (a == null) return;
+    HeartRevival.reset(a);
     plugin.store.bindings.remove(p.getUniqueId());
     remove(p, a.id);
     if (a.type == MythicType.WITHERED) plugin.store.artifacts.remove(a.id);

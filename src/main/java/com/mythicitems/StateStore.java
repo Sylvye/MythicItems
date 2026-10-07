@@ -12,6 +12,8 @@ public final class StateStore {
     public int xp, charges = 3;
     public long recharge = System.currentTimeMillis(), night = Long.MIN_VALUE;
     public long revision;
+    public double healthDeficit;
+    public int healthRecoveryTicks;
     public final Map<String, Long> nights = new HashMap<>();
     public UUID holder;
     public UUID parent;
@@ -84,6 +86,8 @@ public final class StateStore {
         a.recharge = s.getLong("recharge");
         a.night = s.getLong("night", Long.MIN_VALUE);
         a.revision = s.getLong("revision");
+        a.healthDeficit = Math.max(0, s.getDouble("health-deficit"));
+        a.healthRecoveryTicks = Math.clamp(s.getInt("health-recovery-ticks"), 0, 5999);
         a.rechargeDay = s.getLong("recharge-day", Long.MIN_VALUE);
         String parent = s.getString("parent");
         if (parent != null) a.parent = UUID.fromString(parent);
@@ -139,6 +143,8 @@ public final class StateStore {
       y.set(p + "recharge", a.recharge);
       y.set(p + "night", a.night);
       y.set(p + "revision", a.revision);
+      y.set(p + "health-deficit", a.healthDeficit);
+      y.set(p + "health-recovery-ticks", a.healthRecoveryTicks);
       y.set(p + "parent", a.parent == null ? null : a.parent.toString());
       y.set(p + "recharge-day", a.rechargeDay);
       y.set(p + "nights", a.nights);

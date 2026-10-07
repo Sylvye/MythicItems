@@ -1010,6 +1010,7 @@ public final class Abilities implements Listener {
   }
 
   void clearUndead(Player p) {
+    plugin.hearts.clearModifier(p);
     modifier(p, Attribute.ATTACK_DAMAGE, ATTACK, 0, AttributeModifier.Operation.ADD_NUMBER);
     modifier(p, Attribute.MAX_HEALTH, INFECTION, 0, AttributeModifier.Operation.ADD_NUMBER);
     if (!p.isDead() && p.getHealth() > maxHealth(p)) p.setHealth(maxHealth(p));
@@ -1305,6 +1306,10 @@ public final class Abilities implements Listener {
   @EventHandler(priority = EventPriority.HIGHEST)
   public void resurrect(EntityResurrectEvent e) {
     if (!(e.getEntity() instanceof Player p)) return;
+    if (undead(p)) {
+      e.setCancelled(true);
+      return;
+    }
     if (e.getHand() != null) return;
     var a = plugin.protection.inventory(p);
     if (a == null || !passive(p, MythicType.TOTEM)) return;
@@ -1350,6 +1355,14 @@ public final class Abilities implements Listener {
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void resurrected(EntityResurrectEvent e) {
     if (e.getEntity() instanceof Player p) cureHits.remove(p.getUniqueId());
+  }
+
+  void cancelHeartDeath(Player player) {
+    cureHits.remove(player.getUniqueId());
+    credit.remove(player.getUniqueId());
+    creditTime.remove(player.getUniqueId());
+    cancelCharge(player);
+    player.clearActiveItem();
   }
 
   @EventHandler(priority = EventPriority.HIGH)

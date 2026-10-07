@@ -19,6 +19,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   Items items;
   Protection protection;
   Abilities abilities;
+  HeartRevival hearts;
   Menus menus;
   PocketDimensions pockets;
   ConfigurableCraftsPlugin crafts;
@@ -41,6 +42,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       protection = new Protection(this);
       nativeBridge = NativeBridge.create(this);
       abilities = new Abilities(this);
+      hearts = new HeartRevival(this);
       menus = new Menus(this);
       pockets = new PocketDimensions(this);
       for (var t : MythicType.values()) {
@@ -127,7 +129,9 @@ public class MythicItemsPlugin extends JavaPlugin {
                     for (Player audience : getServer().getOnlinePlayers())
                       audience.playSound(
                           audience.getLocation(),
-                          "minecraft:ui.toast.challenge_complete",
+                          t == MythicType.BLAZING
+                              ? "minecraft:entity.wither.spawn"
+                              : "minecraft:ui.toast.challenge_complete",
                           SoundCategory.MASTER,
                           1,
                           1);
@@ -137,7 +141,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       }
       locks.registry().flush();
       for (var type : List.copyOf(store.pendingAllowanceResets)) resetAllowance(type);
-      for (var listener : List.of(protection, abilities, menus, pockets))
+      for (var listener : List.of(protection, hearts, abilities, menus, pockets))
         getServer().getPluginManager().registerEvents(listener, this);
       Objects.requireNonNull(getCommand("mythics")).setExecutor(menus);
       Objects.requireNonNull(getCommand("mythics")).setTabCompleter(menus);
@@ -148,6 +152,7 @@ public class MythicItemsPlugin extends JavaPlugin {
               () -> {
                 protection.tick();
                 abilities.tick();
+                hearts.tick();
                 pockets.tick();
                 if (store.clockWorld == null)
                   getServer().getWorlds().stream()
