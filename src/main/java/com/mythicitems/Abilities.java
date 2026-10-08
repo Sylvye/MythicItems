@@ -1086,7 +1086,7 @@ public final class Abilities implements Listener {
     var timers = cooldownBars.get(p.getUniqueId());
     if (timers != null) {
       var recovery = timers.remove("Next maximum heart");
-      if (recovery != null) p.hideBossBar(recovery);
+      if (recovery != null) plugin.bossBars.hide(p, recovery);
       if (timers.isEmpty()) cooldownBars.remove(p.getUniqueId());
     }
     plugin.hearts.clearModifier(p);
@@ -1373,7 +1373,7 @@ public final class Abilities implements Listener {
         && instantEffects.remove(p.getUniqueId()) == PotionEffectType.INSTANT_HEALTH) {
       e.setCancelled(true);
       swapped.add(p.getUniqueId());
-      p.damage(e.getAmount() * 1.5);
+      if (!plugin.angels.invertPoolHealing(p, e.getAmount() * 1.5)) p.damage(e.getAmount() * 1.5);
       swapped.remove(p.getUniqueId());
     }
   }
@@ -1496,7 +1496,7 @@ public final class Abilities implements Listener {
         plugin.protection.convert(victim, parent);
         return;
       }
-      if (heart != null || killerHeart.type.child()) return;
+      if (heart != null) return;
       var old = plugin.protection.carried(victim);
       if (old != null) e.getDrops().removeIf(s -> old.id.equals(Items.id(s)));
       plugin.protection.curse(victim, parent);
@@ -1561,7 +1561,7 @@ public final class Abilities implements Listener {
             p.getUniqueId(),
             key -> {
               var b = BossBar.bossBar(Component.empty(), 0, color, BossBar.Overlay.PROGRESS);
-              p.showBossBar(b);
+              plugin.bossBars.show(p, b);
               return b;
             });
     Charge charge = charges.get(p.getUniqueId());
@@ -1574,7 +1574,7 @@ public final class Abilities implements Listener {
 
   private void hideBar(Player p) {
     var b = bars.remove(p.getUniqueId());
-    if (b != null) p.hideBossBar(b);
+    if (b != null) plugin.bossBars.hide(p, b);
   }
 
   @EventHandler
@@ -1675,7 +1675,7 @@ public final class Abilities implements Listener {
 
   private void hideCooldowns(Player p) {
     var previous = cooldownBars.remove(p.getUniqueId());
-    if (previous != null) previous.values().forEach(p::hideBossBar);
+    if (previous != null) previous.values().forEach(b -> plugin.bossBars.hide(p, b));
   }
 
   private void updateCooldowns(Player p) {
@@ -1768,7 +1768,7 @@ public final class Abilities implements Listener {
     for (var it = visible.entrySet().iterator(); it.hasNext(); ) {
       var entry = it.next();
       if (!remaining.containsKey(entry.getKey())) {
-        p.hideBossBar(entry.getValue());
+        plugin.bossBars.hide(p, entry.getValue());
         it.remove();
       }
     }
@@ -1780,7 +1780,7 @@ public final class Abilities implements Listener {
                 BossBar created =
                     BossBar.bossBar(
                         Component.empty(), 0, BossBar.Color.PURPLE, BossBar.Overlay.PROGRESS);
-                p.showBossBar(created);
+                plugin.bossBars.show(p, created);
                 return created;
               });
       MythicType barType =

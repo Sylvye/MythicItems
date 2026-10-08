@@ -303,7 +303,7 @@ class GameplayRevisionTest {
     assertTrue(
         Arrays.stream(inv.getContents())
             .filter(Objects::nonNull)
-            .noneMatch(i -> Items.type(i) == MythicType.WITHERED));
+            .anyMatch(i -> Items.type(i) == MythicType.WITHERED));
     var sculk = inv.getItem(11);
     assertTrue(
         sculk.lore().stream()
@@ -328,13 +328,23 @@ class GameplayRevisionTest {
     plugin.menus.open(fixture.player, null, true, 0);
     assertEquals(
         MythicType.WITHERED,
-        Items.type(fixture.player.getOpenInventory().getTopInventory().getItem(16)));
+        Items.type(fixture.player.getOpenInventory().getTopInventory().getItem(5)));
     assertNotNull(fixture.player.getOpenInventory().getTopInventory().getItem(22));
     assertTrue(
-        plugin.items.preview(MythicType.SCULK, fixture.player).lore().toString().contains("Sonorous Detonation"));
+        plugin
+            .items
+            .preview(MythicType.SCULK, fixture.player)
+            .lore()
+            .toString()
+            .contains("Sonorous Detonation"));
     fixture.player.setOp(false);
     assertTrue(
-        plugin.items.make(fixture.grant(MythicType.SCULK)).lore().toString().contains("Sonorous Detonation"));
+        plugin
+            .items
+            .make(fixture.grant(MythicType.SCULK))
+            .lore()
+            .toString()
+            .contains("Sonorous Detonation"));
   }
 
   @Test
@@ -364,7 +374,14 @@ class GameplayRevisionTest {
             .anyMatch(l -> l.decoration(TextDecoration.OBFUSCATED) == TextDecoration.State.TRUE));
     assertTrue(owner.preview().lore().toString().contains("Sonorous Detonation"));
     assertTrue(
-        plugin.crafts.registry().byId("mythic_sculk").result().lore().toString().contains("Sonorous Detonation"));
+        plugin
+            .crafts
+            .registry()
+            .byId("mythic_sculk")
+            .result()
+            .lore()
+            .toString()
+            .contains("Sonorous Detonation"));
     assertTrue(owner.create(fixture.player).lore().toString().contains("Sonorous Detonation"));
     plugin.crafts.openRecipe(fixture.player, "mythic_sculk");
     var result =

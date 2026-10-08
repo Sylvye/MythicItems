@@ -21,7 +21,7 @@ for key,source in sources.items():
  target=root/'sprites'/f'{key}.png'
  if not target.exists():raise FileNotFoundError(f'Missing source sprite: {key}')
  img=Image.open(target).convert('RGBA');size=img.height
- assert img.width%size==0,(key,img.size)
+ assert size==16 and img.width%16==0,(key,img.size)
  frames=[img.crop((i*size,0,(i+1)*size,size)) for i in range(img.width//size)]
  if key in ('blazing','seraph'):
   vertical=Image.new('RGBA',(size,size*len(frames)))

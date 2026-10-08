@@ -91,6 +91,16 @@ final class NativePaper implements NativeBridge {
   }
 
   @Override
+  public void magicDamage(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
+    var attacker = ((CraftPlayer) owner).getHandle();
+    var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();
+    target.hurtServer(
+        (ServerLevel) target.level(),
+        attacker.damageSources().indirectMagic(attacker, attacker),
+        (float) damage);
+  }
+
+  @Override
   public void preparePortalLaunch(Player player) {
     if (!channels.containsKey(player.getUniqueId())) installSounds(player);
   }

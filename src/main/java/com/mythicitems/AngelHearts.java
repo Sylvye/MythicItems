@@ -7,8 +7,10 @@ import org.bukkit.*;
 import org.bukkit.attribute.*;
 import org.bukkit.entity.*;
 import org.bukkit.event.*;
+import org.bukkit.event.block.*;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.*;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.event.world.EntitiesLoadEvent;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.*;
@@ -45,6 +47,22 @@ final class AngelHearts implements Listener {
   private final Map<UUID, Flight> flights = new HashMap<>();
   private final List<Flame> flames = new ArrayList<>();
   private final List<Judgment> judgments = new ArrayList<>();
+  private final List<Pool> pools = new ArrayList<>();
+  private final Map<UUID, InstantApplication> instantApplications = new HashMap<>();
+  private long nextFirePulse;
+  private final Map<UUID, PoolHealing> poolHealing = new HashMap<>();
+
+  private record PoolHealing(Pool pool, long tick) {}
+
+  private record InstantApplication(boolean shareable, long end) {}
+
+  private record Pool(
+      UUID artifact, UUID owner, AreaEffectCloud cloud, double radius, long start, long end) {
+    double radius(long tick) {
+      return radius * Math.max(0, (end - tick) / (double) (end - start));
+    }
+  }
+
   private final Deque<DamageContext> damageContexts = new ArrayDeque<>();
 
   private record DamageContext(Player owner, LivingEntity target) {}
@@ -70,20 +88,14 @@ final class AngelHearts implements Listener {
   }
 
   private record Flame(
-      UUID artifact,
-      UUID owner,
-      Location location,
-      BoundingBox box,
-      long end,
-      BlockDisplay display) {}
+      UUID artifact, UUID owner, Location location, BoundingBox box, long end, boolean ground) {}
 
   private static final class Judgment {
     final UUID artifact, owner;
     final Location center;
     final double radius;
     final long start;
-    final List<BlockDisplay> sword;
-    final Set<UUID> waveHit = new HashSet<>(), allowed = new HashSet<>();
+    final ItemDisplay sword;
     boolean impacted;
 
     Judgment(
@@ -92,7 +104,7 @@ final class AngelHearts implements Listener {
         Location center,
         double radius,
         long start,
-        List<BlockDisplay> sword) {
+        ItemDisplay sword) {
       artifact = a.id;
       owner = p.getUniqueId();
       this.center = center;
@@ -102,7 +114,7 @@ final class AngelHearts implements Listener {
     }
 
     void remove() {
-      sword.forEach(Entity::remove);
+      sword.remove();
     }
   }
 
@@ -170,7 +182,6 @@ final class AngelHearts implements Listener {
             a.holyRecoveryTicks = 0;
             a.holyPower = Math.min(v("power-cap"), a.holyPower + v("power-regen"));
             dust(p.getLocation().add(0, 1, 0), 2);
-            refreshItem(p);
           }
         } else a.holyRecoveryTicks = 0;
         health(p, a.holyPower * v("health-per-power"));
@@ -182,9 +193,9 @@ final class AngelHearts implements Listener {
                       BossBar.bossBar(
                           Items.text("Holy power", a.type.color),
                           1,
-                          BossBar.Color.YELLOW,
-                          BossBar.Overlay.PROGRESS);
-                  p.showBossBar(created);
+                          BossBar.Color.WHITE,
+                          BossBar.Overlay.NOTCHED_10);
+                  plugin.bossBars.power(p, created);
                   return created;
                 });
         bar.name(
@@ -214,7 +225,10 @@ final class AngelHearts implements Listener {
     tickFlights();
     tickFlames();
     tickJudgments();
+    tickPools();
     instantHealing.values().removeIf(deadline -> deadline < now());
+    poolHealing.values().removeIf(healing -> healing.tick < now());
+    instantApplications.values().removeIf(application -> application.end < now());
     if (now() % 10 == 0) plugin.nativeBridge.curseNames();
   }
 
@@ -330,9 +344,22 @@ final class AngelHearts implements Listener {
     if (!plugin.isEnabled() || sharing || !(event.getEntity() instanceof Player p)) return;
     var a = angel(p);
     var effect = event.getNewEffect();
+    if (effect != null
+        && effect.getType() == PotionEffectType.INSTANT_HEALTH
+        && event.getCause() != EntityPotionEffectEvent.Cause.EXPIRATION
+        && (event.getAction() != EntityPotionEffectEvent.Action.CHANGED || event.isOverride()))
+      instantApplications.put(
+          p.getUniqueId(),
+          new InstantApplication(
+              !effect.isAmbient() && event.getCause() != EntityPotionEffectEvent.Cause.BEACON,
+              now()
+                  + Math.max(
+                      2, effect.isInfinite() ? Long.MAX_VALUE - now() : effect.getDuration())));
     if (a == null
         || !plugin.settings.on(a.type, "sharing")
         || effect == null
+        || effect.isAmbient()
+        || event.getCause() == EntityPotionEffectEvent.Cause.BEACON
         || event.getCause() == EntityPotionEffectEvent.Cause.EXPIRATION
         || !SHARED.contains(effect.getType())
         || event.getAction() == EntityPotionEffectEvent.Action.CHANGED && !event.isOverride())
@@ -385,8 +412,15 @@ final class AngelHearts implements Listener {
         && event.getEntity() instanceof Player p
         && angel(p) != null
         && plugin.settings.on(angel(p).type, "sharing")
-        && event.getType() == PotionEffectType.INSTANT_HEALTH)
-      instantHealing.put(p.getUniqueId(), now());
+        && event.getType() == PotionEffectType.INSTANT_HEALTH
+        && instantShareable(p)) instantHealing.put(p.getUniqueId(), now());
+  }
+
+  private boolean instantShareable(Player player) {
+    var effect = player.getPotionEffect(PotionEffectType.INSTANT_HEALTH);
+    var application = instantApplications.get(player.getUniqueId());
+    return (effect == null || !effect.isAmbient())
+        && (application == null || application.end < now() || application.shareable);
   }
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -432,7 +466,6 @@ final class AngelHearts implements Listener {
     a.holyPower = Math.max(0, a.holyPower - cost);
     health(p, plugin.settings.passive(a.type) ? a.holyPower * v("health-per-power") : 0);
     plugin.store.save();
-    refreshItem(p);
     return true;
   }
 
@@ -487,7 +520,7 @@ final class AngelHearts implements Listener {
     if (sword)
       for (LivingEntity target :
           p.getWorld().getNearbyLivingEntities(p.getLocation(), v("sword-radius"))) {
-        if (!plugin.abilities.eligibleWild(p, target)) continue;
+        if (!judgmentTarget(p, target)) continue;
         Vector pull = p.getLocation().toVector().subtract(target.getLocation().toVector()).setY(0);
         if (pull.lengthSquared() > 1
             && pull.lengthSquared() <= v("sword-radius") * v("sword-radius"))
@@ -533,9 +566,11 @@ final class AngelHearts implements Listener {
         for (int i = 0; i <= samples; i++) {
           Location point =
               flight.previous.clone().add(delta.clone().multiply(i / (double) samples));
-          ignite(p, a, point.clone().add(0, .5, 0), flight);
+          var air = point.clone().add(0, .5, 0);
           var ground = ground(point, 3);
-          if (ground != null) ignite(p, a, ground, flight);
+          if (ground != null) ignite(p, a, ground, flight, true);
+          if (ground == null || !air.getBlock().equals(ground.getBlock()))
+            ignite(p, a, air, flight, false);
         }
       }
       flight.previous = to;
@@ -559,27 +594,62 @@ final class AngelHearts implements Listener {
     return null;
   }
 
-  private BlockDisplay display(Location at, Material material, Matrix4f transform) {
-    return at.getWorld()
-        .spawn(
-            at,
-            BlockDisplay.class,
-            d -> {
-              d.setBlock(material.createBlockData());
-              d.setPersistent(false);
-              d.setInvulnerable(true);
-              d.setTransformationMatrix(transform);
-              d.setBrightness(new Display.Brightness(15, 15));
-              d.getPersistentDataContainer().set(VISUAL, PersistentDataType.BYTE, (byte) 1);
-            });
+  private boolean judgmentTarget(Player owner, LivingEntity target) {
+    if (target instanceof Player player) {
+      var heart = plugin.protection.bound(player);
+      if (heart != null && heart.type == MythicType.NEPHILIM) return false;
+    }
+    return plugin.abilities.eligibleWild(owner, target);
   }
 
-  private void ignite(Player owner, StateStore.Artifact a, Location at, Flight flight) {
-    String cell = at.getBlockX() + ":" + at.getBlockY() + ":" + at.getBlockZ();
+  private boolean holyBlock(org.bukkit.block.Block block) {
+    return block != null
+        && flames.stream().anyMatch(f -> f.ground && f.location.getBlock().equals(block));
+  }
+
+  private void removeFlame(Flame fire) {
+    flames.remove(fire);
+    if (!fire.ground
+        || !fire.location
+            .getWorld()
+            .isChunkLoaded(fire.location.getBlockX() >> 4, fire.location.getBlockZ() >> 4)) return;
+    var block = fire.location.getBlock();
+    if (fire.ground && !holyBlock(block) && block.getType() == Material.FIRE)
+      block.setType(Material.AIR, false);
+  }
+
+  private void ignite(
+      Player owner, StateStore.Artifact a, Location at, Flight flight, boolean ground) {
+    String cell = at.getBlockX() + ":" + at.getBlockY() + ":" + at.getBlockZ() + ":" + ground;
     if (!flight.cells.add(cell)
         || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)) return;
-    Location base = new Location(at.getWorld(), at.getBlockX(), at.getBlockY(), at.getBlockZ());
-    var visual = display(base, Material.FIRE, new Matrix4f());
+    var block = at.getBlock();
+    if (!ground && (!block.isPassable() || block.isLiquid())) return;
+    if (ground && !holyBlock(block)) {
+      if (!block.isReplaceable() || block.isLiquid() || block.getType() == Material.FIRE) return;
+      var ignition =
+          new BlockIgniteEvent(block, BlockIgniteEvent.IgniteCause.FLINT_AND_STEEL, owner);
+      plugin.getServer().getPluginManager().callEvent(ignition);
+      if (ignition.isCancelled()) return;
+      var state = block.getState();
+      var place =
+          new BlockPlaceEvent(
+              block,
+              state,
+              block.getRelative(org.bukkit.block.BlockFace.DOWN),
+              new org.bukkit.inventory.ItemStack(Material.FIRE_CHARGE),
+              owner,
+              true,
+              org.bukkit.inventory.EquipmentSlot.OFF_HAND);
+      plugin.getServer().getPluginManager().callEvent(place);
+      if (place.isCancelled() || !place.canBuild()) return;
+      var above = block.getRelative(org.bukkit.block.BlockFace.UP);
+      if ((block.getType() == Material.TALL_GRASS || block.getType() == Material.LARGE_FERN)
+          && above.getType() == block.getType()) above.setType(Material.AIR, false);
+      block.setType(Material.FIRE, false);
+    }
+    Location base = block.getLocation();
+    if (flames.isEmpty()) nextFirePulse = now();
     flames.add(
         new Flame(
             a.id,
@@ -593,23 +663,29 @@ final class AngelHearts implements Listener {
                 base.getY() + 1.5,
                 base.getZ() + 1),
             now() + StateStore.ticks(v("fire-time")),
-            visual));
-    at.getWorld().playSound(at, "minecraft:item.flintandsteel.use", .25f, 1.8f);
+            ground));
+    burst(base.clone().add(.5, .5, .5), 2);
+    if (ground) at.getWorld().playSound(at, "minecraft:item.flintandsteel.use", .25f, 1.8f);
   }
 
   private void tickFlames() {
+    boolean pulse = now() >= nextFirePulse;
+    if (pulse) nextFirePulse = now() + StateStore.ticks(v("fire-pulse"));
     Set<UUID> hit = new HashSet<>();
     for (Flame fire : new ArrayList<>(flames)) {
       if (!flames.contains(fire)) continue;
       Player owner = plugin.getServer().getPlayer(fire.owner);
       if (now() >= fire.end
-          || !fire.display.isValid()
+          || !fire.location
+              .getWorld()
+              .isChunkLoaded(fire.location.getBlockX() >> 4, fire.location.getBlockZ() >> 4)
+          || fire.ground && fire.location.getBlock().getType() != Material.FIRE
           || !active(owner, plugin.store.artifacts.get(fire.artifact))) {
-        fire.display.remove();
-        flames.remove(fire);
+        removeFlame(fire);
         continue;
       }
       if (now() % 5 == 0) burst(fire.location, 2);
+      if (!pulse) continue;
       for (LivingEntity target :
           fire.location.getWorld().getNearbyLivingEntities(fire.location, 2)) {
         if (hit.contains(target.getUniqueId())
@@ -619,6 +695,61 @@ final class AngelHearts implements Listener {
         if (v("fire-damage") > 0) damage(owner, target, v("fire-damage"), true);
       }
     }
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void fireDamage(EntityDamageEvent event) {
+    if (event.getCause() != EntityDamageEvent.DamageCause.FIRE) return;
+    if (event instanceof EntityDamageByBlockEvent byBlock && holyBlock(byBlock.getDamager())
+        || flames.stream()
+            .anyMatch(f -> f.ground && f.box.overlaps(event.getEntity().getBoundingBox())))
+      event.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void combust(EntityCombustByBlockEvent event) {
+    if (holyBlock(event.getCombuster())) event.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void spread(BlockSpreadEvent event) {
+    if (holyBlock(event.getSource())) event.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void burn(BlockBurnEvent event) {
+    if (holyBlock(event.getIgnitingBlock())) event.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void igniteBlock(BlockIgniteEvent event) {
+    if (holyBlock(event.getIgnitingBlock())) event.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void fade(BlockFadeEvent event) {
+    if (holyBlock(event.getBlock())
+        && now()
+            < flames.stream()
+                .filter(f -> f.ground && f.location.getBlock().equals(event.getBlock()))
+                .mapToLong(f -> f.end)
+                .max()
+                .orElse(0)) event.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void unload(ChunkUnloadEvent event) {
+    for (var fire : new ArrayList<>(flames))
+      if (fire.location.getWorld().equals(event.getWorld())
+          && fire.location.getBlockX() >> 4 == event.getChunk().getX()
+          && fire.location.getBlockZ() >> 4 == event.getChunk().getZ()) removeFlame(fire);
+    for (var pool : new ArrayList<>(pools))
+      if (pool.cloud.getWorld().equals(event.getWorld())
+          && pool.cloud.getLocation().getBlockX() >> 4 == event.getChunk().getX()
+          && pool.cloud.getLocation().getBlockZ() >> 4 == event.getChunk().getZ()) {
+        pool.cloud.remove();
+        pools.remove(pool);
+      }
   }
 
   boolean sword(Player p, StateStore.Artifact a) {
@@ -631,24 +762,28 @@ final class AngelHearts implements Listener {
     if (!spend(p, a, v("sword-cost"))) return false;
     a.cooldowns.put("sword", now() + StateStore.ticks(v("sword-cooldown")));
     plugin.store.save();
-    List<BlockDisplay> pieces = new ArrayList<>();
-    // Blade, guard and grip form one large vertical sword, with its tip facing down.
-    pieces.add(
-        display(
-            center,
-            Material.GOLD_BLOCK,
-            new Matrix4f().translate(-.5f, 12, -.2f).scale(1, 8, .4f)));
-    pieces.add(
-        display(
-            center,
-            Material.GOLD_BLOCK,
-            new Matrix4f().translate(-2.5f, 20, -.4f).scale(5, .6f, .8f)));
-    pieces.add(
-        display(
-            center,
-            Material.GOLD_BLOCK,
-            new Matrix4f().translate(-.3f, 20.6f, -.3f).scale(.6f, 2, .6f)));
-    judgments.add(new Judgment(a, p, center, v("sword-radius"), now(), pieces));
+    // The vanilla icon's blade points diagonally up-right: rotate it tip-down in its fixed plane.
+    var sword =
+        center
+            .getWorld()
+            .spawn(
+                center.clone().add(0, 12, 0),
+                ItemDisplay.class,
+                d -> {
+                  d.setItemStack(new org.bukkit.inventory.ItemStack(Material.GOLDEN_SWORD));
+                  d.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.NONE);
+                  d.setPersistent(false);
+                  d.setInvulnerable(true);
+                  d.setBrightness(new Display.Brightness(15, 15));
+                  d.setTransformationMatrix(
+                      new Matrix4f()
+                          .rotateY((float) Math.toRadians(-p.getYaw()))
+                          .translate(0, 4.84f, 0)
+                          .rotateZ((float) Math.toRadians(-135))
+                          .scale(7.2f));
+                  d.getPersistentDataContainer().set(VISUAL, PersistentDataType.BYTE, (byte) 1);
+                });
+    judgments.add(new Judgment(a, p, center, v("sword-radius"), now(), sword));
     p.getWorld().playSound(center, "minecraft:entity.firework_rocket.launch", 1, .6f);
     return true;
   }
@@ -657,14 +792,14 @@ final class AngelHearts implements Listener {
     for (Judgment judgment : new ArrayList<>(judgments)) {
       Player owner = plugin.getServer().getPlayer(judgment.owner);
       if (!active(owner, plugin.store.artifacts.get(judgment.artifact))
-          || judgment.sword.stream().anyMatch(d -> !d.isValid())) {
+          || !judgment.sword.isValid()) {
         judgment.remove();
         judgments.remove(judgment);
         continue;
       }
       long age = now() - judgment.start;
       double drop = Math.min(12, age * 1.2);
-      for (var piece : judgment.sword) piece.teleport(judgment.center.clone().subtract(0, drop, 0));
+      judgment.sword.teleport(judgment.center.clone().add(0, 12 - drop, 0));
       if (age >= 10 && !judgment.impacted) {
         judgment.impacted = true;
         impact(owner, judgment);
@@ -689,22 +824,6 @@ final class AngelHearts implements Listener {
                   0,
                   0);
         }
-        for (LivingEntity target :
-            judgment.center.getWorld().getNearbyLivingEntities(judgment.center, radius + 1)) {
-          if (!judgment.allowed.contains(target.getUniqueId())
-              || judgment.waveHit.contains(target.getUniqueId())
-              || !plugin.abilities.eligibleWild(owner, target)
-              || target.getLocation().distanceSquared(judgment.center)
-                  > (radius + 1) * (radius + 1)) continue;
-          judgment.waveHit.add(target.getUniqueId());
-          Vector away =
-              target.getLocation().toVector().subtract(judgment.center.toVector()).setY(0);
-          if (away.lengthSquared() < 1e-6) away = new Vector(1, 0, 0);
-          target.setVelocity(
-              away.normalize()
-                  .multiply(v("sword-knockback"))
-                  .setY(Math.max(.4, target.getVelocity().getY())));
-        }
       }
       if (age >= 60) {
         judgment.remove();
@@ -726,7 +845,7 @@ final class AngelHearts implements Listener {
     for (LivingEntity target :
         judgment.center.getWorld().getNearbyLivingEntities(judgment.center, judgment.radius)) {
       double distance = target.getLocation().distance(judgment.center);
-      if (distance >= judgment.radius || !plugin.abilities.eligibleWild(owner, target)) continue;
+      if (distance >= judgment.radius || !judgmentTarget(owner, target)) continue;
       var before = target.getLastDamageCause();
       damage(owner, target, v("sword-damage") * Math.max(0, 1 - distance / judgment.radius), false);
       if (!judgments.contains(judgment)) return;
@@ -735,13 +854,172 @@ final class AngelHearts implements Listener {
           || result == before
           || result.isCancelled()
           || result.getFinalDamage() <= 0) continue;
-      judgment.allowed.add(target.getUniqueId());
-      target.setVelocity(target.getVelocity().setY(v("sword-launch")));
+      Vector away = target.getLocation().toVector().subtract(judgment.center.toVector()).setY(0);
+      if (away.lengthSquared() < 1e-6) away = owner.getLocation().getDirection().setY(0);
+      if (away.lengthSquared() < 1e-6) away = new Vector(1, 0, 0);
+      target.setVelocity(away.normalize().multiply(v("sword-knockback")).setY(v("sword-launch")));
       int level = plugin.settings.integer(MythicType.SERAPH, "slow-level");
       if (level > 0)
         target.addPotionEffect(
             new PotionEffect(
                 PotionEffectType.SLOWNESS, (int) StateStore.ticks(v("slow-time")), level - 1));
+    }
+    pool(owner, judgment);
+  }
+
+  private void pool(Player owner, Judgment judgment) {
+    int duration = (int) StateStore.ticks(v("pool-time"));
+    var cloud =
+        judgment
+            .center
+            .getWorld()
+            .spawn(
+                judgment.center.clone().add(0, .1, 0),
+                AreaEffectCloud.class,
+                c -> {
+                  c.setPersistent(false);
+                  c.setSource(owner);
+                  c.setWaitTime(0);
+                  c.setDuration(duration);
+                  c.setRadius((float) judgment.radius);
+                  // Manual shrinking avoids vanilla radius-decay discarding the cloud below 0.5
+                  // blocks.
+                  c.setRadiusPerTick(0);
+                  c.setRadiusOnUse(0);
+                  c.setDurationOnUse(0);
+                  c.setReapplicationDelay((int) StateStore.ticks(v("pool-pulse")));
+                  c.setParticle(Particle.DUST, GOLD);
+                  int healing = plugin.settings.integer(MythicType.SERAPH, "pool-heal-level");
+                  int resistance =
+                      plugin.settings.integer(MythicType.SERAPH, "pool-resistance-level");
+                  if (healing > 0)
+                    c.addCustomEffect(
+                        new PotionEffect(PotionEffectType.INSTANT_HEALTH, 1, healing - 1, false),
+                        true);
+                  // Custom clouds use full timed durations; renew Resistance for two seconds.
+                  if (resistance > 0)
+                    c.addCustomEffect(
+                        new PotionEffect(PotionEffectType.RESISTANCE, 40, resistance - 1, false),
+                        true);
+                  c.getPersistentDataContainer().set(VISUAL, PersistentDataType.BYTE, (byte) 1);
+                });
+    pools.add(
+        new Pool(
+            judgment.artifact, judgment.owner, cloud, judgment.radius, now(), now() + duration));
+  }
+
+  private void tickPools() {
+    for (var pool : new ArrayList<>(pools)) {
+      var owner = plugin.getServer().getPlayer(pool.owner);
+      if (!pool.cloud.isValid()
+          || now() >= pool.end
+          || !active(owner, plugin.store.artifacts.get(pool.artifact))) {
+        pool.cloud.remove();
+        pools.remove(pool);
+        continue;
+      }
+      pool.cloud.setRadius((float) pool.radius(now()));
+    }
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void poolTargets(AreaEffectCloudApplyEvent event) {
+    var pool =
+        pools.stream().filter(p -> p.cloud.equals(event.getEntity())).findFirst().orElse(null);
+    if (pool == null) return;
+    var owner = plugin.getServer().getPlayer(pool.owner);
+    if (!active(owner, plugin.store.artifacts.get(pool.artifact))) {
+      event.setCancelled(true);
+      return;
+    }
+    event
+        .getAffectedEntities()
+        .removeIf(
+            target -> {
+              var delta =
+                  target
+                      .getLocation()
+                      .toVector()
+                      .subtract(pool.cloud.getLocation().toVector())
+                      .setY(0);
+              boolean harmful =
+                  event.getEntity().hasCustomEffect(PotionEffectType.INSTANT_HEALTH)
+                      && harmedByHealing(target);
+              return delta.lengthSquared() > pool.radius(now()) * pool.radius(now())
+                  || harmful && !plugin.abilities.eligibleWild(owner, target);
+            });
+  }
+
+  private boolean harmedByHealing(LivingEntity target) {
+    if (target instanceof Player p) {
+      var heart = plugin.protection.bound(p);
+      return heart != null
+          && heart.type.undead()
+          && plugin.settings.passive(heart.type)
+          && plugin.settings.on(heart.type, "potions");
+    }
+    return Tag.ENTITY_TYPES_UNDEAD.isTagged(target.getType());
+  }
+
+  boolean invertPoolHealing(Player victim, double amount) {
+    var healing = poolHealing.remove(victim.getUniqueId());
+    if (healing == null || healing.tick != now()) return false;
+    var owner = plugin.getServer().getPlayer(healing.pool.owner);
+    if (!active(owner, plugin.store.artifacts.get(healing.pool.artifact))
+        || !plugin.abilities.eligibleWild(owner, victim)) return true;
+    damageContexts.push(new DamageContext(owner, victim));
+    try {
+      plugin.nativeBridge.magicDamage(owner, victim, amount);
+    } finally {
+      damageContexts.pop();
+    }
+    return true;
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void poolEffects(AreaEffectCloudApplyEvent event) {
+    var pool =
+        pools.stream().filter(p -> p.cloud.equals(event.getEntity())).findFirst().orElse(null);
+    var effects = new ArrayList<>(event.getEntity().getCustomEffects());
+    var base = event.getEntity().getBasePotionType();
+    if (base != null) effects.addAll(base.getPotionEffects());
+    var healing =
+        effects.stream()
+            .filter(e -> e.getType() == PotionEffectType.INSTANT_HEALTH)
+            .findFirst()
+            .orElse(null);
+    if (healing == null) return;
+    // The native instantaneous-effect event follows this application event. Keep source metadata
+    // here because instant effects do not enter the player's stored potion-effect collection.
+    for (var target : event.getAffectedEntities()) {
+      if (target instanceof Player p) {
+        instantApplications.put(
+            p.getUniqueId(), new InstantApplication(!healing.isAmbient(), now()));
+        if (pool != null && harmedByHealing(p))
+          poolHealing.put(p.getUniqueId(), new PoolHealing(pool, now()));
+      }
+    }
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void splash(PotionSplashEvent event) {
+    var healing =
+        event.getPotion().getEffects().stream()
+            .filter(e -> e.getType() == PotionEffectType.INSTANT_HEALTH)
+            .findFirst()
+            .orElse(null);
+    if (healing == null) return;
+    for (var target : event.getAffectedEntities())
+      if (target instanceof Player p && event.getIntensity(target) > 0)
+        instantApplications.put(
+            p.getUniqueId(), new InstantApplication(!healing.isAmbient(), now()));
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR)
+  public void cancelledInstant(EntityEffectTickEvent event) {
+    if (event.isCancelled() && event.getType() == PotionEffectType.INSTANT_HEALTH) {
+      poolHealing.remove(event.getEntity().getUniqueId());
+      instantHealing.remove(event.getEntity().getUniqueId());
     }
   }
 
@@ -818,15 +1096,16 @@ final class AngelHearts implements Listener {
 
   private void hidePower(Player p) {
     var bar = powerBars.remove(p.getUniqueId());
-    if (bar != null) p.hideBossBar(bar);
+    if (bar != null) plugin.bossBars.hide(p, bar);
   }
 
   private void stopActions(UUID owner) {
     flights.remove(owner);
-    flames.removeIf(
-        f -> {
-          if (!f.owner.equals(owner)) return false;
-          f.display.remove();
+    for (var fire : new ArrayList<>(flames)) if (fire.owner.equals(owner)) removeFlame(fire);
+    pools.removeIf(
+        p -> {
+          if (!p.owner.equals(owner)) return false;
+          p.cloud.remove();
           return true;
         });
     judgments.removeIf(
@@ -845,6 +1124,8 @@ final class AngelHearts implements Listener {
     var effects = owned.get(p.getUniqueId());
     if (effects != null) for (var type : List.copyOf(effects.keySet())) releaseEffect(p, type);
     instantHealing.remove(p.getUniqueId());
+    instantApplications.remove(p.getUniqueId());
+    poolHealing.remove(p.getUniqueId());
   }
 
   void depart(Player p) {
@@ -857,6 +1138,8 @@ final class AngelHearts implements Listener {
         if (type != PotionEffectType.ABSORPTION) releaseEffect(p, type);
     owned.remove(p.getUniqueId());
     instantHealing.remove(p.getUniqueId());
+    instantApplications.remove(p.getUniqueId());
+    poolHealing.remove(p.getUniqueId());
   }
 
   void refresh() {
@@ -873,8 +1156,11 @@ final class AngelHearts implements Listener {
 
   void purge() {
     flights.clear();
-    flames.forEach(f -> f.display.remove());
-    flames.clear();
+    for (var fire : new ArrayList<>(flames)) removeFlame(fire);
+    pools.forEach(p -> p.cloud.remove());
+    pools.clear();
+    poolHealing.clear();
+    nextFirePulse = now();
     judgments.forEach(Judgment::remove);
     judgments.clear();
   }

@@ -239,6 +239,27 @@ public final class NativeChecks extends JavaPlugin {
           "holy power grants ten hearts");
       require(
           child.getAttribute(Attribute.MAX_HEALTH).getValue() == 20, "Nephilim has no holy health");
+      var stableHeart = owner.getInventory().getItemInOffHand().clone();
+      caster.containerMenu.broadcastChanges();
+      packets(caster);
+      heart.holyPower = 50;
+      heart.holyRecoveryTicks = 19;
+      call(angels, "tick", new Class[] {});
+      for (int i = 0; i < 20; i++) call(protection, "tick", new Class[] {});
+      caster.containerMenu.broadcastChanges();
+      require(
+          heart.holyPower == 51 && stableHeart.equals(owner.getInventory().getItemInOffHand()),
+          "power regeneration mutated offhand metadata");
+      require(
+          packets(caster).stream()
+              .noneMatch(
+                  packet ->
+                      packet
+                          instanceof
+                          net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket),
+          "power regeneration sent distracting inventory slot resets");
+      heart.holyPower = 100;
+      call(angels, "tick", new Class[] {});
       call(bridge, "tick", new Class[] {});
       call(bridge, "curseNames", new Class[] {});
       var presentation = packets(enemyHandle);
@@ -285,11 +306,38 @@ public final class NativeChecks extends JavaPlugin {
       require(
           heart.holyPower == 95 && heart.cooldowns.get("dash") == mythics.states().gameTick + 60,
           "flight cost and cooldown");
+      world.getBlockAt(0, 99, 2).setType(Material.SHORT_GRASS, false);
       caster.setPos(.5, 99, 4.5);
       call(angels, "tickFlights", new Class[] {});
       require(enemy.getHealth() == 20, "flight incorrectly bypassed normal Resistance V");
+      caster.setPos(.5, 104, 6.5);
+      call(angels, "tickFlights", new Class[] {});
+      require(
+          world.getBlockAt(0, 104, 6).getType() == Material.AIR, "airborne trail mutated terrain");
       var fires = (List) field(angels, "flames");
       require(!fires.isEmpty(), "flight left no holy fire");
+      require(
+          world.getBlockAt(0, 99, 2).getType() == Material.FIRE,
+          "real fire must replace ground grass");
+      require(
+          world.getEntitiesByClass(BlockDisplay.class).isEmpty(), "fire spawned block displays");
+      var fireBlock = world.getBlockAt(0, 99, 2);
+      var contact =
+          new org.bukkit.event.entity.EntityDamageByBlockEvent(
+              fireBlock, enemy, org.bukkit.event.entity.EntityDamageEvent.DamageCause.FIRE, 1);
+      getServer().getPluginManager().callEvent(contact);
+      require(contact.isCancelled(), "holy fire also dealt vanilla contact damage");
+      var combustion = new org.bukkit.event.entity.EntityCombustByBlockEvent(fireBlock, enemy, 8);
+      getServer().getPluginManager().callEvent(combustion);
+      require(combustion.isCancelled(), "holy fire ignited target");
+      var burn = new org.bukkit.event.block.BlockBurnEvent(world.getBlockAt(1, 99, 2), fireBlock);
+      getServer().getPluginManager().callEvent(burn);
+      require(burn.isCancelled(), "holy fire burned terrain");
+      var spread =
+          new org.bukkit.event.block.BlockSpreadEvent(
+              world.getBlockAt(1, 99, 2), fireBlock, world.getBlockAt(1, 99, 2).getState());
+      getServer().getPluginManager().callEvent(spread);
+      require(spread.isCancelled(), "holy fire spread");
       fires.addAll(new ArrayList(fires));
       enemy.addPotionEffect(
           new org.bukkit.potion.PotionEffect(
@@ -304,16 +352,26 @@ public final class NativeChecks extends JavaPlugin {
               + " absorption="
               + enemy.getAbsorptionAmount());
       call(angels, "tickFlames", new Class[] {});
-      require(enemy.getHealth() == 16, "holy fire failed per-tick hurt-cooldown bypass");
+      require(enemy.getHealth() == 18, "fire pulsed twice in the same tick");
+      mythics.states().gameTick += 4;
+      call(angels, "tickFlames", new Class[] {});
+      require(enemy.getHealth() == 18, "holy fire pulsed before five ticks elapsed");
+      mythics.states().gameTick++;
+      call(angels, "tickFlames", new Class[] {});
+      require(enemy.getHealth() == 16, "holy fire failed configurable five-tick cadence");
       listener.cancelled = true;
+      mythics.states().gameTick += 5;
       call(angels, "tickFlames", new Class[] {});
       require(enemy.getHealth() == 16, "cancelled holy fire changed health");
       listener.cancelled = false;
       world.setPVP(false);
+      mythics.states().gameTick += 5;
       call(angels, "tickFlames", new Class[] {});
       require(enemy.getHealth() == 16, "holy fire ignored disabled PvP");
       world.setPVP(true);
       call(angels, "purge", new Class[] {});
+      require(
+          fireBlock.getType() == Material.AIR, "fire cleanup restored removed grass or left fire");
       heart.holyPower = 100;
       caster.setPos(.5, 99, .5);
       Cow center = world.spawn(new Location(world, .5, 99, .5), Cow.class);
@@ -322,8 +380,8 @@ public final class NativeChecks extends JavaPlugin {
       for (Cow cow : List.of(center, halfway, outside)) {
         mobs.add(cow);
         cow.setAI(false);
-        cow.getAttribute(Attribute.MAX_HEALTH).setBaseValue(200);
-        cow.setHealth(200);
+        cow.getAttribute(Attribute.MAX_HEALTH).setBaseValue(400);
+        cow.setHealth(400);
       }
       require(
           (boolean)
@@ -335,26 +393,145 @@ public final class NativeChecks extends JavaPlugin {
                   heart),
           "Judgment activates on ground");
       require(
-          heart.holyPower == 20 && heart.cooldowns.get("sword") == mythics.states().gameTick + 600,
+          heart.holyPower == 40 && heart.cooldowns.get("sword") == mythics.states().gameTick + 600,
           "Judgment spend and independent cooldown");
       require(
-          world.getEntitiesByClass(BlockDisplay.class).size() >= 3, "golden sword displays absent");
+          world.getEntitiesByClass(ItemDisplay.class).stream()
+              .anyMatch(
+                  d ->
+                      d.getItemStack().getType() == Material.GOLDEN_SWORD
+                          && d.getItemDisplayTransform() == ItemDisplay.ItemDisplayTransform.NONE),
+          "golden sword item model absent");
+      var swordDisplay = world.getEntitiesByClass(ItemDisplay.class).iterator().next();
+      var transform = swordDisplay.getTransformation();
+      var matrix =
+          new org.joml.Matrix4f()
+              .translation(transform.getTranslation())
+              .rotate(transform.getLeftRotation())
+              .scale(transform.getScale())
+              .rotate(transform.getRightRotation());
+      var tip = matrix.transformPosition(new org.joml.Vector3f(.5f, .5f, 0));
+      require(tip.y < -.1 && tip.y > -.4, "golden sword tip does not embed slightly into ground");
       mythics.states().gameTick += 10;
       call(angels, "tickJudgments", new Class[] {});
       require(
-          center.getHealth() == 100 && halfway.getHealth() == 150 && outside.getHealth() == 200,
+          center.getHealth() == 200 && halfway.getHealth() == 300 && outside.getHealth() == 400,
           "Judgment distance falloff");
-      require(halfway.getVelocity().getY() == 1.2, "Judgment launch velocity");
+      require(
+          halfway.getVelocity().getY() == 1.2 && halfway.getVelocity().getX() > .9,
+          "Judgment must launch in a single upward/outward vector");
+      require(
+          child.getHealth() == 20
+              && child.getVelocity().lengthSquared() == 0
+              && !child.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS),
+          "Nephilim harmed by Judgment");
       var slow = halfway.getPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
       require(
           slow != null && slow.getAmplifier() == 2 && slow.getDuration() == 100,
           "Judgment Slowness III");
       mythics.states().gameTick += 5;
       call(angels, "tickJudgments", new Class[] {});
-      require(halfway.getVelocity().getX() > .9, "gust shockwave knockback");
+      require(
+          halfway.getVelocity().getX() > .9 && halfway.getVelocity().getY() == 1.2,
+          "gust shockwave applied a second launch");
+      var clouds = world.getEntitiesByClass(AreaEffectCloud.class);
+      require(clouds.size() == 1, "Judgment healing pool missing");
+      var cloud = clouds.iterator().next();
+      require(
+          cloud.getDuration() == 600
+              && cloud.getReapplicationDelay() == 20
+              && cloud.getRadius() == 10
+              && cloud.getRadiusOnUse() == 0
+              && cloud.getDurationOnUse() == 0,
+          "Judgment pool defaults");
+      var guestHandle = fake("PoolGuest", world, 1.5, 99, .5);
+      call(guestHandle.connection, "markClientLoaded", new Class[] {});
+      var guest = guestHandle.getBukkitEntity();
+      guest.setHealth(4);
+      var nativeCloud = ((org.bukkit.craftbukkit.entity.CraftAreaEffectCloud) cloud).getHandle();
+      for (int i = 0; i < 5; i++) {
+        nativeCloud.tickCount++;
+        nativeCloud.tick();
+      }
+      require(guest.getHealth() == 8, "lingering Instant Health II must heal four HP");
+      var resistance = guest.getPotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+      require(
+          resistance != null && resistance.getAmplifier() == 0 && resistance.getDuration() == 40,
+          "pool Resistance I must last two seconds");
+      for (int i = 0; i < 15; i++) {
+        nativeCloud.tickCount++;
+        nativeCloud.tick();
+      }
+      require(guest.getHealth() == 8, "pool reapplied before twenty ticks");
+      for (int i = 0; i < 5; i++) {
+        nativeCloud.tickCount++;
+        nativeCloud.tick();
+      }
+      require(guest.getHealth() == 12, "pool failed one-second healing reapplication");
+      var undeadHandle = fake("PoolUndead", world, 2.5, 99, 2.5);
+      call(undeadHandle.connection, "markClientLoaded", new Class[] {});
+      Player undeadPlayer = undeadHandle.getBukkitEntity();
+      grant(undeadPlayer, MythicType.BLAZING);
+      undeadPlayer.setHealth(20);
+      world.setPVP(false);
+      for (int i = 0; i < 20; i++) {
+        nativeCloud.tickCount++;
+        nativeCloud.tick();
+      }
+      require(undeadPlayer.getHealth() == 20, "pool harmed undead player with PvP disabled");
+      world.setPVP(true);
+      undeadPlayer.setNoDamageTicks(0);
+      for (int i = 0; i < 20; i++) {
+        nativeCloud.tickCount++;
+        nativeCloud.tick();
+      }
+      require(
+          undeadPlayer.getHealth() == 14
+              && undeadPlayer.getLastDamageCause()
+                  instanceof org.bukkit.event.entity.EntityDamageByEntityEvent caused
+              && caused.getDamager().equals(owner),
+          "inverted pool healing lost damage attribution: HP="
+              + undeadPlayer.getHealth()
+              + " event="
+              + undeadPlayer.getLastDamageCause()
+              + " damager="
+              + (undeadPlayer.getLastDamageCause()
+                      instanceof org.bukkit.event.entity.EntityDamageByEntityEvent caused
+                  ? caused.getDamager().getName()
+                  : "none"));
+      listener.cancelled = true;
+      undeadPlayer.setNoDamageTicks(0);
+      for (int i = 0; i < 20; i++) {
+        nativeCloud.tickCount++;
+        nativeCloud.tick();
+      }
+      require(undeadPlayer.getHealth() == 14, "pool curse damage ignored cancellation");
+      listener.cancelled = false;
+      undeadHandle.setPos(40, 99, 40);
+      mythics.states().gameTick += 295;
+      call(angels, "tickPools", new Class[] {});
+      require(Math.abs(cloud.getRadius() - 5) < .01, "pool failed linear radius decay");
+      owner.setHealth(4);
+      child.setHealth(4);
+      caster.setPos(.5, 99, .5);
+      childHandle.setPos(25, 99, .5);
+      for (int i = 0; i < 20; i++) {
+        nativeCloud.tickCount++;
+        nativeCloud.tick();
+      }
+      require(
+          owner.getHealth() == 8 && child.getHealth() == 6,
+          "non-ambient pool healing failed half-actual cross-world/faction sharing");
+      mythics.states().gameTick += 290;
+      call(angels, "tickPools", new Class[] {});
+      require(
+          cloud.isValid() && cloud.getRadius() < .2, "pool disappeared early or stopped shrinking");
+      mythics.states().gameTick += 10;
+      call(angels, "tickPools", new Class[] {});
+      require(!cloud.isValid(), "pool survived thirty seconds");
       call(angels, "purge", new Class[] {});
       require(
-          world.getEntitiesByClass(BlockDisplay.class).stream()
+          world.getEntities().stream()
               .noneMatch(
                   d ->
                       d.getPersistentDataContainer()
@@ -466,6 +643,7 @@ public final class NativeChecks extends JavaPlugin {
       org.bukkit.event.HandlerList.unregisterAll(listener);
       mobs.forEach(Entity::remove);
       purge(MythicType.SERAPH);
+      purge(MythicType.BLAZING);
       clearFakes();
     }
   }

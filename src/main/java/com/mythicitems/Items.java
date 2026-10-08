@@ -124,14 +124,6 @@ public final class Items {
               t.color));
     if (a != null && t.angel()) {
       lore.add(text("Revival: " + a.charges + " / 1", t.color));
-      if (t == MythicType.SERAPH)
-        lore.add(
-            text(
-                "Holy power: "
-                    + format(a.holyPower)
-                    + " / "
-                    + format(settings.value(t, "power-cap")),
-                t.color));
     }
     if (a != null && (t == MythicType.TOTEM || t == MythicType.REND))
       lore.add(text("Charges: " + a.charges + " / " + settings.integer(t, "cap"), t.color));
@@ -162,6 +154,11 @@ public final class Items {
     var a = state(stack);
     if (a == null) return;
     var made = make(a);
+    if (stack.getType() == made.getType()
+        && stack.getItemMeta().equals(made.getItemMeta())
+        && Objects.equals(
+            stack.getData(DataComponentTypes.CONSUMABLE),
+            made.getData(DataComponentTypes.CONSUMABLE))) return;
     if (a.type == MythicType.REND || a.type == MythicType.TOTEM || a.type == MythicType.SERAPH) {
       if (a.type == MythicType.REND) stack.setType(Material.PAPER);
       stack.setData(DataComponentTypes.CONSUMABLE, made.getData(DataComponentTypes.CONSUMABLE));
@@ -188,14 +185,14 @@ public final class Items {
     String summary =
         switch (t) {
           case GUARDIAN -> "Command the power of the deep.";
-          case SCULK -> "Turn stored XP into sculk power.";
+          case SCULK -> "Convert stored XP into sculk power.";
           case DIAL -> "Call upon the pale garden.";
           case REND -> "Tear a path through dimensions.";
-          case TOTEM -> "A second chance, fueled by dawn.";
+          case TOTEM -> "Rise like the phoenix.";
           case BLAZING -> "An undead curse that grows with kills.";
-          case WITHERED -> "Bound to the Blazing Heart's holder.";
+          case WITHERED -> "Serve the tyrant king. At all costs.";
           case SERAPH -> "An angelic curse fueled by holy power.";
-          case NEPHILIM -> "Bound to the Seraph Heart's holder.";
+          case NEPHILIM -> "Serve your holy savior. At all costs.";
         };
     addLines(lore, summary, NamedTextColor.GRAY);
     switch (t) {
@@ -217,10 +214,10 @@ public final class Items {
         ability(
             lore,
             "Geyser",
-            "Hold Right Click to gain up to 5",
-            "pressure. Pressure increases damage",
-            "and size of the geyser.",
-            "Interrupted by taking damage.");
+            "Charge Right Click",
+            "Gain pressure while charging.",
+            "Pressure increases geyser effectiveness.",
+            "Charging interrupted by taking damage.");
         detail(lore, "Cooldown: " + f(t, "geyser-cooldown") + "s");
       }
       case SCULK -> {
@@ -234,7 +231,7 @@ public final class Items {
         ability(
             lore,
             "Sonorous Detonation",
-            "Hold Right Click, then release",
+            "Charge Right Click",
             "Spend more XP for a stronger blast.",
             "Knock back enemies and spread sculk.");
         detail(lore, "Cost: Selected XP (min. " + f(t, "minimum") + " levels)");
@@ -289,7 +286,7 @@ public final class Items {
         ability(
             lore,
             "Vexing Revival",
-            "Fatal hit while held in hand",
+            "Fatal hit while held",
             "Heal to full; gain bonus hearts,",
             "and strong Strength & Speed.");
         detail(lore, "Cost: 1 charge");
@@ -311,17 +308,12 @@ public final class Items {
         ability(
             lore,
             "Angel's Curse",
-            "Bound offhand (permanent)",
-            "Fire Resistance and a golden nametag.",
-            "Wither brings Weakness I and Slowness I.");
-        ability(
-            lore,
-            "Communion",
-            "Receive positive effects",
-            "Share Strength, Speed, Regeneration,",
-            "Invisibility, Water Breathing, Jump Boost,",
-            "Night Vision and Resistance at half duration.",
-            "Instant Health shares half the healing.");
+            "Bound offhand",
+            "Permanent fire resistance.",
+            "Share non-ambient positive effects",
+            "with other angels.",
+            "Wither weakens you.");
+        ability(lore, "Enlightenment", "On Player Kill", "Kills spread Angel's Curse.");
         ability(
             lore,
             "Dawn's Mercy",
@@ -332,7 +324,7 @@ public final class Items {
                 + " for "
                 + f(t, "regen-time")
                 + "s.");
-        detail(lore, "One revival; refreshes each overworld dawn.");
+        detail(lore, "One revival; refreshes each dawn.");
         if (t == MythicType.SERAPH) {
           ability(
               lore,
@@ -343,12 +335,11 @@ public final class Items {
                   + " power each second; cap "
                   + f(t, "power-cap")
                   + ".",
-              "Each power adds " + f(t, "health-per-power") + " maximum HP.",
-              "Kills spread Angel's Curse.");
+              "Each power adds " + f(t, "health-per-power") + " maximum HP.");
           ability(
               lore,
               "Holy Flight",
-              "Hold Right Click, then release",
+              "Charge Right Click",
               "Charge "
                   + f(t, "charge-min")
                   + "–"
@@ -360,18 +351,30 @@ public final class Items {
           detail(lore, "Cooldown: " + f(t, "cooldown-min") + "–" + f(t, "cooldown") + "s");
           detail(
               lore,
-              "Trail: " + f(t, "fire-damage") + " true HP/tick for " + f(t, "fire-time") + "s.");
+              "Fire: "
+                  + f(t, "fire-damage")
+                  + " true HP / "
+                  + f(t, "fire-pulse")
+                  + "s; lasts "
+                  + f(t, "fire-time")
+                  + "s.");
           ability(
               lore,
               "Judgment",
               "Sneak + Hold Right Click",
               "Charge " + f(t, "sword-charge") + "s; spend " + f(t, "sword-cost") + " holy power.",
-              "A golden sword falls within " + f(t, "sword-radius") + " blocks.",
-              "Deals up to " + f(t, "sword-damage") + " damage; launches and slows.");
+              "Up to " + f(t, "sword-damage") + " damage in " + f(t, "sword-radius") + " blocks.",
+              "Launch & slow; "
+                  + f(t, "pool-time")
+                  + "s pool: Heal "
+                  + f(t, "pool-heal-level")
+                  + "/Resist "
+                  + f(t, "pool-resistance-level")
+                  + ".");
           detail(lore, "Cooldown: " + f(t, "sword-cooldown") + "s");
           ability(
               lore,
-              "Divine Strike",
+              "Divine Smite",
               "Sneaking critical hit",
               "Spend "
                   + f(t, "critical-cost")
@@ -379,30 +382,32 @@ public final class Items {
                   + f(t, "critical-damage")
                   + " bonus damage.");
         }
-        ability(
-            lore,
-            "Cure",
-            "Die to a human's critical axe hit",
-            "Break the curse after revival is spent.");
-        detail(lore, "Opposing cursed kills convert child hearts.");
+        ability(lore, "Cure", "Die to a critical axe hit", "Break the curse.");
       }
       case BLAZING, WITHERED -> {
         ability(
             lore,
             "Undead Curse",
-            "Bound offhand (permanent)",
-            "Undead ignore you; deal more damage.",
+            "Bound offhand",
+            "Undead ignore you.",
+            "Higher base damage on melee attacks"
             "Sunlight burns; Weak to smite.");
-        detail(lore, "Healing potions hurt; harming heals.");
+        detail(lore, "Undead potion inversions & immunities apply.");
+        ability(
+            lore,
+            "Infection",
+            "On Player Kill",
+            "Killing players spreads the curse",
+        );
+        if (t == MythicType.BLAZING) {
+          detail(lore, "Each infection raises max health.")
+        }
         if (t == MythicType.BLAZING) {
           ability(
               lore,
-              "Infection",
-              "Kills / Night attacks",
-              "Kills spread the curse and add hearts.",
+              "Withering Touch",
+              "Night attacks",
               "Nighttime attacks inflict Wither.");
-          ability(
-              lore, "Withering Touch", "Attack during night", "Nighttime attacks inflict Wither.");
         }
         ability(
             lore,
@@ -411,7 +416,7 @@ public final class Items {
             "Revive at full health and repel enemies,",
             "but lose 2 hearts.",
             "Fail to revive at 0 hearts remaining.");
-        detail(lore, "Recover 1 max heart per 2 min online.");
+        detail(lore, "Recover 1 max heart every 2 min.");
         if (t == MythicType.BLAZING) {
           ability(
               lore,

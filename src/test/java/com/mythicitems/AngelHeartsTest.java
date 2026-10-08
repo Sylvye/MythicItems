@@ -253,7 +253,7 @@ class AngelHeartsTest {
             .findFirst()
             .orElseThrow(),
         1);
-    player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 200, 1));
+    player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED, 200, 1, false));
     f.server.getScheduler().performOneTick();
     assertEquals(2, child.getPotionEffect(PotionEffectType.SPEED).getAmplifier());
     assertEquals(1, far.getPotionEffect(PotionEffectType.SPEED).getAmplifier());
@@ -263,7 +263,7 @@ class AngelHeartsTest {
     f.server.getScheduler().performOneTick();
     assertFalse(child.hasPotionEffect(PotionEffectType.HASTE));
     player.addPotionEffect(
-        new PotionEffect(PotionEffectType.NIGHT_VISION, PotionEffect.INFINITE_DURATION, 0));
+        new PotionEffect(PotionEffectType.NIGHT_VISION, PotionEffect.INFINITE_DURATION, 0, false));
     f.server.getScheduler().performOneTick();
     assertTrue(far.getPotionEffect(PotionEffectType.NIGHT_VISION).isInfinite());
   }
@@ -448,7 +448,7 @@ class AngelHeartsTest {
   }
 
   @Test
-  void childAxeCureWaitsForRevivalAndChildrenCannotInfectHumans() {
+  void childAxeCureWaitsForRevivalAndChildKillsInfectHumans() {
     var parent = bind(player, MythicType.SERAPH);
     var child = f.server.addPlayer();
     plugin.protection.curse(child, parent);
@@ -462,7 +462,9 @@ class AngelHeartsTest {
     assertEquals(heart, plugin.protection.bound(child));
     plugin.abilities.attacked(melee(child, human, false));
     die(human);
-    assertNull(plugin.protection.bound(human));
+    assertEquals(MythicType.NEPHILIM, plugin.protection.bound(human).type);
+    assertEquals(parent.id, plugin.protection.bound(human).parent);
+    plugin.protection.cure(human);
     plugin.abilities.attacked(melee(human, child, true));
     die(child);
     assertNull(plugin.protection.bound(child));

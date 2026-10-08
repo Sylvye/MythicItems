@@ -71,17 +71,22 @@ public final class Settings {
     n(MythicType.SERAPH, "cooldown-min", "Minimum flight cooldown seconds", 3, 0, 600, 1, false);
     n(MythicType.SERAPH, "cooldown", "Maximum flight cooldown seconds", 18, 0, 600, 1, false);
     n(MythicType.SERAPH, "dash-time", "Flight tracking seconds", .5, .05, 5, .05, false);
-    n(MythicType.SERAPH, "fire-damage", "Holy fire true damage per tick", 2, 0, 100, .5, false);
+    n(MythicType.SERAPH, "fire-damage", "Holy fire true damage per pulse", 2, 0, 100, .5, false);
+    n(MythicType.SERAPH, "fire-pulse", "Holy fire pulse interval seconds", .25, .05, 5, .05, false);
     n(MythicType.SERAPH, "fire-time", "Holy fire lifetime seconds", 10, .05, 60, 1, false);
     n(MythicType.SERAPH, "sword-charge", "Judgment charge seconds", 3, .1, 30, .1, false);
-    n(MythicType.SERAPH, "sword-cost", "Judgment holy power cost", 80, 0, 1000, 5, false);
+    n(MythicType.SERAPH, "sword-cost", "Judgment holy power cost", 60, 0, 1000, 5, false);
     n(MythicType.SERAPH, "sword-cooldown", "Judgment cooldown seconds", 30, 0, 600, 1, false);
     n(MythicType.SERAPH, "sword-radius", "Judgment radius blocks", 10, 1, 32, 1, false);
-    n(MythicType.SERAPH, "sword-damage", "Judgment center damage", 100, 0, 1000, 5, false);
+    n(MythicType.SERAPH, "sword-damage", "Judgment center damage", 200, 0, 1000, 5, false);
     n(MythicType.SERAPH, "sword-launch", "Judgment upward velocity", 1.2, 0, 5, .1, false);
-    n(MythicType.SERAPH, "sword-knockback", "Shockwave horizontal velocity", 1, 0, 5, .1, false);
+    n(MythicType.SERAPH, "sword-knockback", "Judgment horizontal velocity", 1, 0, 5, .1, false);
     n(MythicType.SERAPH, "slow-level", "Judgment slowness level", 3, 0, 10, 1, true);
     n(MythicType.SERAPH, "slow-time", "Judgment slowness seconds", 5, .1, 60, .5, false);
+    n(MythicType.SERAPH, "pool-time", "Judgment pool lifetime seconds", 30, 1, 120, 1, false);
+    n(MythicType.SERAPH, "pool-pulse", "Pool reapplication seconds", 1, .25, 30, .25, false);
+    n(MythicType.SERAPH, "pool-heal-level", "Pool instant healing level", 2, 0, 5, 1, true);
+    n(MythicType.SERAPH, "pool-resistance-level", "Pool resistance level", 1, 0, 5, 1, true);
     n(MythicType.SERAPH, "critical-cost", "Critical strike holy power cost", 5, 0, 1000, 1, false);
     n(MythicType.SERAPH, "critical-damage", "Critical strike bonus damage", 10, 0, 1000, 1, false);
     n(MythicType.GUARDIAN, "strength", "Water strength level", 3, 0, 10, 1, true);
@@ -304,6 +309,11 @@ public final class Settings {
       if (yaml.getDouble("guardian.pulse", .25) == 1.0 / 3) yaml.set("guardian.pulse", .25);
       if (yaml.getDouble("rend.border-radius", 500) == 500) yaml.set("rend.border-radius", 32);
       yaml.set("revision", 7);
+    }
+    if (yaml.getInt("revision", 1) < 8) {
+      if (yaml.getDouble("seraph.sword-cost", 60) == 80) yaml.set("seraph.sword-cost", 60);
+      if (yaml.getDouble("seraph.sword-damage", 200) == 100) yaml.set("seraph.sword-damage", 200);
+      yaml.set("revision", 8);
     }
     yaml.set("sculk.damage-min", null);
     yaml.set("sculk.damage-max", null);

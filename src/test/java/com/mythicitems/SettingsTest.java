@@ -93,7 +93,7 @@ class SettingsTest {
     var yaml =
         org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
             folder.resolve("settings.yml").toFile());
-    assertEquals(7, yaml.getInt("revision"));
+    assertEquals(8, yaml.getInt("revision"));
     for (String key : Set.of("charge-min", "skulls", "skulls-max"))
       assertFalse(yaml.isSet("blazing." + key));
     var charge =

@@ -13,7 +13,26 @@ import org.bukkit.event.player.*;
 import org.bukkit.inventory.*;
 
 final class Menus implements Listener, CommandExecutor, TabCompleter {
-  private static final int[] CATALOG_SLOTS = {10, 11, 12, 13, 14, 15, 16, 20, 24};
+  private static final Map<MythicType, Integer> CATALOG_SLOTS =
+      Map.of(
+          MythicType.GUARDIAN,
+          10,
+          MythicType.SCULK,
+          11,
+          MythicType.DIAL,
+          12,
+          MythicType.REND,
+          13,
+          MythicType.TOTEM,
+          16,
+          MythicType.BLAZING,
+          14,
+          MythicType.WITHERED,
+          5,
+          MythicType.SERAPH,
+          15,
+          MythicType.NEPHILIM,
+          6);
   private final MythicItemsPlugin plugin;
   private final Map<UUID, Prompt> prompts = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -251,12 +270,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     int page = holder.page;
     Inventory inv = Bukkit.createInventory(null, holder.inventory.getSize());
     if (type == null) {
-      int i = 0;
-      for (var t : MythicType.values()) {
-        if (!t.child() || viewer.isOp())
-          inv.setItem(CATALOG_SLOTS[i], plugin.items.preview(t, viewer));
-        i++;
-      }
+      CATALOG_SLOTS.forEach((t, slot) -> inv.setItem(slot, plugin.items.preview(t, viewer)));
       if (viewer.isOp())
         inv.setItem(
             22,
@@ -324,9 +338,9 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       return;
     }
     if (h.type == null) {
-      for (int i = 0; i < CATALOG_SLOTS.length; i++)
-        if (slot == CATALOG_SLOTS[i]) {
-          openLater(p, MythicType.values()[i], h.admin, 0);
+      for (var entry : CATALOG_SLOTS.entrySet())
+        if (slot == entry.getValue()) {
+          openLater(p, entry.getKey(), h.admin, 0);
           return;
         }
       if (slot == 22) openLater(p, null, p.hasPermission("mythicitems.admin"), 0);

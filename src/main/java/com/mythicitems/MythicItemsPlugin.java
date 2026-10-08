@@ -21,6 +21,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   Abilities abilities;
   HeartRevival hearts;
   AngelHearts angels;
+  final MythicBars bossBars = new MythicBars();
   Menus menus;
   PocketDimensions pockets;
   ConfigurableCraftsPlugin crafts;

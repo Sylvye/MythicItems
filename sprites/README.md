@@ -7,4 +7,4 @@ Original pixels are preserved. `tools/build_pack.py` crops frames and transposes
 - `totem.png`: four frames, left to right: three, two, one, zero charges.
 - `guardian.png`, `sculk.png`, `rend.png`, `withered.png`, `nephilim.png`: unchanged static sprites.
 
-The child sprite remains its supplied 18 × 18 size.
+Every frame is 16 × 16. Withered uses the corrected supplied 16 × 16 source unchanged.
