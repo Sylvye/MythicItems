@@ -22,7 +22,9 @@ final class HeartRevival implements Listener {
 
   private StateStore.Artifact active(Player player) {
     var heart = plugin.protection.bound(player);
-    return heart != null && plugin.settings.passive(heart.type) ? heart : null;
+    return heart != null && heart.type.undead() && plugin.settings.passive(heart.type)
+        ? heart
+        : null;
   }
 
   void tick() {
@@ -139,7 +141,8 @@ final class HeartRevival implements Listener {
             () -> {
               Player player = event.getPlayer();
               var heart = plugin.protection.bound(player);
-              if (heart == null || !player.isOnline() || player.isDead()) return;
+              if (heart == null || !heart.type.undead() || !player.isOnline() || player.isDead())
+                return;
               reset(heart);
               clearModifier(player);
               plugin.abilities.refreshInfections();

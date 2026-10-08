@@ -40,7 +40,10 @@ class GrantTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = MythicType.class, mode = EnumSource.Mode.EXCLUDE, names = "WITHERED")
+  @EnumSource(
+      value = MythicType.class,
+      mode = EnumSource.Mode.EXCLUDE,
+      names = {"WITHERED", "NEPHILIM"})
   void givesRegisteredPrimaryAndDurablyConsumesBothAllowances(MythicType type) {
     give(type);
     var artifact = plugin.protection.carried(fixture.player);

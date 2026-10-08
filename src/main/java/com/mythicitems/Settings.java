@@ -51,6 +51,39 @@ public final class Settings {
           || t == MythicType.TOTEM)
         add(t, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     }
+    add(MythicType.SERAPH, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
+    for (var t : List.of(MythicType.SERAPH, MythicType.NEPHILIM)) {
+      n(t, "absorption", "Revival absorption hearts", 20, 0, 100, 1, false);
+      n(t, "regen-level", "Revival regeneration level", 5, 0, 10, 1, true);
+      n(t, "regen-time", "Revival regeneration seconds", 3, .1, 60, .1, false);
+      n(t, "sharing", "Share positive potion effects", 1, 0, 1, 1, true);
+      n(t, "fire-resistance", "Permanent fire resistance", 1, 0, 1, 1, true);
+    }
+    n(MythicType.SERAPH, "cursing", "Spread child curses", 1, 0, 1, 1, true);
+    n(MythicType.SERAPH, "power-cap", "Maximum holy power", 100, 80, 1000, 10, false);
+    n(MythicType.SERAPH, "power-regen", "Holy power per second", 1, 0, 100, .1, false);
+    n(MythicType.SERAPH, "health-per-power", "Maximum HP per holy power", .2, 0, 2, .05, false);
+    n(MythicType.SERAPH, "charge-min", "Minimum flight charge seconds", .5, .05, 3, .05, false);
+    n(MythicType.SERAPH, "charge", "Maximum flight charge seconds", 3, .1, 30, .1, false);
+    n(MythicType.SERAPH, "dash-cost", "Flight power per charged second", 10, .1, 100, 1, false);
+    n(MythicType.SERAPH, "speed-min", "Minimum flight blocks per tick", 1.2, .1, 5, .1, false);
+    n(MythicType.SERAPH, "speed-max", "Maximum flight blocks per tick", 3, .1, 5, .1, false);
+    n(MythicType.SERAPH, "cooldown-min", "Minimum flight cooldown seconds", 3, 0, 600, 1, false);
+    n(MythicType.SERAPH, "cooldown", "Maximum flight cooldown seconds", 18, 0, 600, 1, false);
+    n(MythicType.SERAPH, "dash-time", "Flight tracking seconds", .5, .05, 5, .05, false);
+    n(MythicType.SERAPH, "fire-damage", "Holy fire true damage per tick", 2, 0, 100, .5, false);
+    n(MythicType.SERAPH, "fire-time", "Holy fire lifetime seconds", 10, .05, 60, 1, false);
+    n(MythicType.SERAPH, "sword-charge", "Judgment charge seconds", 3, .1, 30, .1, false);
+    n(MythicType.SERAPH, "sword-cost", "Judgment holy power cost", 80, 0, 1000, 5, false);
+    n(MythicType.SERAPH, "sword-cooldown", "Judgment cooldown seconds", 30, 0, 600, 1, false);
+    n(MythicType.SERAPH, "sword-radius", "Judgment radius blocks", 10, 1, 32, 1, false);
+    n(MythicType.SERAPH, "sword-damage", "Judgment center damage", 100, 0, 1000, 5, false);
+    n(MythicType.SERAPH, "sword-launch", "Judgment upward velocity", 1.2, 0, 5, .1, false);
+    n(MythicType.SERAPH, "sword-knockback", "Shockwave horizontal velocity", 1, 0, 5, .1, false);
+    n(MythicType.SERAPH, "slow-level", "Judgment slowness level", 3, 0, 10, 1, true);
+    n(MythicType.SERAPH, "slow-time", "Judgment slowness seconds", 5, .1, 60, .5, false);
+    n(MythicType.SERAPH, "critical-cost", "Critical strike holy power cost", 5, 0, 1000, 1, false);
+    n(MythicType.SERAPH, "critical-damage", "Critical strike bonus damage", 10, 0, 1000, 1, false);
     n(MythicType.GUARDIAN, "strength", "Water strength level", 3, 0, 10, 1, true);
     n(MythicType.GUARDIAN, "grace", "Dolphin's Grace", 1, 0, 1, 1, true);
     n(MythicType.GUARDIAN, "breathing", "Water breathing", 1, 0, 1, 1, true);

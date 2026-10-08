@@ -19,6 +19,10 @@ interface NativeBridge {
     }
   }
 
+  default boolean gameTicking() {
+    return true;
+  }
+
   default void summonTarget(org.bukkit.entity.Mob mob, org.bukkit.entity.LivingEntity target) {
     mob.setTarget(target);
   }
@@ -51,7 +55,7 @@ interface NativeBridge {
   }
 
   /** API-only fallback; Paper uses its native damage pipeline below. */
-  default boolean trueDamage(Player owner, Player victim, double damage) {
+  default boolean trueDamage(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
     var event =
         new org.bukkit.event.entity.EntityDamageByEntityEvent(
             owner,
@@ -69,6 +73,11 @@ interface NativeBridge {
   default void adoptSkull(org.bukkit.entity.WitherSkull skull) {}
 
   default void tick() {}
+
+  /** Presentation only; does not alter server scoreboard membership. */
+  default void curseNames() {}
+
+  default void holyLightning(org.bukkit.entity.LivingEntity target) {}
 
   /** Suppress the ordinary player/zombie death feedback for a curse exhaustion. */
   default void heartDeath(Player player) {}

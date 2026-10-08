@@ -13,6 +13,7 @@ import org.bukkit.event.player.*;
 import org.bukkit.inventory.*;
 
 final class Menus implements Listener, CommandExecutor, TabCompleter {
+  private static final int[] CATALOG_SLOTS = {10, 11, 12, 13, 14, 15, 16, 20, 24};
   private final MythicItemsPlugin plugin;
   private final Map<UUID, Prompt> prompts = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -118,8 +119,8 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       return;
     }
     MythicType type = args.length == 3 ? MythicType.parse(args[2]) : null;
-    if (type == null || type == MythicType.WITHERED) {
-      sender.sendMessage("/mythics give <player> <guardian|sculk|dial|rend|totem|blazing>");
+    if (type == null || type.child()) {
+      sender.sendMessage("/mythics give <player> <guardian|sculk|dial|rend|totem|blazing|seraph>");
       return;
     }
     Player target = plugin.getServer().getPlayerExact(args[1]);
@@ -252,8 +253,8 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     if (type == null) {
       int i = 0;
       for (var t : MythicType.values()) {
-        if (t != MythicType.WITHERED || viewer.isOp())
-          inv.setItem(10 + i, plugin.items.preview(t, viewer));
+        if (!t.child() || viewer.isOp())
+          inv.setItem(CATALOG_SLOTS[i], plugin.items.preview(t, viewer));
         i++;
       }
       if (viewer.isOp())
@@ -291,7 +292,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       if (admin) {
         inv.setItem(
             49, button(Material.BARRIER, "Reset settings", "Restore this item's ability defaults"));
-        if (type != MythicType.WITHERED)
+        if (!type.child())
           inv.setItem(
               50, button(Material.CRAFTING_TABLE, "Edit recipe", "Open ConfigurableCrafts"));
       }
@@ -323,9 +324,12 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       return;
     }
     if (h.type == null) {
-      if (slot >= 10 && slot < 10 + MythicType.values().length)
-        openLater(p, MythicType.values()[slot - 10], h.admin, 0);
-      else if (slot == 22) openLater(p, null, p.hasPermission("mythicitems.admin"), 0);
+      for (int i = 0; i < CATALOG_SLOTS.length; i++)
+        if (slot == CATALOG_SLOTS[i]) {
+          openLater(p, MythicType.values()[i], h.admin, 0);
+          return;
+        }
+      if (slot == 22) openLater(p, null, p.hasPermission("mythicitems.admin"), 0);
       return;
     }
     if (slot == 45) {
@@ -346,7 +350,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       plugin.refreshAll();
       return;
     }
-    if (slot == 50 && h.type != MythicType.WITHERED) {
+    if (slot == 50 && !h.type.child()) {
       plugin
           .getServer()
           .getScheduler()
@@ -358,8 +362,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       int i = n - h.page * 12, valueSlot = 10 + i / 4 * 9 + i % 4 * 2;
       var s = specs.get(n);
       if (slot == valueSlot + 1) {
-        prompts.put(
-            p.getUniqueId(), new Prompt(h.type, s, h.page, System.currentTimeMillis() + 60000));
+        prompts.put(p.getUniqueId(), new Prompt(h.type, s, h.page, plugin.store.gameTick + 1200));
         plugin.getServer().getScheduler().runTask(plugin, () -> p.closeInventory());
         p.sendMessage(
             Items.text(
@@ -402,7 +405,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
               Player p = e.getPlayer();
               if (prompts.remove(p.getUniqueId(), prompt) && p.isOnline()) {
                 if (!p.isOp() || !p.hasPermission("mythicitems.admin")) return;
-                if (System.currentTimeMillis() > prompt.expires) {
+                if (plugin.store.gameTick > prompt.expires) {
                   p.sendMessage("The prompt expired.");
                   return;
                 }
@@ -457,7 +460,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
         && args[0].equalsIgnoreCase("give")
         && sender.hasPermission("mythicitems.admin"))
       return Arrays.stream(MythicType.values())
-          .filter(t -> t != MythicType.WITHERED)
+          .filter(t -> !t.child())
           .map(t -> t.key)
           .filter(key -> key.startsWith(args[2].toLowerCase(Locale.ROOT)))
           .toList();

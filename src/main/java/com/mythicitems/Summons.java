@@ -7,10 +7,13 @@ import org.bukkit.persistence.PersistentDataType;
 
 final class Summons {
   static final NamespacedKey OWNER = new NamespacedKey("mythicitems", "summoner"),
-      EXPIRY = new NamespacedKey("mythicitems", "expiry"),
-      CREATED = new NamespacedKey("mythicitems", "summon_created"),
+      EXPIRY = new NamespacedKey("mythicitems", "expiry_tick"),
+      CREATED = new NamespacedKey("mythicitems", "summon_created_epoch"),
       DAWN = new NamespacedKey("mythicitems", "dawn");
   private final MythicItemsPlugin plugin;
+  private static final NamespacedKey
+      LEGACY_CREATED = new NamespacedKey("mythicitems", "summon_created"),
+      LEGACY_EXPIRY = new NamespacedKey("mythicitems", "expiry");
   private long formationTick;
   private final Map<UUID, Mob> mobs = new HashMap<>();
   private final Map<UUID, UUID> targets = new HashMap<>();
@@ -24,10 +27,22 @@ final class Summons {
   void adopt(Entity e) {
     if (e instanceof Mob m && owner(m) != null) {
       String type = m instanceof Creaking ? "dial" : "blazing";
+      var data = m.getPersistentDataContainer();
+      boolean legacy = !data.has(CREATED);
       long created =
-          m.getPersistentDataContainer().getOrDefault(CREATED, PersistentDataType.LONG, 0L);
-      if (plugin.getConfig().getLong("summon-purge." + type, -1) >= created) m.remove();
+          data.getOrDefault(legacy ? LEGACY_CREATED : CREATED, PersistentDataType.LONG, 0L);
+      if (plugin.getConfig().getLong((legacy ? "summon-purge." : "summon-purge-epoch.") + type, -1)
+          >= created) m.remove();
       else {
+        if (legacy) data.set(CREATED, PersistentDataType.LONG, plugin.store.nextEntitySequence());
+        if (!data.has(EXPIRY))
+          data.set(
+              EXPIRY,
+              PersistentDataType.LONG,
+              plugin.store.legacyDeadline(
+                  data.getOrDefault(LEGACY_EXPIRY, PersistentDataType.LONG, 0L)));
+        data.remove(LEGACY_CREATED);
+        data.remove(LEGACY_EXPIRY);
         if (m instanceof Creaking) m.setInvulnerable(true);
         mobs.put(m.getUniqueId(), m);
       }
@@ -76,12 +91,12 @@ final class Summons {
       mob.getPersistentDataContainer()
           .set(OWNER, PersistentDataType.STRING, p.getUniqueId().toString());
       mob.getPersistentDataContainer()
-          .set(CREATED, PersistentDataType.LONG, System.currentTimeMillis());
+          .set(CREATED, PersistentDataType.LONG, plugin.store.nextEntitySequence());
       mob.getPersistentDataContainer()
           .set(
               EXPIRY,
               PersistentDataType.LONG,
-              creakings ? Long.MAX_VALUE : System.currentTimeMillis() + (long) (seconds * 1000));
+              creakings ? Long.MAX_VALUE : plugin.store.gameTick + StateStore.ticks(seconds));
       if (creakings)
         mob.getPersistentDataContainer()
             .set(
@@ -120,7 +135,7 @@ final class Summons {
           dawn =
               mob.getPersistentDataContainer()
                   .getOrDefault(DAWN, PersistentDataType.LONG, Long.MAX_VALUE);
-      if (System.currentTimeMillis() >= expiry || mob.getWorld().getFullTime() >= dawn) {
+      if (plugin.store.gameTick >= expiry || mob.getWorld().getFullTime() >= dawn) {
         mob.getWorld()
             .spawnParticle(Particle.SMOKE, mob.getLocation().add(0, 1, 0), 15, .3, .6, .3, .02);
         mob.remove();
@@ -265,9 +280,11 @@ final class Summons {
       }
     }
     // Unloaded summons retain an expiry tombstone checked when they are adopted.
-    long epoch = System.currentTimeMillis();
-    plugin.getConfig().set("summon-purge." + type.key, epoch);
+    long epoch = plugin.store.nextEntitySequence();
+    plugin.getConfig().set("summon-purge-epoch." + type.key, epoch);
+    plugin.getConfig().set("summon-purge." + type.key, Long.MAX_VALUE);
     plugin.saveConfig();
+    plugin.store.save();
   }
 
   boolean canAttack(Mob mob, Player owner, LivingEntity target) {

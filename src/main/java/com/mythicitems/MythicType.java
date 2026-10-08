@@ -46,7 +46,15 @@ public enum MythicType {
       Material.WITHER_SKELETON_SKULL,
       Material.NETHERITE_INGOT,
       Material.NETHER_STAR),
-  WITHERED("withered", "Withered Heart", 0xa47791, null, null, null);
+  WITHERED("withered", "Withered Heart", 0xa47791, null, null, null),
+  SERAPH(
+      "seraph",
+      "Seraph Heart",
+      0xffcf54,
+      Material.TOTEM_OF_UNDYING,
+      Material.NETHERITE_INGOT,
+      Material.NETHER_STAR),
+  NEPHILIM("nephilim", "Nephilim Heart", 0xffcf54, null, null, null);
   public final String key, title;
   public final TextColor color;
   public final Material corner, edge, center;
@@ -61,7 +69,23 @@ public enum MythicType {
   }
 
   public boolean heart() {
+    return undead() || angel();
+  }
+
+  public boolean undead() {
     return this == BLAZING || this == WITHERED;
+  }
+
+  public boolean angel() {
+    return this == SERAPH || this == NEPHILIM;
+  }
+
+  public boolean child() {
+    return this == WITHERED || this == NEPHILIM;
+  }
+
+  public MythicType childType() {
+    return angel() ? NEPHILIM : WITHERED;
   }
 
   public Material base() {

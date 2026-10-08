@@ -49,7 +49,7 @@ public final class Abilities implements Listener {
   private static final NamespacedKey ATTACK = new NamespacedKey("mythicitems", "undead_attack"),
       SPEED = new NamespacedKey("mythicitems", "pale_speed"),
       SKULL = new NamespacedKey("mythicitems", "skull"),
-      SKULL_CREATED = new NamespacedKey("mythicitems", "skull_created"),
+      SKULL_CREATED = new NamespacedKey("mythicitems", "skull_created_epoch"),
       INFECTION = new NamespacedKey("mythicitems", "infection_health"),
       RAGE_HEALTH = new NamespacedKey("mythicitems", "rage_health");
 
@@ -86,7 +86,8 @@ public final class Abilities implements Listener {
     wrath = new EvokerWrath(p);
     terrain = new Terrain(p);
     summons = new Summons(p);
-    creakingDrain = new CreakingDrain(settings, System::currentTimeMillis);
+    creakingDrain =
+        new CreakingDrain(settings, () -> plugin.store.gameTick, plugin.store::legacyDeadline);
     sculkParticles = new SculkParticles(settings);
     geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild);
     for (var world : p.getServer().getWorlds())
@@ -107,7 +108,7 @@ public final class Abilities implements Listener {
 
   private boolean undead(Player p) {
     var a = plugin.protection.bound(p);
-    return a != null && settings.passive(a.type);
+    return a != null && a.type.undead() && settings.passive(a.type);
   }
 
   boolean eligible(Player owner, LivingEntity target) {
@@ -128,14 +129,14 @@ public final class Abilities implements Listener {
   }
 
   private boolean ready(Player p, StateStore.Artifact a, String key) {
-    long remaining = a.cooldowns.getOrDefault(key, 0L) - System.currentTimeMillis();
+    long remaining = a.cooldowns.getOrDefault(key, 0L) - plugin.store.gameTick;
     if (remaining <= 0) return true;
-    p.sendActionBar(Items.text("Ready in " + (remaining + 999) / 1000 + "s", a.type.color));
+    p.sendActionBar(Items.text("Ready in " + (remaining + 19) / 20 + "s", a.type.color));
     return false;
   }
 
   private void cooldown(StateStore.Artifact a, String key, double seconds) {
-    a.cooldowns.put(key, System.currentTimeMillis() + (long) (seconds * 1000));
+    a.cooldowns.put(key, plugin.store.gameTick + StateStore.ticks(seconds));
     plugin.store.save();
   }
 
@@ -150,7 +151,7 @@ public final class Abilities implements Listener {
     Player p = e.getPlayer();
     var a = plugin.items.state(e.getItem());
     // Passive hearts must never suppress the player's ordinary interaction.
-    if (a == null || a.type == MythicType.WITHERED) return;
+    if (a == null || a.type.child()) return;
     if (!settings.active(a.type) || !p.hasPermission("mythicitems.use")) return;
     if (a.type == MythicType.DIAL && !p.isSneaking()) return;
     e.setUseInteractedBlock(Event.Result.DENY);
@@ -168,7 +169,8 @@ public final class Abilities implements Listener {
     }
     if (existing != null) {
       if (!existing.id.equals(a.id)
-          || existing.summoning != (a.type == MythicType.BLAZING && p.isSneaking())
+          || existing.summoning
+              != ((a.type == MythicType.BLAZING || a.type == MythicType.SERAPH) && p.isSneaking())
           || a.type == MythicType.REND
               && (existing.rend.sneak() != p.isSneaking()
                   || existing.rend.closing() != null
@@ -183,7 +185,9 @@ public final class Abilities implements Listener {
     String key =
         a.type == MythicType.GUARDIAN && !p.isSneaking()
             ? "geyser"
-            : a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
+            : a.type == MythicType.SERAPH
+                ? p.isSneaking() ? "sword" : "dash"
+                : a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
     PocketDimensions.Action rend = null;
     if (a.type == MythicType.REND) {
       rend = plugin.pockets.prepare(p, plugin.pockets.action(p));
@@ -193,6 +197,10 @@ public final class Abilities implements Listener {
       }
     }
     if (a.type != MythicType.REND && !ready(p, a, key)) {
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
+    if (a.type == MythicType.SERAPH && !plugin.angels.canCharge(p, a, p.isSneaking())) {
       e.setUseItemInHand(Event.Result.DENY);
       return;
     }
@@ -210,7 +218,7 @@ public final class Abilities implements Listener {
     }
     Charge c = new Charge(a, tick);
     c.geyser = a.type == MythicType.GUARDIAN && !p.isSneaking();
-    c.summoning = a.type == MythicType.BLAZING && p.isSneaking();
+    c.summoning = (a.type == MythicType.BLAZING || a.type == MythicType.SERAPH) && p.isSneaking();
     if (a.type == MythicType.REND) c.rend = rend;
     charges.put(p.getUniqueId(), c);
     if (a.type == MythicType.GUARDIAN) {
@@ -260,6 +268,7 @@ public final class Abilities implements Listener {
 
   private double chargeSeconds(Charge c) {
     if (c.geyser) return 5;
+    if (c.type == MythicType.SERAPH) return v(c.type, c.summoning ? "sword-charge" : "charge");
     if (c.type == MythicType.REND && c.rend.sneak())
       return v(c.type, c.rend.closing() == null ? "portal-charge" : "close-charge");
     return c.summoning ? v(c.type, "summon-charge") : v(c.type, "charge");
@@ -295,7 +304,7 @@ public final class Abilities implements Listener {
   private boolean chargeMode(Player p, Charge c) {
     if (c.type == MythicType.GUARDIAN) return c.geyser != p.isSneaking();
     if (c.type == MythicType.REND) return c.rend.sneak() == p.isSneaking();
-    return c.type == MythicType.BLAZING
+    return c.type == MythicType.BLAZING || c.type == MythicType.SERAPH
         ? c.summoning == p.isSneaking()
         : c.type != MythicType.GUARDIAN && c.type != MythicType.DIAL || p.isSneaking();
   }
@@ -316,6 +325,11 @@ public final class Abilities implements Listener {
       if (pressure > 0 && geysers.release(p, pressure))
         cooldown(held, "geyser", v(c.type, "geyser-cooldown"));
       cancelCharge(p);
+      return;
+    }
+    if (c.type == MythicType.SERAPH && !c.summoning && plugin.angels.dash(p, held, c.work)) {
+      cancelCharge(p);
+      p.clearActiveItem();
       return;
     }
     if (c.type == MythicType.SCULK && blast(p, c)) cancelCharge(p);
@@ -384,6 +398,7 @@ public final class Abilities implements Listener {
         && (c.type == MythicType.REND
             || c.type == MythicType.GUARDIAN
             || c.type == MythicType.BLAZING
+            || c.type == MythicType.SERAPH
             || c.type == MythicType.DIAL)) suspend(e.getPlayer());
   }
 
@@ -404,6 +419,12 @@ public final class Abilities implements Listener {
 
   private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
     if (c.activated) return;
+    if (c.type == MythicType.SERAPH) {
+      if (c.summoning && c.work >= chargeSeconds(c) * 20) plugin.angels.sword(p, a);
+      cancelCharge(p);
+      p.clearActiveItem();
+      return;
+    }
     if (c.type == MythicType.TOTEM && c.work < chargeSeconds(c) * 20) return;
     if (c.type == MythicType.BLAZING && !c.summoning && c.work < chargeSeconds(c) * 20) return;
     if (c.type == MythicType.REND) {
@@ -478,7 +499,7 @@ public final class Abilities implements Listener {
           .set(SKULL, PersistentDataType.STRING, p.getUniqueId().toString());
       skull
           .getPersistentDataContainer()
-          .set(SKULL_CREATED, PersistentDataType.LONG, System.currentTimeMillis());
+          .set(SKULL_CREATED, PersistentDataType.LONG, plugin.store.nextEntitySequence());
     }
     activationFeedback(p, a.type, false);
   }
@@ -509,6 +530,21 @@ public final class Abilities implements Listener {
   }
 
   private void chargeFeedback(Player p, Charge c, StateStore.Artifact artifact) {
+    if (c.type == MythicType.SERAPH) {
+      plugin.angels.chargeFeedback(p, c.summoning, tick % 5 == 0);
+      if (tick - c.lastChargeSound >= 20) {
+        c.lastChargeSound = tick;
+        p.getWorld()
+            .playSound(
+                p.getLocation(),
+                c.summoning
+                    ? "minecraft:block.beacon.power_select"
+                    : "minecraft:item.firecharge.use",
+                .5f,
+                1.5f);
+      }
+      return;
+    }
     var world = p.getWorld();
     Location at = p.getLocation().add(0, 1, 0);
     if (tick % 5 == 0) {
@@ -702,6 +738,12 @@ public final class Abilities implements Listener {
                 c.work++;
                 if (c.type == MythicType.SCULK || c.geyser)
                   c.work = Math.min(c.work, chargeSeconds(c) * 20);
+                if (c.type == MythicType.SERAPH && !c.summoning)
+                  c.work =
+                      Math.min(
+                          c.work,
+                          Math.min(
+                              chargeSeconds(c) * 20, a.holyPower * 20 / v(c.type, "dash-cost")));
                 if (!c.firing) chargeFeedback(p, c, a);
                 if (c.geyser)
                   bar(
@@ -713,32 +755,40 @@ public final class Abilities implements Listener {
                 else {
                   double fraction = c.work / (chargeSeconds(c) * 20);
                   String title =
-                      c.type == MythicType.SCULK
-                          ? "Spend "
-                              + Items.format(
-                                  StateStore.levelAtXp(
-                                      Math.min(
-                                          a.xp,
-                                          StateStore.selectedXp(
-                                              c.bank, (long) c.work, chargeSeconds(c)))))
-                              + " levels"
-                          : c.type == MythicType.REND
-                              ? c.rend.sneak()
-                                  ? c.rend.closing() == null
-                                      ? "Opening pocket portal"
-                                      : "Closing pocket portal"
-                                  : "Rend blink charge"
-                              : c.type == MythicType.DIAL
-                                  ? "Awakening creakings"
-                                  : c.type == MythicType.TOTEM
-                                      ? "Evoker’s Wrath"
-                                      : c.summoning ? "Raising undead" : "Wither skull charge";
+                      c.type == MythicType.SERAPH
+                          ? c.summoning
+                              ? "Judgment · " + Items.format(v(c.type, "sword-cost")) + " power"
+                              : "Holy Flight · "
+                                  + Items.format(c.work / 20 * v(c.type, "dash-cost"))
+                                  + " power"
+                          : c.type == MythicType.SCULK
+                              ? "Spend "
+                                  + Items.format(
+                                      StateStore.levelAtXp(
+                                          Math.min(
+                                              a.xp,
+                                              StateStore.selectedXp(
+                                                  c.bank, (long) c.work, chargeSeconds(c)))))
+                                  + " levels"
+                              : c.type == MythicType.REND
+                                  ? c.rend.sneak()
+                                      ? c.rend.closing() == null
+                                          ? "Opening pocket portal"
+                                          : "Closing pocket portal"
+                                      : "Rend blink charge"
+                                  : c.type == MythicType.DIAL
+                                      ? "Awakening creakings"
+                                      : c.type == MythicType.TOTEM
+                                          ? "Evoker’s Wrath"
+                                          : c.summoning ? "Raising undead" : "Wither skull charge";
                   bar(
                       p,
                       title,
                       fraction,
                       c.type == MythicType.SCULK ? BossBar.Color.BLUE : BossBar.Color.PURPLE);
-                  if (fraction >= 1 && c.type != MythicType.SCULK) finishFixedCharge(p, c, a);
+                  if (fraction >= 1
+                      && c.type != MythicType.SCULK
+                      && !(c.type == MythicType.SERAPH && !c.summoning)) finishFixedCharge(p, c, a);
                 }
               }
             }
@@ -1197,6 +1247,7 @@ public final class Abilities implements Listener {
     }
     if (e.getEntity() instanceof Player victim
         && undead(victim)
+        && !plugin.angels.abilityHit(e)
         && source != null
         && e.getDamager() instanceof Player
         && (e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
@@ -1231,10 +1282,21 @@ public final class Abilities implements Listener {
                 settings.integer(MythicType.BLAZING, "wither-level") - 1));
       if (target instanceof Player victim) {
         cureHits.remove(victim.getUniqueId());
-        if (plugin.protection.bound(victim) != null
+        var victimHeart = plugin.protection.bound(victim);
+        if (victimHeart != null
+            && victimHeart.type.undead()
+            && !plugin.angels.abilityHit(e)
             && e.getDamager() instanceof Player
             && source.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.SMITE) > 0
             && victim.hasPotionEffect(PotionEffectType.WEAKNESS)
+            && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
+        if (victimHeart != null
+            && victimHeart.type.angel()
+            && plugin.protection.bound(source) == null
+            && e.getDamager() instanceof Player
+            && e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
+            && e.isCritical()
+            && source.getInventory().getItemInMainHand().getType().name().endsWith("_AXE")
             && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
       }
     }
@@ -1337,6 +1399,11 @@ public final class Abilities implements Listener {
   @EventHandler(priority = EventPriority.HIGHEST)
   public void resurrect(EntityResurrectEvent e) {
     if (!(e.getEntity() instanceof Player p)) return;
+    var bound = plugin.protection.bound(p);
+    if (bound != null && bound.type.angel() && settings.passive(bound.type)) {
+      e.setCancelled(true);
+      return;
+    }
     if (undead(p)) {
       e.setCancelled(true);
       return;
@@ -1418,13 +1485,21 @@ public final class Abilities implements Listener {
     Player killer = victim.getKiller();
     if (killer == null && owner != null && tick - last <= 200)
       killer = plugin.getServer().getPlayer(owner);
-    if (heart == null
-        && killer != null
-        && passive(killer, MythicType.BLAZING)
-        && settings.on(MythicType.BLAZING, "cursing")) {
+    var killerHeart = killer == null ? null : plugin.protection.bound(killer);
+    if (killerHeart != null && settings.passive(killerHeart.type)) {
+      var parent =
+          killerHeart.type.child() ? plugin.store.artifacts.get(killerHeart.parent) : killerHeart;
+      if (parent == null || !settings.passive(parent.type) || !settings.on(parent.type, "cursing"))
+        return;
+      if (heart != null && heart.type.child() && heart.type.angel() != killerHeart.type.angel()) {
+        e.getDrops().removeIf(s -> heart.id.equals(Items.id(s)));
+        plugin.protection.convert(victim, parent);
+        return;
+      }
+      if (heart != null || killerHeart.type.child()) return;
       var old = plugin.protection.carried(victim);
       if (old != null) e.getDrops().removeIf(s -> old.id.equals(Items.id(s)));
-      plugin.protection.curse(victim, plugin.protection.inventory(killer));
+      plugin.protection.curse(victim, parent);
     }
   }
 
@@ -1454,11 +1529,23 @@ public final class Abilities implements Listener {
               creakingDrain.adopt(entity);
               if (entity instanceof WitherSkull skull
                   && skull.getPersistentDataContainer().has(SKULL)) {
-                if (skull
-                        .getPersistentDataContainer()
-                        .getOrDefault(SKULL_CREATED, PersistentDataType.LONG, 0L)
-                    <= plugin.getConfig().getLong("skull-purge", -1L)) skull.remove();
-                else plugin.nativeBridge.adoptSkull(skull);
+                var data = skull.getPersistentDataContainer();
+                var legacyCreated = new NamespacedKey("mythicitems", "skull_created");
+                boolean legacy = !data.has(SKULL_CREATED);
+                long created =
+                    data.getOrDefault(
+                        legacy ? legacyCreated : SKULL_CREATED, PersistentDataType.LONG, 0L);
+                if (created
+                    <= plugin
+                        .getConfig()
+                        .getLong(legacy ? "skull-purge" : "skull-purge-epoch", -1L)) skull.remove();
+                else {
+                  if (legacy)
+                    data.set(
+                        SKULL_CREATED, PersistentDataType.LONG, plugin.store.nextEntitySequence());
+                  data.remove(legacyCreated);
+                  plugin.nativeBridge.adoptSkull(skull);
+                }
               }
             });
   }
@@ -1498,6 +1585,7 @@ public final class Abilities implements Listener {
     hideBar(p);
     hideCooldowns(p);
     clearUndead(p);
+    plugin.angels.depart(p);
     clearRage(p);
     modifier(p, Attribute.MOVEMENT_SPEED, SPEED, 0, AttributeModifier.Operation.ADD_SCALAR);
     plugin.store.save();
@@ -1509,6 +1597,7 @@ public final class Abilities implements Listener {
       Rage rage = rages.get(p.getUniqueId());
       if (rage != null) rageHearts(p, Math.max(.05, (rage.end - tick) / 20.0));
     }
+    plugin.angels.refresh();
   }
 
   private void rageHearts(Player p, double seconds) {
@@ -1555,12 +1644,13 @@ public final class Abilities implements Listener {
   }
 
   void purge(MythicType type) {
+    if (type == MythicType.SERAPH) plugin.angels.purge();
     if (type == MythicType.TOTEM) wrath.clear();
     if (type == MythicType.SCULK) sculkParticles.clear();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       Charge c = charges.get(p.getUniqueId());
       if (c != null
-          && (c.type == type || type == MythicType.BLAZING && c.type == MythicType.WITHERED))
+          && (c.type == type || type.heart() && !type.child() && c.type == type.childType()))
         cancelCharge(p);
       hideCooldowns(p);
       if (type == MythicType.TOTEM) clearRage(p);
@@ -1568,7 +1658,9 @@ public final class Abilities implements Listener {
     summons.purge(type);
     terrain.purge(type);
     if (type == MythicType.BLAZING) {
-      plugin.getConfig().set("skull-purge", System.currentTimeMillis());
+      plugin.getConfig().set("skull-purge-epoch", plugin.store.nextEntitySequence());
+      plugin.getConfig().set("skull-purge", Long.MAX_VALUE);
+      plugin.store.save();
       plugin.saveConfig();
       for (World w : plugin.getServer().getWorlds())
         for (WitherSkull skull : w.getEntitiesByClass(WitherSkull.class))
@@ -1603,22 +1695,28 @@ public final class Abilities implements Listener {
     }
     if (a != null) {
       for (var entry : a.cooldowns.entrySet()) {
-        double seconds = (entry.getValue() - System.currentTimeMillis()) / 1000.0;
+        double seconds = (entry.getValue() - plugin.store.gameTick) / 20.0;
         if (seconds <= 0) continue;
         String title =
-            entry.getKey().equals("geyser")
-                ? "Abyssal geyser"
-                : entry.getKey().equals("summons")
-                    ? "Undead legion"
-                    : entry.getKey().equals("freeze") ? "Crystallization" : a.type.title;
+            entry.getKey().equals("sword")
+                ? "Judgment"
+                : entry.getKey().equals("dash")
+                    ? "Holy Flight"
+                    : entry.getKey().equals("geyser")
+                        ? "Abyssal geyser"
+                        : entry.getKey().equals("summons")
+                            ? "Undead legion"
+                            : entry.getKey().equals("freeze") ? "Crystallization" : a.type.title;
         remaining.put(title, seconds);
         total.put(
             title,
             v(
                 a.type,
-                entry.getKey().equals("geyser")
-                    ? "geyser-cooldown"
-                    : entry.getKey().equals("summons") ? "summon-cooldown" : "cooldown"));
+                entry.getKey().equals("sword")
+                    ? "sword-cooldown"
+                    : entry.getKey().equals("geyser")
+                        ? "geyser-cooldown"
+                        : entry.getKey().equals("summons") ? "summon-cooldown" : "cooldown"));
       }
       if (a.type == MythicType.DIAL && p.getWorld().getEnvironment() == World.Environment.NORMAL) {
         long time = p.getWorld().getTime();
@@ -1631,7 +1729,7 @@ public final class Abilities implements Listener {
         }
       }
       if (a.type == MythicType.REND && settings.active(a.type)) {
-        double portalRemaining = plugin.pockets.creationRemaining() / 1000.0;
+        double portalRemaining = plugin.pockets.creationRemaining() / 20.0;
         if (portalRemaining > 0) {
           remaining.put("Portal creation", portalRemaining);
           total.put("Portal creation", v(a.type, "portal-create-cooldown"));
@@ -1640,8 +1738,7 @@ public final class Abilities implements Listener {
         String title = "Blinks " + a.charges + "/" + settings.integer(a.type, "cap");
         double next =
             a.charges < settings.integer(a.type, "cap")
-                ? Math.max(
-                    0, v(a.type, "recharge") - (System.currentTimeMillis() - a.recharge) / 1000.0)
+                ? Math.max(0, v(a.type, "recharge") - (plugin.store.gameTick - a.recharge) / 20.0)
                 : 0;
         remaining.put(title, next);
         total.put(title, v(a.type, "recharge"));
@@ -1658,6 +1755,13 @@ public final class Abilities implements Listener {
         remaining.put(
             "Next charge at dawn", (24000 - Math.floorMod(w.getFullTime(), 24000)) / 20.0);
         total.put("Next charge at dawn", 1200d);
+      }
+    }
+    if (heart != null && heart.type.angel() && settings.passive(heart.type) && heart.charges == 0) {
+      World w = plugin.store.primaryClock(plugin.getServer());
+      if (w != null) {
+        remaining.put("Revival at dawn", (24000 - Math.floorMod(w.getFullTime(), 24000)) / 20.0);
+        total.put("Revival at dawn", 1200d);
       }
     }
     var visible = cooldownBars.computeIfAbsent(p.getUniqueId(), id -> new HashMap<>());
@@ -1680,9 +1784,11 @@ public final class Abilities implements Listener {
                 return created;
               });
       MythicType barType =
-          entry.getKey().equals("Next charge at dawn")
-              ? MythicType.TOTEM
-              : entry.getKey().equals("Next maximum heart") ? heart.type : a.type;
+          entry.getKey().equals("Revival at dawn")
+              ? heart.type
+              : entry.getKey().equals("Next charge at dawn")
+                  ? MythicType.TOTEM
+                  : entry.getKey().equals("Next maximum heart") ? heart.type : a.type;
       long seconds = (long) Math.ceil(entry.getValue());
       String countdown =
           entry.getKey().equals("Next maximum heart")
@@ -1712,6 +1818,7 @@ public final class Abilities implements Listener {
       case DIAL -> BossBar.Color.WHITE;
       case REND -> BossBar.Color.PINK;
       case TOTEM -> BossBar.Color.YELLOW;
+      case SERAPH, NEPHILIM -> BossBar.Color.YELLOW;
       case BLAZING -> BossBar.Color.RED;
       case WITHERED -> BossBar.Color.PURPLE;
     };
@@ -1725,6 +1832,7 @@ public final class Abilities implements Listener {
   }
 
   void shutdown() {
+    if (plugin.angels != null) plugin.angels.shutdown();
     wrath.clear();
     sculkParticles.clear();
     for (Player p : plugin.getServer().getOnlinePlayers()) {

@@ -38,10 +38,10 @@ class CreakingDrainTest {
     drain.hit(fixture.player);
     assertEquals(18, maximum());
     assertEquals(18, fixture.player.getHealth());
-    now = 59_999;
+    now = 1199;
     drain.tick();
     assertEquals(18, maximum());
-    now = 60_000;
+    now = 1200;
     drain.tick();
     assertEquals(20, maximum());
     assertEquals(18, fixture.player.getHealth());
@@ -51,15 +51,15 @@ class CreakingDrainTest {
   @Test
   void EveryHitRestartsTheSharedRecoveryTimer() {
     drain.hit(fixture.player);
-    now = 30_000;
+    now = 600;
     drain.hit(fixture.player);
-    now = 60_000;
+    now = 1200;
     drain.tick();
     assertEquals(18, maximum());
-    now = 89_999;
+    now = 1799;
     drain.tick();
     assertEquals(18, maximum());
-    now = 90_000;
+    now = 1800;
     drain.tick();
     assertEquals(20, maximum());
   }
@@ -67,16 +67,16 @@ class CreakingDrainTest {
   @Test
   void reloadRetainsTheRemainingDeadlineAndExpiredOfflineEffectsClearOnLoad() {
     drain.hit(fixture.player);
-    now = 30_000;
+    now = 600;
     var restored = new CreakingDrain(fixture.plugin.settings, () -> now);
     restored.adopt(fixture.player);
     restored.tick();
     assertEquals(19, maximum());
-    now = 60_000;
+    now = 1200;
     restored.tick();
     assertEquals(20, maximum());
     drain.hit(fixture.player);
-    now = 121_000;
+    now = 2420;
     new CreakingDrain(fixture.plugin.settings, () -> now).adopt(fixture.player);
     assertEquals(20, maximum());
   }
@@ -87,7 +87,7 @@ class CreakingDrainTest {
     assertEquals(1, maximum());
     assertEquals(1, fixture.player.getHealth());
     assertEquals(20, fixture.player.getAttribute(Attribute.MAX_HEALTH).getBaseValue());
-    now = 60_000;
+    now = 1200;
     drain.tick();
     assertEquals(20, maximum());
   }
@@ -100,9 +100,9 @@ class CreakingDrainTest {
     fixture.player.getAttribute(Attribute.MAX_HEALTH).addModifier(bonus);
     drain.hit(fixture.player);
     assertEquals(29, maximum());
-    now = 45_000;
+    now = 900;
     fixture.player.setHealth(8);
-    now = 60_000;
+    now = 1200;
     drain.tick();
     assertEquals(30, maximum());
     assertEquals(8, fixture.player.getHealth());

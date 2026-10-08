@@ -66,6 +66,11 @@ public final class Protection implements Listener {
               "You are cursed. Infect as many players as possible; each infected soul makes you"
                   + " stronger.",
               a.type.color));
+    if (newlyBound && a.type == MythicType.SERAPH)
+      p.sendMessage(
+          Items.text(
+              "Angel's Curse binds you. Share its blessings and spread it through kills.",
+              a.type.color));
   }
 
   public void curse(Player p) {
@@ -74,25 +79,75 @@ public final class Protection implements Listener {
 
   public void curse(Player p, StateStore.Artifact parent) {
     if (bound(p) != null) return;
+    if (!plugin.settings.on(
+        parent == null ? MythicType.WITHERED : parent.type.childType(), "enabled")) return;
     StateStore.Artifact old = carried(p);
     if (old != null) {
       remove(p, old.id);
       drop(p.getLocation(), old);
     }
-    var child = plugin.store.create(MythicType.WITHERED);
+    var child = plugin.store.create(parent == null ? MythicType.WITHERED : parent.type.childType());
     child.parent = parent == null ? null : parent.id;
     child.holder = p.getUniqueId();
     plugin.store.bindings.put(p.getUniqueId(), child.id);
     plugin.store.save();
-    p.getWorld().playSound(p.getLocation(), "minecraft:entity.zombie.infect", 1, 1);
+    p.getWorld()
+        .playSound(
+            p.getLocation(),
+            child.type.angel()
+                ? "minecraft:block.beacon.activate"
+                : "minecraft:entity.zombie.infect",
+            1,
+            1);
     String master =
         parent == null || parent.holder == null
-            ? "the Blazing Wither Heart holder"
+            ? "the " + (child.type.angel() ? "Seraph" : "Blazing Wither") + " Heart holder"
             : Optional.ofNullable(plugin.getServer().getOfflinePlayer(parent.holder).getName())
                 .orElse("the Blazing Wither Heart holder");
     p.sendMessage(
         Items.text(
             "You are cursed. You must serve " + master + " at all costs.", child.type.color));
+    plugin.abilities.refreshInfections();
+  }
+
+  /** Replace a child identity atomically in custody; primary hearts are never converted. */
+  void convert(Player player, StateStore.Artifact parent) {
+    var old = bound(player);
+    if (old == null
+        || !old.type.child()
+        || parent == null
+        || old.type.angel() == parent.type.angel()
+        || !plugin.settings.on(parent.type.childType(), "enabled")) return;
+    var child = plugin.store.create(parent.type.childType());
+    child.parent = parent.id;
+    child.holder = player.getUniqueId();
+    plugin.store.bindings.put(player.getUniqueId(), child.id);
+    plugin.store.artifacts.remove(old.id);
+    try {
+      plugin.store.save();
+    } catch (RuntimeException ex) {
+      plugin.store.artifacts.remove(child.id);
+      plugin.store.artifacts.put(old.id, old);
+      plugin.store.bindings.put(player.getUniqueId(), old.id);
+      throw ex;
+    }
+    remove(player, old.id);
+    plugin.abilities.clearUndead(player);
+    plugin.angels.clear(player);
+    player
+        .getWorld()
+        .playSound(
+            player.getLocation(),
+            child.type.angel()
+                ? "minecraft:block.beacon.activate"
+                : "minecraft:entity.zombie.infect",
+            1,
+            1);
+    player.sendMessage(
+        Items.text(
+            "Your curse has become "
+                + (child.type.angel() ? "Angel's Curse." : "the undead curse."),
+            child.type.color));
     plugin.abilities.refreshInfections();
   }
 
@@ -102,12 +157,23 @@ public final class Protection implements Listener {
     HeartRevival.reset(a);
     plugin.store.bindings.remove(p.getUniqueId());
     remove(p, a.id);
-    if (a.type == MythicType.WITHERED) plugin.store.artifacts.remove(a.id);
+    if (a.type.child()) plugin.store.artifacts.remove(a.id);
     else drop(p.getLocation(), a);
     plugin.store.save();
     plugin.abilities.clearUndead(p);
-    p.getWorld().playSound(p.getLocation(), "minecraft:entity.zombie_villager.cure", 1, 1);
-    p.sendMessage(Items.text("You are free of the withered curse.", MythicType.WITHERED.color));
+    plugin.angels.clear(p);
+    p.getWorld()
+        .playSound(
+            p.getLocation(),
+            a.type.angel()
+                ? "minecraft:block.beacon.deactivate"
+                : "minecraft:entity.zombie_villager.cure",
+            1,
+            1);
+    p.sendMessage(
+        Items.text(
+            "You are free of " + (a.type.angel() ? "Angel's Curse." : "the withered curse."),
+            a.type.color));
     plugin.abilities.refreshInfections();
   }
 
@@ -182,16 +248,14 @@ public final class Protection implements Listener {
 
   String recover(MythicType type) {
     Set<MythicType> types =
-        type == MythicType.BLAZING ? EnumSet.of(type, MythicType.WITHERED) : EnumSet.of(type);
+        type.heart() && !type.child() ? EnumSet.of(type, type.childType()) : EnumSet.of(type);
     Set<UUID> ids = new HashSet<>();
-    for (var a : plugin.store.artifacts.values())
-      if (a.type == type || type == MythicType.BLAZING && a.type == MythicType.WITHERED)
-        ids.add(a.id);
+    for (var a : plugin.store.artifacts.values()) if (types.contains(a.type)) ids.add(a.id);
     Map<UUID, StateStore.Artifact> previous = new LinkedHashMap<>(plugin.store.artifacts);
     Map<UUID, UUID> bindings = new HashMap<>(plugin.store.bindings);
     plugin.store.artifacts.keySet().removeAll(ids);
     plugin.store.bindings.values().removeIf(ids::contains);
-    if (type != MythicType.WITHERED) plugin.store.pendingAllowanceResets.add(type);
+    if (!type.child()) plugin.store.pendingAllowanceResets.add(type);
     try {
       plugin.store.save();
     } catch (RuntimeException ex) {
@@ -215,8 +279,16 @@ public final class Protection implements Listener {
       p.setItemOnCursor(scrub(p.getItemOnCursor(), stack -> types.contains(Items.type(stack))));
       if (bindings.containsKey(p.getUniqueId()) && ids.contains(bindings.get(p.getUniqueId()))) {
         plugin.abilities.clearUndead(p);
-        p.sendMessage(Items.text("You are free of the withered curse.", MythicType.WITHERED.color));
-        p.getWorld().playSound(p.getLocation(), "minecraft:entity.zombie_villager.cure", 1, 1);
+        plugin.angels.clear(p);
+        p.sendMessage(Items.text("Your curse has been removed.", type.color));
+        p.getWorld()
+            .playSound(
+                p.getLocation(),
+                type.angel()
+                    ? "minecraft:block.beacon.deactivate"
+                    : "minecraft:entity.zombie_villager.cure",
+                1,
+                1);
       }
     }
     for (World w : plugin.getServer().getWorlds()) {
@@ -247,7 +319,7 @@ public final class Protection implements Listener {
         + "Online copies and loaded item entities removed; "
         + offline.items()
         + " offline saved copies removed. "
-        + (type == MythicType.WITHERED
+        + (type.child()
             ? "Children cleared; parent retained. "
             : "This mythic can be crafted again. ")
         + "Unloaded copies are invalid and will be deleted on load."

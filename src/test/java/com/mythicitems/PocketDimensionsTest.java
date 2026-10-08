@@ -66,7 +66,7 @@ class PocketDimensionsTest {
     creationCooldown(10);
     open();
     Object first = pair();
-    assertTrue(pockets.creationRemaining() > 9000);
+    assertTrue(pockets.creationRemaining() > 180);
     invoke("open", new Class[] {org.bukkit.entity.Player.class, UUID.class}, aim(6), id);
     assertSame(first, pair());
     var idMethod = first.getClass().getDeclaredMethod("id");
@@ -80,15 +80,15 @@ class PocketDimensionsTest {
     fixture.plugin.protection.recover(MythicType.REND);
     id = fixture.grant(MythicType.REND).id;
     pockets = new PocketDimensions(fixture.plugin);
-    assertTrue(pockets.creationRemaining() > 9000);
+    assertTrue(pockets.creationRemaining() > 180);
     open();
     assertNull(pair());
     var ready = PocketDimensions.class.getDeclaredField("portalReadyAt");
     ready.setAccessible(true);
-    ready.setLong(pockets, System.currentTimeMillis() - 1);
+    ready.setLong(pockets, fixture.plugin.store.gameTick - 1);
     open();
     assertNotNull(pair());
-    assertTrue(pockets.creationRemaining() > 9000);
+    assertTrue(pockets.creationRemaining() > 180);
   }
 
   @Test

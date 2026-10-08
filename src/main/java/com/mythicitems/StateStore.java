@@ -10,10 +10,12 @@ public final class StateStore {
     public final UUID id;
     public final MythicType type;
     public int xp, charges = 3;
-    public long recharge = System.currentTimeMillis(), night = Long.MIN_VALUE;
+    public long recharge, night = Long.MIN_VALUE;
     public long revision;
     public double healthDeficit;
     public int healthRecoveryTicks;
+    public double holyPower;
+    public int holyRecoveryTicks;
     public final Map<String, Long> nights = new HashMap<>();
     public UUID holder;
     public UUID parent;
@@ -25,6 +27,8 @@ public final class StateStore {
     Artifact(UUID id, MythicType type) {
       this.id = id;
       this.type = type;
+      if (type.angel()) charges = 1;
+      if (type == MythicType.SERAPH) holyPower = 100;
     }
 
     public void recharge(int cap, long interval, long now) {
@@ -51,6 +55,9 @@ public final class StateStore {
   public final Map<UUID, UUID> bindings = new HashMap<>();
   public final Set<MythicType> crafted = EnumSet.noneOf(MythicType.class);
   public final Set<MythicType> pendingAllowanceResets = EnumSet.noneOf(MythicType.class);
+  public volatile long gameTick;
+  private long entitySequence;
+  private final long migrationMillis, migrationTick;
   public String clockWorld;
   public long clockDay = Long.MIN_VALUE;
   private long clockObservedDay = Long.MIN_VALUE;
@@ -65,6 +72,15 @@ public final class StateStore {
         throw new IllegalStateException("Cannot read artifact history safely", ex);
       }
     }
+    gameTick = yaml.getLong("game-tick", 0);
+    entitySequence = yaml.getLong("entity-sequence", 0);
+    boolean legacyTimers = yaml.getInt("schema-version", 0) < 4;
+    migrationMillis =
+        !legacyTimers && yaml.contains("timer-migration-millis")
+            ? yaml.getLong("timer-migration-millis")
+            : System.currentTimeMillis();
+    migrationTick = legacyTimers ? gameTick : yaml.getLong("timer-migration-tick", gameTick);
+    long migrationTime = legacyTimers ? migrationMillis : 0;
     for (String k : yaml.getStringList("crafted")) {
       var t = MythicType.parse(k);
       if (t != null) crafted.add(t);
@@ -84,8 +100,14 @@ public final class StateStore {
         if (t == null) throw new IllegalStateException("Unknown saved artifact " + id);
         var a = new Artifact(UUID.fromString(id), t);
         a.xp = s.getInt("xp");
-        a.charges = s.getInt("charges", 3);
-        a.recharge = s.getLong("recharge");
+        a.charges = s.getInt("charges", t.angel() ? 1 : 3);
+        a.holyPower = Math.max(0, s.getDouble("holy-power", t == MythicType.SERAPH ? 100 : 0));
+        a.holyRecoveryTicks = Math.max(0, s.getInt("holy-recovery-ticks"));
+        a.recharge =
+            legacyTimers
+                ? gameTick
+                    - Math.max(0, (migrationTime - s.getLong("recharge", migrationTime)) / 50)
+                : s.getLong("recharge", gameTick);
         a.night = s.getLong("night", Long.MIN_VALUE);
         a.revision = s.getLong("revision");
         a.healthDeficit = Math.max(0, s.getDouble("health-deficit"));
@@ -104,7 +126,12 @@ public final class StateStore {
         a.z = s.getDouble("z");
         var cds = s.getConfigurationSection("cooldowns");
         if (cds != null)
-          for (String key : cds.getKeys(false)) a.cooldowns.put(key, cds.getLong(key));
+          for (String key : cds.getKeys(false))
+            a.cooldowns.put(
+                key,
+                legacyTimers
+                    ? gameTick + Math.max(0, (cds.getLong(key) - migrationTime + 49) / 50)
+                    : cds.getLong(key));
         artifacts.put(a.id, a);
       }
     var b = yaml.getConfigurationSection("bindings");
@@ -120,6 +147,7 @@ public final class StateStore {
   public Artifact create(MythicType type) {
     var a = new Artifact(UUID.randomUUID(), type);
     a.rechargeDay = clockDay;
+    a.recharge = gameTick;
     artifacts.put(a.id, a);
     try {
       save();
@@ -132,7 +160,11 @@ public final class StateStore {
 
   public void save() {
     var y = new YamlConfiguration();
-    y.set("schema-version", 3);
+    y.set("schema-version", 4);
+    y.set("game-tick", gameTick);
+    y.set("entity-sequence", entitySequence);
+    y.set("timer-migration-millis", migrationMillis);
+    y.set("timer-migration-tick", migrationTick);
     y.set("clock-world", clockWorld);
     y.set("clock-day", clockDay);
     y.set("clock-observed-day", clockObservedDay);
@@ -148,6 +180,8 @@ public final class StateStore {
       y.set(p + "revision", a.revision);
       y.set(p + "health-deficit", a.healthDeficit);
       y.set(p + "health-recovery-ticks", a.healthRecoveryTicks);
+      y.set(p + "holy-power", a.holyPower);
+      y.set(p + "holy-recovery-ticks", a.holyRecoveryTicks);
       y.set(p + "parent", a.parent == null ? null : a.parent.toString());
       y.set(p + "recharge-day", a.rechargeDay);
       y.set(p + "nights", a.nights);
@@ -160,6 +194,20 @@ public final class StateStore {
     }
     bindings.forEach((p, id) -> y.set("bindings." + p, id.toString()));
     Settings.atomic(y, file);
+  }
+
+  static long ticks(double seconds) {
+    return Math.max(0, Math.round(seconds * 20));
+  }
+
+  long legacyDeadline(long millis) {
+    return millis == Long.MAX_VALUE
+        ? Long.MAX_VALUE
+        : migrationTick + Math.max(0, (millis - migrationMillis + 49) / 50);
+  }
+
+  long nextEntitySequence() {
+    return ++entitySequence;
   }
 
   public long infected(UUID parent) {
@@ -207,11 +255,16 @@ public final class StateStore {
     clockObservedDay = day;
     boolean recharged = false;
     for (var a : artifacts.values())
-      if (a.type == MythicType.TOTEM) {
+      if (a.type == MythicType.TOTEM || a.type.angel()) {
+        int capacity = a.type.angel() ? 1 : cap;
+        int increment = a.type.angel() ? 1 : gain;
         if (a.rechargeDay != Long.MIN_VALUE && clockDay > a.rechargeDay) {
           int before = a.charges;
           a.charges =
-              (int) Math.min(cap, a.charges + Math.min(cap, clockDay - a.rechargeDay) * gain);
+              (int)
+                  Math.min(
+                      capacity,
+                      a.charges + Math.min(capacity, clockDay - a.rechargeDay) * increment);
           recharged |= before != a.charges;
         }
         if (a.rechargeDay == Long.MIN_VALUE || clockDay > a.rechargeDay) {

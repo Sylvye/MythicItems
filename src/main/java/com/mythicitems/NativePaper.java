@@ -45,6 +45,14 @@ import org.bukkit.entity.Player;
 @SuppressWarnings({"unchecked", "rawtypes"})
 final class NativePaper implements NativeBridge {
   @Override
+  public boolean gameTicking() {
+    return ((org.bukkit.craftbukkit.CraftServer) plugin.getServer())
+        .getServer()
+        .tickRateManager()
+        .runsNormally();
+  }
+
+  @Override
   public void summonTarget(org.bukkit.entity.Mob mob, org.bukkit.entity.LivingEntity target) {
     if (!(mob instanceof Creaking creaking)) {
       mob.setTarget(target);
@@ -113,9 +121,9 @@ final class NativePaper implements NativeBridge {
   }
 
   @Override
-  public boolean trueDamage(Player owner, Player victim, double damage) {
+  public boolean trueDamage(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
     var attacker = ((CraftPlayer) owner).getHandle();
-    var target = ((CraftPlayer) victim).getHandle();
+    var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();
     var source =
         new net.minecraft.world.damagesource.DamageSource(
             attacker.damageSources().playerAttack(attacker).typeHolder(), attacker) {
@@ -151,6 +159,7 @@ final class NativePaper implements NativeBridge {
   private final Map<UUID, Boolean> clientWorldLoaded =
       new java.util.concurrent.ConcurrentHashMap<>();
   private final Map<UUID, EnumMap<MythicType, Set<String>>> viewerTeams = new HashMap<>();
+  private volatile Map<UUID, Map<String, PlayerTeam>> nameOverlays = Map.of();
   private final Map<UUID, MythicType> glowing = new HashMap<>();
   private final Map<UUID, Long> ambience = new HashMap<>();
   private final Map<
@@ -194,13 +203,12 @@ final class NativePaper implements NativeBridge {
     installSounds(player);
     revivals.put(
         player.getUniqueId(),
-        new Revival(
-            player.getEntityId(), System.nanoTime() + 2_000_000_000L, revivalPacket(player, item)));
+        new Revival(player.getEntityId(), ticks + 40, revivalPacket(player, item)));
   }
 
   private volatile Map<UUID, UUID> viewerWorlds = Map.of();
   private volatile Set<UUID> dialHolders = Set.of();
-  private long ticks;
+  private volatile long ticks;
 
   private record Subject(
       int id, UUID world, Vec3 position, ClientboundEntityEventPacket hurtFlash) {}
@@ -428,8 +436,8 @@ final class NativePaper implements NativeBridge {
   @Override
   public void tick() {
     ticks++;
-    heartDeaths.values().removeIf(deadline -> System.nanoTime() >= deadline);
-    revivals.values().removeIf(revival -> System.nanoTime() >= revival.deadline);
+    heartDeaths.values().removeIf(deadline -> ticks >= deadline);
+    revivals.values().removeIf(revival -> ticks >= revival.deadline);
     publishSkullPowers();
     Map<Integer, Subject> snapshot = new HashMap<>();
     Map<UUID, UUID> worlds = new HashMap<>();
@@ -444,7 +452,7 @@ final class NativePaper implements NativeBridge {
           && p.hasPermission("mythicitems.use")
           && plugin.settings.passive(held.type)) holders.add(p.getUniqueId());
       var bound = plugin.protection.bound(p);
-      if (bound != null && plugin.settings.passive(bound.type)) {
+      if (bound != null && bound.type.undead() && plugin.settings.passive(bound.type)) {
         Location l = p.getLocation();
         snapshot.put(
             p.getEntityId(),
@@ -595,12 +603,28 @@ final class NativePaper implements NativeBridge {
 
   private List<Object> transform(Object message, UUID viewer, Map<Integer, Long> deaths)
       throws IllegalAccessException {
+    if (message instanceof ClientboundSetPlayerTeamPacket packet
+        && !packet.getName().startsWith("mi_c_")) {
+      var overlays = nameOverlays.getOrDefault(viewer, Map.of());
+      if (!overlays.isEmpty()) {
+        List<Object> output = new ArrayList<>();
+        output.add(message);
+        // A server team update must not undo the presentation-only curse color.
+        for (var team : overlays.values()) {
+          output.add(ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, false));
+          output.add(
+              ClientboundSetPlayerTeamPacket.createMultiplePlayerPacket(
+                  team, team.getPlayers(), ClientboundSetPlayerTeamPacket.Action.ADD));
+        }
+        return output;
+      }
+    }
     if (message instanceof ClientboundEntityEventPacket event && event.getEventId() == 35) {
       var revival = revivals.get(viewer);
       if (revival != null
           && revival.entityId == eventEntityId.getInt(event)
           && revivals.remove(viewer, revival))
-        return System.nanoTime() < revival.deadline ? List.of(revival.packet) : List.of(message);
+        return ticks < revival.deadline ? List.of(revival.packet) : List.of(message);
     }
     if (message instanceof ClientboundRespawnPacket) clientWorldLoaded.put(viewer, false);
     if (message instanceof ClientboundBundlePacket bundle) {
@@ -675,17 +699,15 @@ final class NativePaper implements NativeBridge {
 
   @Override
   public void heartDeath(Player player) {
-    heartDeaths.put(player.getEntityId(), System.nanoTime() + 2_000_000_000L);
+    heartDeaths.put(player.getEntityId(), ticks + 40);
   }
 
   private List<Object> deathSound(Subject subject, Map<Integer, Long> deaths) {
     if (heartDeaths.containsKey(subject.id)) return List.of();
-    long now = System.nanoTime();
+    long now = ticks;
     Long previous = deaths.put(subject.id, now);
-    deaths.entrySet().removeIf(e -> now - e.getValue() > 10_000_000_000L);
-    return previous != null && now - previous < 100_000_000L
-        ? List.of()
-        : List.of(sound(subject, true));
+    deaths.entrySet().removeIf(e -> now - e.getValue() > 200);
+    return previous != null && now - previous < 2 ? List.of() : List.of(sound(subject, true));
   }
 
   @Override
@@ -1067,7 +1089,102 @@ final class NativePaper implements NativeBridge {
   }
 
   @Override
+  public void curseNames() {
+    Map<UUID, Map<String, PlayerTeam>> next = new HashMap<>();
+    for (Player viewer : plugin.getServer().getOnlinePlayers()) {
+      Map<String, PlayerTeam> names = new HashMap<>();
+      var scoreboard =
+          ((org.bukkit.craftbukkit.scoreboard.CraftScoreboard) viewer.getScoreboard()).getHandle();
+      for (Player subject : plugin.getServer().getOnlinePlayers()) {
+        var heart = plugin.protection.bound(subject);
+        if (heart == null || !plugin.settings.passive(heart.type)) continue;
+        var source = scoreboard.getPlayersTeam(subject.getName());
+        var team =
+            new PlayerTeam(
+                new Scoreboard(),
+                "mi_c_" + subject.getUniqueId().toString().replace("-", "").substring(0, 12));
+        if (source != null) {
+          team.setDisplayName(source.getDisplayName());
+          team.setPlayerPrefix(source.getPlayerPrefix());
+          team.setPlayerSuffix(source.getPlayerSuffix());
+          team.unpackOptions(source.packOptions());
+          team.setNameTagVisibility(source.getNameTagVisibility());
+          team.setDeathMessageVisibility(source.getDeathMessageVisibility());
+          team.setCollisionRule(source.getCollisionRule());
+          // Resolve viewer-relative visibility before splitting the client-side team.
+          boolean ally = source.getPlayers().contains(viewer.getName());
+          if (source.getNameTagVisibility()
+              == net.minecraft.world.scores.Team.Visibility.HIDE_FOR_OTHER_TEAMS)
+            team.setNameTagVisibility(
+                ally
+                    ? net.minecraft.world.scores.Team.Visibility.ALWAYS
+                    : net.minecraft.world.scores.Team.Visibility.NEVER);
+          else if (source.getNameTagVisibility()
+              == net.minecraft.world.scores.Team.Visibility.HIDE_FOR_OWN_TEAM)
+            team.setNameTagVisibility(
+                ally
+                    ? net.minecraft.world.scores.Team.Visibility.NEVER
+                    : net.minecraft.world.scores.Team.Visibility.ALWAYS);
+        }
+        team.setColor(Optional.of(heart.type.angel() ? TeamColor.GOLD : TeamColor.RED));
+        team.getPlayers().add(subject.getName());
+        names.put(subject.getName(), team);
+      }
+      next.put(viewer.getUniqueId(), Map.copyOf(names));
+    }
+    var previous = nameOverlays;
+    nameOverlays = Map.copyOf(next);
+    for (Player viewer : plugin.getServer().getOnlinePlayers()) {
+      var before = previous.getOrDefault(viewer.getUniqueId(), Map.of());
+      var after = next.getOrDefault(viewer.getUniqueId(), Map.of());
+      var scoreboard =
+          ((org.bukkit.craftbukkit.scoreboard.CraftScoreboard) viewer.getScoreboard()).getHandle();
+      for (var entry : before.entrySet())
+        if (!after.containsKey(entry.getKey())) {
+          send(viewer, ClientboundSetPlayerTeamPacket.createRemovePacket(entry.getValue()));
+          var source = scoreboard.getPlayersTeam(entry.getKey());
+          if (source != null)
+            send(
+                viewer,
+                ClientboundSetPlayerTeamPacket.createPlayerPacket(
+                    source, entry.getKey(), ClientboundSetPlayerTeamPacket.Action.ADD));
+        }
+      for (var entry : after.entrySet()) {
+        var old = before.get(entry.getKey());
+        if (old == null)
+          send(
+              viewer,
+              ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(entry.getValue(), true));
+        else if (!old.pack().equals(entry.getValue().pack()))
+          send(
+              viewer,
+              ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(entry.getValue(), false));
+      }
+    }
+  }
+
+  @Override
+  public void holyLightning(org.bukkit.entity.LivingEntity target) {
+    target.getWorld().strikeLightningEffect(target.getLocation());
+  }
+
+  @Override
   public void close() {
+    var overlays = nameOverlays;
+    nameOverlays = Map.of();
+    for (Player p : plugin.getServer().getOnlinePlayers()) {
+      var scoreboard =
+          ((org.bukkit.craftbukkit.scoreboard.CraftScoreboard) p.getScoreboard()).getHandle();
+      for (var entry : overlays.getOrDefault(p.getUniqueId(), Map.of()).entrySet()) {
+        send(p, ClientboundSetPlayerTeamPacket.createRemovePacket(entry.getValue()));
+        var original = scoreboard.getPlayersTeam(entry.getKey());
+        if (original != null)
+          send(
+              p,
+              ClientboundSetPlayerTeamPacket.createPlayerPacket(
+                  original, entry.getKey(), ClientboundSetPlayerTeamPacket.Action.ADD));
+      }
+    }
     revivals.clear();
     skulls.clear();
     skullPowers = Map.of();

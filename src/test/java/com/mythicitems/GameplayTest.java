@@ -240,7 +240,7 @@ class GameplayTest {
   void totemAtZeroChargesCannotRevive() {
     var a = grant(MythicType.TOTEM);
     a.charges = 0;
-    a.recharge = System.currentTimeMillis();
+    a.recharge = plugin.store.gameTick;
     var event = new EntityResurrectEvent(player, null);
     event.setCancelled(true);
     plugin.abilities.resurrect(event);

@@ -113,7 +113,7 @@ class GeyserChargeTest {
     release(charge);
     assertNull(charge());
     assertEquals(Set.of("geyser"), artifact.cooldowns.keySet());
-    assertTrue(artifact.cooldowns.get("geyser") - System.currentTimeMillis() > 29000);
+    assertTrue(artifact.cooldowns.get("geyser") - fixture.plugin.store.gameTick > 580);
     verify(world)
         .rayTrace(
             any(Location.class),
@@ -129,7 +129,7 @@ class GeyserChargeTest {
 
   @Test
   void beamCooldownLeavesGeyserAvailableAndChargingCapsWithoutFiring() throws Exception {
-    artifact.cooldowns.put("active", System.currentTimeMillis() + 30000);
+    artifact.cooldowns.put("active", fixture.plugin.store.gameTick + 600);
     assertNull(start(true));
     Object charge = start(false);
     assertNotNull(charge);

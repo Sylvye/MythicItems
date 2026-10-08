@@ -2,6 +2,16 @@
 
 Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
 
+## Gameplay timers use server ticks — 2026-10-07
+
+Java 25 / Paper 26.2 build 129: `:test` passed 336 tests with zero failures, errors, or skips. `:jar :nativeChecksJar` built successfully. All ability cooldowns, portal creation cooldowns, blink recharge, summon expiry, Creaking health recovery, and native feedback windows now use server ticks. Existing charging and effect durations share the same gated scheduler. Displays retain seconds (`s`), with 20 ticks per configured second. Tick-rate changes accelerate gameplay timers; `/tick freeze` pauses them. Day/night abilities still follow world time.
+
+State schema 4 persists the gameplay clock and imports millisecond cooldown/recharge deadlines once. Saved timers retain remaining tick time across restarts without counting server downtime. Legacy entity expiry/recovery deadlines migrate against the persisted cutover snapshot, including entities loaded later. Summon and skull purge markers use persisted sequences. Tests cover freeze, exact recharge boundaries, catch-up, migration, restart persistence, and legacy summon expiry.
+
+`nativechecks gametimers` passed asynchronously through the actual plugin scheduler: freeze pauses the clock; at tick rate 10000, hold charging activates after the configured ticks, cooldown blocks until its deadline, blink charges return, summons expire, and lost Creaking health capacity recovers. Fake clients acknowledge world loading and supply repeated held-use input. `nativechecks totemclock` passed three consecutive natural dawns with charge spending and immediate display/model refresh. `nativechecks revivalanimations` and `nativechecks pockets` passed their existing damage, packet, portal, recharge, and cooldown checks. The blink obstruction fixture now uses an actual solid obstruction. No graphical-client inspection was performed.
+
+Logs: `test-server/game-tick-native-check.log` and `test-server/game-tick-pockets-native-check.log`. Original tick rate and freeze state were restored; the isolated server stopped cleanly.
+
 ## Hexed Totem dawn recharge and bossbars — 2026-10-07
 
 Java 25 / Paper 26.2 build 129: `:test` passed 332 tests with zero failures, errors, or skips. `:jar :nativeChecksJar` built successfully. Dawn and ability cooldown bars use the existing seconds format; the dawn bar follows primary-overworld time using the same 20-ticks-per-second conversion as Pale Dial. Recharge runs before display updates and refreshes Totem models and lore immediately when charges change.
@@ -128,3 +138,13 @@ The clean build passes 424 tests (275 MythicItems, 111 ConfigurableCrafts, 38 It
 Paper 26.2 build 129 passes `nativechecks pockets`, `nativechecks tomus`, `nativechecks guardiansplash`, and `nativechecks selftest`. Pocket checks now reject invalid placement before charging and change the player's view during the ten-second charge while preserving the selected location. Native cooldown and geyser damage expectations use configured values. Geyser payloads and launch apexes remain verified at pressures 1–5; custom three-hit-per-second beam cadence and mitigation checks still pass. Log: `test-server/charge-dawn-native-check.log`. The isolated server was stopped cleanly. No new graphical-client acceptance check was performed.
 
 Only supplied settings informed defaults; attached player/world state and purge timestamps were not imported. Revision 7 migrates the former 500-block border and one-third-second pulse defaults; other custom values are retained.
+
+## Seraph and Nephilim Hearts — 1.4.0 (2026-10-08)
+
+The full Gradle build and native-checks JAR build pass: 356 MythicItems, 111 ConfigurableCrafts and 38 ItemLock tests, totaling 505 with no failures, errors or skips. Angel coverage includes charge boundaries and affordable spending, release at maximum, independent cooldowns, mode/damage interruptions, immediate maximum-health changes without healing, fractional power/regen persistence, dawn rollback/skipped days, exhausted revival, attributed conversion, both critical-axe cure paths, recovery and cleanup. Potion tests verify cross-world sharing, half duration/actual healing, recursion prevention including hidden-effect expiration, infinite effects, cancellation and preservation of stronger/unrelated effects.
+
+On isolated Paper 26.2 build 129 with Java 25, the final JAR passes `nativechecks angels`: actual movement and normal dash damage, exact 2 HP true fire damage per tick through armor/Resistance/absorption/hurt cooldown, overlapping patch deduplication, cancelled damage/PvP protections, supported-ground sword animation entities and distance falloff, Slowness III/upward launch/outward shockwave, one-charge revival with infinite 40 HP absorption and native heart animation, totem suppression, half actual Instant Health sharing, real sneaking melee criticals, visual-only lightning, real fatal critical axe cure, client-only golden names and unchanged server scoreboard membership, and cleanup. Log: `test-server/seraph-final-native-check.log`.
+
+`nativechecks selftest` passes all existing server acceptance checks. `nativechecks hearts` passes undead revival, particles/sounds, vanilla-totem suppression, recovery, exhaustion and respawn bonuses. These runs used the same 1.4.0 combat implementation; log: `test-server/seraph-native-check.log`. Only the isolated acceptance worlds were used, and the server was stopped cleanly afterward.
+
+Pack generation verifies every supplied sprite pixel and model/texture reference. Seraph's unchanged five-frame source is transposed into an animated texture with two ticks per frame; Nephilim remains static. Release verification checks all three JARs, hashes, resource-pack SHA-1, bundled native adapter, angel classes/tests and editable source sprites. Install MythicItems 1.4.0 and the updated resource pack together. No graphical Minecraft client was available: in-game appearance, sword/flame composition and sound mix remain unverified by a graphical client.

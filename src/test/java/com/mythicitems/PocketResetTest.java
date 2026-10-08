@@ -96,7 +96,7 @@ class PocketResetTest {
     fixture.inside.getBlockAt(9, 64, 9).setType(Material.DIAMOND_BLOCK);
     var a = plugin.store.artifacts.get(fixture.id);
     a.charges = 1;
-    a.recharge = System.currentTimeMillis();
+    a.recharge = plugin.store.gameTick;
     long recharge = a.recharge;
     var holder = fixture.fixture.player;
     plugin.abilities.use(

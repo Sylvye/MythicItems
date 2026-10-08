@@ -103,7 +103,7 @@ class TotemClockTest {
   void dawnAndAbilityCooldownBothUseSecondsAndCoexist() throws Exception {
     var a = f.grant(MythicType.TOTEM);
     a.charges = 1;
-    a.cooldowns.put("active", System.currentTimeMillis() + 60000);
+    a.cooldowns.put("active", f.plugin.store.gameTick + 1200);
     f.player.getWorld().setFullTime(23000);
     var update =
         Abilities.class.getDeclaredMethod("updateCooldowns", org.bukkit.entity.Player.class);

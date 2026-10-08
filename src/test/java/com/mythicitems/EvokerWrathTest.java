@@ -64,7 +64,7 @@ class EvokerWrathTest {
     work.setDouble(charge, 60);
     finish.invoke(f.plugin.abilities, player, charge, artifact);
     assertEquals(3, artifact.charges);
-    assertTrue(artifact.cooldowns.get("active") > System.currentTimeMillis() + 59000);
+    assertTrue(artifact.cooldowns.get("active") > f.plugin.store.gameTick + 1199);
     assertFalse(charges.containsKey(player.getUniqueId()));
     assertEquals(1, ((Map<?, ?>) field(f.plugin.abilities.wrath, "casts")).size());
     f.plugin.abilities.wrath.clear();

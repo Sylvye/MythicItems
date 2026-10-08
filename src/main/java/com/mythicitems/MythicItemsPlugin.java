@@ -20,6 +20,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   Protection protection;
   Abilities abilities;
   HeartRevival hearts;
+  AngelHearts angels;
   Menus menus;
   PocketDimensions pockets;
   ConfigurableCraftsPlugin crafts;
@@ -43,6 +44,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       nativeBridge = NativeBridge.create(this);
       abilities = new Abilities(this);
       hearts = new HeartRevival(this);
+      angels = new AngelHearts(this);
       menus = new Menus(this);
       pockets = new PocketDimensions(this);
       for (var t : MythicType.values()) {
@@ -63,7 +65,7 @@ public class MythicItemsPlugin extends JavaPlugin {
         def.setDropProtection(t.heart());
         locks.registry().upsert(def);
         locks.registry().recoveryValidator("mythic_" + t.key, protection::mayRecover);
-        if (t == MythicType.WITHERED) continue;
+        if (t.child()) continue;
         var recipe = new ManagedRecipe("mythic_" + t.key, RecipeKind.SHAPED);
         recipe.setResult(items.preview(t));
         for (int i = 0; i < 9; i++)
@@ -141,7 +143,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       }
       locks.registry().flush();
       for (var type : List.copyOf(store.pendingAllowanceResets)) resetAllowance(type);
-      for (var listener : List.of(protection, hearts, abilities, menus, pockets))
+      for (var listener : List.of(protection, hearts, angels, abilities, menus, pockets))
         getServer().getPluginManager().registerEvents(listener, this);
       Objects.requireNonNull(getCommand("mythics")).setExecutor(menus);
       Objects.requireNonNull(getCommand("mythics")).setTabCompleter(menus);
@@ -150,6 +152,8 @@ public class MythicItemsPlugin extends JavaPlugin {
           .runTaskTimer(
               this,
               () -> {
+                if (!nativeBridge.gameTicking()) return;
+                store.gameTick++;
                 World clock = store.primaryClock(getServer());
                 if (clock != null
                     && store.dawn(
@@ -158,11 +162,14 @@ public class MythicItemsPlugin extends JavaPlugin {
                         settings.integer(MythicType.TOTEM, "recharge"))) {
                   for (Player player : getServer().getOnlinePlayers())
                     for (var stack : player.getInventory().getContents())
-                      if (Items.type(stack) == MythicType.TOTEM) items.refresh(stack);
+                      if (Items.type(stack) == MythicType.TOTEM
+                          || Items.type(stack) != null && Items.type(stack).angel())
+                        items.refresh(stack);
                 }
                 protection.tick();
                 abilities.tick();
                 hearts.tick();
+                angels.tick();
                 pockets.tick();
                 nativeBridge.tick();
               },
@@ -188,7 +195,7 @@ public class MythicItemsPlugin extends JavaPlugin {
     for (Player p : getServer().getOnlinePlayers())
       for (var stack : p.getInventory().getContents()) if (stack != null) items.refresh(stack);
     for (var t : MythicType.values())
-      if (t != MythicType.WITHERED) {
+      if (!t.child()) {
         String id = "mythic_" + t.key;
         if (crafts.registry().owner(id) != null)
           crafts.registry().refreshOwnedPreview(id, crafts.registry().owner(id));
@@ -199,7 +206,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   }
 
   void resetAllowance(MythicType type) {
-    if (type == MythicType.WITHERED) return;
+    if (type.child()) return;
     String id = "mythic_" + type.key;
     crafts.resetOwnedAllowance(id, crafts.registry().owner(id));
     store.crafted.remove(type);

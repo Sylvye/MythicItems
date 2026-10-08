@@ -92,13 +92,13 @@ final class PocketDimensions implements Listener {
   }
 
   long creationRemaining() {
-    return Math.max(0, portalReadyAt - System.currentTimeMillis());
+    return Math.max(0, portalReadyAt - plugin.store.gameTick);
   }
 
   boolean readyToOpen(Player p) {
     long remaining = creationRemaining();
     if (remaining == 0) return true;
-    tell(p, "Portal creation ready in " + (remaining + 999) / 1000 + "s.");
+    tell(p, "Portal creation ready in " + (remaining + 19) / 20 + "s.");
     return false;
   }
 
@@ -121,7 +121,7 @@ final class PocketDimensions implements Listener {
       }
       if (blink(p)) {
         if (held.charges == plugin.settings.integer(MythicType.REND, "cap"))
-          held.recharge = System.currentTimeMillis();
+          held.recharge = plugin.store.gameTick;
         held.charges--;
         plugin.store.save();
         plugin.items.refresh(p.getInventory().getItemInMainHand());
@@ -133,8 +133,8 @@ final class PocketDimensions implements Listener {
     int before = a.charges;
     a.recharge(
         plugin.settings.integer(MythicType.REND, "cap"),
-        (long) (v("recharge") * 1000),
-        System.currentTimeMillis());
+        StateStore.ticks(v("recharge")),
+        plugin.store.gameTick);
     if (before != a.charges) plugin.store.save();
   }
 
@@ -153,7 +153,10 @@ final class PocketDimensions implements Listener {
     resetWorlds.addAll(y.getStringList("reset-worlds"));
     archives.addAll(resetWorlds);
     sharedWorld = y.getString("shared-world");
-    portalReadyAt = y.getLong("portal-ready-at");
+    portalReadyAt =
+        y.getBoolean("tick-timers")
+            ? y.getLong("portal-ready-at")
+            : plugin.store.legacyDeadline(y.getLong("portal-ready-at"));
     for (String name : archives) world(name);
     if (sharedWorld != null) world(sharedWorld);
     // Bukkit resolves Location worlds during YAML deserialization. Read again after loading
@@ -328,6 +331,7 @@ final class PocketDimensions implements Listener {
     y.set("shared-world", sharedWorld);
     y.set("archives", new ArrayList<>(archives));
     y.set("reset-worlds", new ArrayList<>(resetWorlds));
+    y.set("tick-timers", true);
     y.set("portal-ready-at", portalReadyAt);
     if (exit != null) writeLocation(y, "exit", exit);
     if (portal != null) {
@@ -732,7 +736,7 @@ final class PocketDimensions implements Listener {
     Portal previous = portal;
     portal = new Portal(UUID.randomUUID(), artifact, outside, inside);
     exit = inside;
-    portalReadyAt = System.currentTimeMillis() + Math.round(v("portal-create-cooldown") * 1000);
+    portalReadyAt = plugin.store.gameTick + StateStore.ticks(v("portal-create-cooldown"));
     save();
     if (previous != null) closingSounds(previous);
     sound(outside, "block.amethyst_block.resonate", 1);

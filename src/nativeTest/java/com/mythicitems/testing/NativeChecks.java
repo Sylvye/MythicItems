@@ -116,6 +116,10 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS pockets");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("gametimers")) {
+                  gameTimerChecks(sender);
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("totemclock")) {
                   totemClockChecks(sender);
                   return true;
@@ -131,6 +135,11 @@ public final class NativeChecks extends JavaPlugin {
                 }
                 if (args.length == 1 && args[0].equals("hearts")) {
                   heartRevivalChecks();
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("angels")) {
+                  angelChecks();
+                  sender.sendMessage("NATIVE PASS angels");
                   return true;
                 }
                 if (args.length == 1 && args[0].equals("blazingtargets")) {
@@ -183,6 +192,283 @@ public final class NativeChecks extends JavaPlugin {
   }
 
   private final List<net.minecraft.server.level.ServerPlayer> fakes = new ArrayList<>();
+
+  private void angelChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    world.setPVP(true);
+    for (int x = -12; x <= 12; x++)
+      for (int z = -12; z <= 12; z++) {
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y <= 124; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    purge(MythicType.SERAPH);
+    purge(MythicType.BLAZING);
+    Object angels = field(mythics, "angels"),
+        protection = field(mythics, "protection"),
+        bridge = field(mythics, "nativeBridge");
+    List<Entity> mobs = new ArrayList<>();
+    var listener =
+        new org.bukkit.event.Listener() {
+          boolean cancelled;
+
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
+          public void damage(org.bukkit.event.entity.EntityDamageByEntityEvent event) {
+            if (cancelled) event.setCancelled(true);
+          }
+        };
+    getServer().getPluginManager().registerEvents(listener, this);
+    try {
+      var caster = fake("AngelCaster", world, .5, 99, .5);
+      var childHandle = fake("AngelChild", world, 8.5, 99, .5);
+      var enemyHandle = fake("AngelEnemy", world, .5, 99, 2.5);
+      for (var handle : List.of(caster, childHandle, enemyHandle))
+        call(handle.connection, "markClientLoaded", new Class[] {});
+      Player owner = caster.getBukkitEntity(),
+          child = childHandle.getBukkitEntity(),
+          enemy = enemyHandle.getBukkitEntity();
+      grant(owner, MythicType.SERAPH);
+      var heart =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, owner);
+      call(
+          protection, "curse", new Class[] {Player.class, StateStore.Artifact.class}, child, heart);
+      call(protection, "tick", new Class[] {});
+      call(angels, "tick", new Class[] {});
+      require(
+          owner.getAttribute(Attribute.MAX_HEALTH).getValue() == 40,
+          "holy power grants ten hearts");
+      require(
+          child.getAttribute(Attribute.MAX_HEALTH).getValue() == 20, "Nephilim has no holy health");
+      call(bridge, "tick", new Class[] {});
+      call(bridge, "curseNames", new Class[] {});
+      var presentation = packets(enemyHandle);
+      require(
+          presentation.stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket
+                                  team
+                          && team.getPlayers().contains(owner.getName())
+                          && team.getParameters().isPresent()
+                          && team.getParameters()
+                              .get()
+                              .color()
+                              .equals(Optional.of(net.minecraft.world.scores.TeamColor.GOLD))),
+          "golden curse name packet");
+      require(
+          owner.getScoreboard().getEntryTeam(owner.getName()) == null,
+          "curse color changed server membership");
+      enemy
+          .getInventory()
+          .setArmorContents(
+              new ItemStack[] {
+                new ItemStack(Material.NETHERITE_BOOTS),
+                new ItemStack(Material.NETHERITE_LEGGINGS),
+                new ItemStack(Material.NETHERITE_CHESTPLATE),
+                new ItemStack(Material.NETHERITE_HELMET)
+              });
+      enemy.addPotionEffect(
+          new org.bukkit.potion.PotionEffect(
+              org.bukkit.potion.PotionEffectType.RESISTANCE, 200, 4));
+      require(
+          (boolean)
+              call(
+                  angels,
+                  "dash",
+                  new Class[] {Player.class, StateStore.Artifact.class, double.class},
+                  owner,
+                  heart,
+                  10d),
+          "minimum flight activates");
+      require(
+          heart.holyPower == 95 && heart.cooldowns.get("dash") == mythics.states().gameTick + 60,
+          "flight cost and cooldown");
+      caster.setPos(.5, 99, 4.5);
+      call(angels, "tickFlights", new Class[] {});
+      require(enemy.getHealth() == 20, "flight incorrectly bypassed normal Resistance V");
+      var fires = (List) field(angels, "flames");
+      require(!fires.isEmpty(), "flight left no holy fire");
+      fires.addAll(new ArrayList(fires));
+      enemy.addPotionEffect(
+          new org.bukkit.potion.PotionEffect(
+              org.bukkit.potion.PotionEffectType.ABSORPTION, 200, 1));
+      enemy.setAbsorptionAmount(8);
+      enemy.setNoDamageTicks(20);
+      call(angels, "tickFlames", new Class[] {});
+      require(
+          enemy.getHealth() == 18 && enemy.getAbsorptionAmount() == 8,
+          "holy fire bypasses defenses once across overlaps: hp="
+              + enemy.getHealth()
+              + " absorption="
+              + enemy.getAbsorptionAmount());
+      call(angels, "tickFlames", new Class[] {});
+      require(enemy.getHealth() == 16, "holy fire failed per-tick hurt-cooldown bypass");
+      listener.cancelled = true;
+      call(angels, "tickFlames", new Class[] {});
+      require(enemy.getHealth() == 16, "cancelled holy fire changed health");
+      listener.cancelled = false;
+      world.setPVP(false);
+      call(angels, "tickFlames", new Class[] {});
+      require(enemy.getHealth() == 16, "holy fire ignored disabled PvP");
+      world.setPVP(true);
+      call(angels, "purge", new Class[] {});
+      heart.holyPower = 100;
+      caster.setPos(.5, 99, .5);
+      Cow center = world.spawn(new Location(world, .5, 99, .5), Cow.class);
+      Cow halfway = world.spawn(new Location(world, 5.5, 99, .5), Cow.class);
+      Cow outside = world.spawn(new Location(world, 11.5, 99, .5), Cow.class);
+      for (Cow cow : List.of(center, halfway, outside)) {
+        mobs.add(cow);
+        cow.setAI(false);
+        cow.getAttribute(Attribute.MAX_HEALTH).setBaseValue(200);
+        cow.setHealth(200);
+      }
+      require(
+          (boolean)
+              call(
+                  angels,
+                  "sword",
+                  new Class[] {Player.class, StateStore.Artifact.class},
+                  owner,
+                  heart),
+          "Judgment activates on ground");
+      require(
+          heart.holyPower == 20 && heart.cooldowns.get("sword") == mythics.states().gameTick + 600,
+          "Judgment spend and independent cooldown");
+      require(
+          world.getEntitiesByClass(BlockDisplay.class).size() >= 3, "golden sword displays absent");
+      mythics.states().gameTick += 10;
+      call(angels, "tickJudgments", new Class[] {});
+      require(
+          center.getHealth() == 100 && halfway.getHealth() == 150 && outside.getHealth() == 200,
+          "Judgment distance falloff");
+      require(halfway.getVelocity().getY() == 1.2, "Judgment launch velocity");
+      var slow = halfway.getPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
+      require(
+          slow != null && slow.getAmplifier() == 2 && slow.getDuration() == 100,
+          "Judgment Slowness III");
+      mythics.states().gameTick += 5;
+      call(angels, "tickJudgments", new Class[] {});
+      require(halfway.getVelocity().getX() > .9, "gust shockwave knockback");
+      call(angels, "purge", new Class[] {});
+      require(
+          world.getEntitiesByClass(BlockDisplay.class).stream()
+              .noneMatch(
+                  d ->
+                      d.getPersistentDataContainer()
+                          .has(new NamespacedKey("mythicitems", "holy_visual"))),
+          "holy visuals survive cleanup");
+      heart.holyPower = 100;
+      call(angels, "tick", new Class[] {});
+      owner.getInventory().setItemInMainHand(new ItemStack(Material.TOTEM_OF_UNDYING));
+      owner.setNoDamageTicks(0);
+      owner.damage(1000);
+      require(
+          !owner.isDead()
+              && owner.getHealth() == 1
+              && heart.charges == 0
+              && heart.healthDeficit == 0,
+          "native angel revival");
+      require(
+          owner.getAbsorptionAmount() == 40
+              && owner.getPotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION).isInfinite(),
+          "infinite twenty-heart absorption");
+      require(
+          owner.getPotionEffect(org.bukkit.potion.PotionEffectType.REGENERATION).getAmplifier()
+              == 4,
+          "Regeneration V revival");
+      require(
+          owner.getInventory().getItemInMainHand().getType() == Material.TOTEM_OF_UNDYING,
+          "vanilla totem consumed");
+      Zombie undead = world.spawn(new Location(world, 2.5, 99, 2.5), Zombie.class);
+      mobs.add(undead);
+      undead.setAI(false);
+      undead.addPotionEffect(
+          new org.bukkit.potion.PotionEffect(
+              org.bukkit.potion.PotionEffectType.ABSORPTION, 200, 0));
+      undead.setAbsorptionAmount(4);
+      double hp = undead.getHealth();
+      require(
+          (boolean)
+              call(
+                  bridge,
+                  "trueDamage",
+                  new Class[] {Player.class, LivingEntity.class, double.class},
+                  owner,
+                  undead,
+                  2d),
+          "living-entity true damage failed");
+      require(
+          undead.getHealth() == hp - 2 && undead.getAbsorptionAmount() == 4,
+          "mob true damage consumed absorption");
+      owner.setHealth(38);
+      child.setHealth(10);
+      getServer()
+          .getPluginManager()
+          .callEvent(
+              new io.papermc.paper.event.entity.EntityEffectTickEvent(
+                  owner, org.bukkit.potion.PotionEffectType.INSTANT_HEALTH, 0));
+      caster.heal(8, org.bukkit.event.entity.EntityRegainHealthEvent.RegainReason.MAGIC);
+      require(
+          owner.getHealth() == 40 && child.getHealth() == 11, "half actual Instant Health sharing");
+      owner.getInventory().setItemInMainHand(new ItemStack(Material.IRON_SWORD));
+      caster.doTick();
+      call(caster.connection, "markClientLoaded", new Class[] {});
+      owner.setSneaking(true);
+      caster.setOnGround(false);
+      caster.fallDistance = 1;
+      var attackTicker =
+          net.minecraft.world.entity.LivingEntity.class.getDeclaredField("attackStrengthTicker");
+      attackTicker.setAccessible(true);
+      attackTicker.setInt(caster, 100);
+      var swapTicker =
+          net.minecraft.world.entity.LivingEntity.class.getDeclaredField("itemSwapTicker");
+      swapTicker.setAccessible(true);
+      swapTicker.setInt(caster, 100);
+      center.setNoDamageTicks(0);
+      double beforeCritical = center.getHealth();
+      caster.attack(((org.bukkit.craftbukkit.entity.CraftLivingEntity) center).getHandle());
+      require(
+          heart.holyPower == 95 && center.getHealth() <= beforeCritical - 10,
+          "real sneaking critical bonus and cost");
+      require(
+          world.getEntitiesByClass(LightningStrike.class).stream()
+              .anyMatch(LightningStrike::isEffect),
+          "critical lightning must be visual only");
+      owner.setSneaking(false);
+      var humanHandle = fake("AngelHuman", world, 3.5, 99, .5);
+      Player human = humanHandle.getBukkitEntity();
+      human.getInventory().setItemInMainHand(new ItemStack(Material.NETHERITE_AXE));
+      humanHandle.doTick();
+      call(humanHandle.connection, "markClientLoaded", new Class[] {});
+      humanHandle.setOnGround(false);
+      humanHandle.fallDistance = 1;
+      attackTicker.setInt(humanHandle, 100);
+      swapTicker.setInt(humanHandle, 100);
+      owner.removePotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION);
+      owner.setAbsorptionAmount(0);
+      owner.setHealth(1);
+      owner.setNoDamageTicks(0);
+      humanHandle.attack(caster);
+      require(
+          owner.isDead()
+              && call(protection, "bound", new Class[] {Player.class}, owner) == null
+              && heart.holder == null,
+          "real human fatal critical axe cure");
+      getLogger()
+          .info(
+              "NATIVE PASS angels: holy health, nametags, normal flight, true"
+                  + " fire/overlap/protections, sword/falloff/shockwave, revival, sharing,"
+                  + " criticals, axe cure and cleanup");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(listener);
+      mobs.forEach(Entity::remove);
+      purge(MythicType.SERAPH);
+      clearFakes();
+    }
+  }
 
   private void revivalAnimationChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
@@ -758,7 +1044,7 @@ public final class NativeChecks extends JavaPlugin {
           (StateStore.Artifact)
               call(field(mythics, "protection"), "held", new Class[] {Player.class}, holder);
       a.charges = 1;
-      a.recharge = System.currentTimeMillis();
+      a.recharge = mythics.states().gameTick;
       long recharge = a.recharge;
       begin(holder, false);
       Object abilities = field(mythics, "abilities");
@@ -1886,7 +2172,7 @@ public final class NativeChecks extends JavaPlugin {
   private static void expirePortalCreation(Object pockets) throws Exception {
     var ready = pockets.getClass().getDeclaredField("portalReadyAt");
     ready.setAccessible(true);
-    ready.setLong(pockets, System.currentTimeMillis() - 1);
+    ready.setLong(pockets, 0);
   }
 
   void acknowledgeWorldLoad(net.minecraft.server.level.ServerPlayer handle) {
@@ -1985,7 +2271,7 @@ public final class NativeChecks extends JavaPlugin {
       Object portal = field(pockets, "portal");
       require(portal != null, "portal creation");
       long remaining = (long) call(pockets, "creationRemaining", new Class[] {});
-      require(remaining > 9000 && remaining <= 10000, "ten-second portal creation cooldown");
+      require(remaining > 180 && remaining <= 200, "ten-second portal creation cooldown");
       call(pockets, "open", new Class[] {Player.class, UUID.class}, p, a.id);
       require(
           field(pockets, "portal") == portal, "creation cooldown rejects simultaneous activation");
@@ -2334,6 +2620,8 @@ public final class NativeChecks extends JavaPlugin {
           "owned exit boon ends at five seconds");
       p.getInventory().setItemInMainHand(p.getInventory().getItem(20));
       p.getInventory().setItem(20, null);
+      // Start the collision fixture on the floor, rather than the portal exit offset.
+      p.teleport(new Location(outside, .5, 99, .5));
       Location before = p.getLocation();
       p.setRotation(0, 0);
       Object abilities = field(mythics, "abilities");
@@ -2411,6 +2699,7 @@ public final class NativeChecks extends JavaPlugin {
       } finally {
         org.bukkit.event.HandlerList.unregisterAll(canceller);
       }
+      outside.getBlockAt(0, 100, 0).setType(Material.STONE);
       p.setRotation(0, 90);
       call(
           pockets,
@@ -2419,7 +2708,8 @@ public final class NativeChecks extends JavaPlugin {
           p,
           a.id,
           dash);
-      require(a.charges == 3, "obstructed dash consumes nothing");
+      require(a.charges == 3, "fully obstructed dash consumes nothing");
+      outside.getBlockAt(0, 100, 0).setType(Material.AIR);
       p.setRotation(0, 0);
       call(
           pockets,
@@ -2453,7 +2743,7 @@ public final class NativeChecks extends JavaPlugin {
       double rechargeSeconds =
           ((com.mythicitems.Settings) field(mythics, "settings"))
               .value(MythicType.REND, "recharge");
-      a.recharge = System.currentTimeMillis() - Math.round(rechargeSeconds * 1000) - 1;
+      a.recharge = mythics.states().gameTick - Math.round(rechargeSeconds * 20) - 1;
       call(pockets, "recharge", new Class[] {StateStore.Artifact.class}, a);
       require(a.charges == 1, "one sequential recharge after the configured interval");
       p.teleport(new Location(outside, .5, 99, .5, 0, 90));
@@ -2496,6 +2786,183 @@ public final class NativeChecks extends JavaPlugin {
     }
   }
 
+  private void gameTimerChecks(CommandSender sender) throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "requires empty isolated server");
+    var world = getServer().getWorlds().getFirst();
+    var manager = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer().tickRateManager();
+    float previousRate = manager.tickrate();
+    boolean previousFrozen = manager.isFrozen();
+    purge(MythicType.TOTEM);
+    purge(MythicType.REND);
+    purge(MythicType.BLAZING);
+    purge(MythicType.DIAL);
+    for (int x = -9; x <= 9; x++)
+      for (int z = -9; z <= 9; z++) {
+        world.loadChunk(x >> 4, z >> 4);
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y <= 103; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    var casterHandle = fake("TickCaster", world, .5, 99, .5);
+    acknowledgeWorldLoad(casterHandle);
+    Player player = casterHandle.getBukkitEntity();
+    grant(player, MythicType.TOTEM);
+    var artifact =
+        (StateStore.Artifact)
+            call(field(mythics, "protection"), "held", new Class[] {Player.class}, player);
+    Settings settings = (Settings) field(mythics, "settings");
+    long cooldownTicks = Math.round(settings.value(MythicType.TOTEM, "cooldown") * 20);
+    require(cooldownTicks > 0, "fixture requires positive cooldown");
+    Object abilities = field(mythics, "abilities"),
+        drain = field(abilities, "creakingDrain"),
+        summons = field(abilities, "summons");
+    var victimHandle = fake("TickVictim", world, 6.5, 99, 6.5);
+    acknowledgeWorldLoad(victimHandle);
+    Player victim = victimHandle.getBukkitEntity();
+    victim.setInvulnerable(true);
+    double victimMaximum = victim.getAttribute(Attribute.MAX_HEALTH).getValue();
+    Object pockets = field(mythics, "pockets");
+    var blink = mythics.states().create(MythicType.REND);
+    blink.charges = 0;
+    manager.setFrozen(true);
+    long timeout = System.nanoTime() + 30_000_000_000L;
+    new org.bukkit.scheduler.BukkitRunnable() {
+      int frozenChecks;
+      long frozenTick = -1, began, fired = -1, startedReal, drainUntil;
+      boolean resumed;
+      List<LivingEntity> undead = new ArrayList<>();
+
+      public void run() {
+        try {
+          require(System.nanoTime() < timeout, "game timer fixture timeout");
+          if (!resumed) {
+            if (++frozenChecks == 2) frozenTick = mythics.states().gameTick;
+            if (frozenChecks > 2)
+              require(mythics.states().gameTick == frozenTick, "freeze advanced gameplay clock");
+            if (frozenChecks < 6) return;
+            manager.setFrozen(false);
+            manager.setTickRate(10000);
+            resumed = true;
+            began = mythics.states().gameTick;
+            startedReal = System.nanoTime();
+            blink.recharge = began;
+            call(drain, "hit", new Class[] {LivingEntity.class}, victim);
+            drainUntil =
+                victim
+                    .getPersistentDataContainer()
+                    .get(
+                        new NamespacedKey("mythicitems", "creaking_health_until_tick"),
+                        PersistentDataType.LONG);
+            call(
+                summons,
+                "spawn",
+                new Class[] {Player.class, boolean.class, int.class, double.class},
+                player,
+                false,
+                1,
+                2d);
+            for (var mob : world.getLivingEntities())
+              if (player
+                  .getUniqueId()
+                  .toString()
+                  .equals(
+                      mob.getPersistentDataContainer()
+                          .get(
+                              new NamespacedKey("mythicitems", "summoner"),
+                              PersistentDataType.STRING))) undead.add(mob);
+            require(undead.size() == 1, "summon fixture count: " + undead.size());
+            begin(player, false);
+            return;
+          }
+          long now = mythics.states().gameTick;
+          long elapsed = now - began;
+          if (!artifact.cooldowns.containsKey("active")) {
+            begin(player, false);
+            if (elapsed > 500) {
+              Object pending = ((Map) field(abilities, "charges")).get(player.getUniqueId());
+              throw new AssertionError(
+                  "charge did not finish: active="
+                      + player.hasActiveItem()
+                      + ", charge="
+                      + (pending == null ? "none" : field(pending, "work")));
+            }
+          }
+          if (elapsed < 40) require(undead.getFirst().isValid(), "summon expired early");
+          if (elapsed >= 50)
+            require(!undead.getFirst().isValid(), "summon expiry ignored game ticks");
+          if (now < drainUntil)
+            require(
+                victim.getAttribute(Attribute.MAX_HEALTH).getValue()
+                    == victimMaximum - settings.value(MythicType.DIAL, "health-loss"),
+                "health recovered early");
+          else
+            require(
+                victim.getAttribute(Attribute.MAX_HEALTH).getValue() == victimMaximum,
+                "health recovery ignored game ticks");
+          long rechargeTicks = Math.round(settings.value(MythicType.REND, "recharge") * 20);
+          if (elapsed < rechargeTicks) require(blink.charges == 0, "blink recharged early");
+          if (elapsed >= rechargeTicks + 10)
+            require(blink.charges >= 1, "blink ignored game ticks");
+          if (artifact.cooldowns.containsKey("active")) {
+            long until = artifact.cooldowns.get("active");
+            if (fired < 0) {
+              fired = now;
+              require(until == now + cooldownTicks, "ability did not store a tick deadline");
+              require(artifact.charges == 3, "wrath consumed revival charges");
+            }
+            if (now >= until && now >= drainUntil && elapsed >= rechargeTicks + 10) {
+              require(
+                  System.nanoTime() - startedReal < 10_000_000_000L,
+                  "game seconds did not accelerate");
+              require(
+                  (boolean)
+                      call(
+                          abilities,
+                          "ready",
+                          new Class[] {Player.class, StateStore.Artifact.class, String.class},
+                          player,
+                          artifact,
+                          "active"),
+                  "ability not ready at tick deadline");
+              sender.sendMessage(
+                  "NATIVE PASS gametimers: freeze, charge, cooldown, blink recharge, summon expiry,"
+                      + " health recovery at rate 10000");
+              finish();
+            } else if (now < until)
+              require(
+                  !(boolean)
+                      call(
+                          abilities,
+                          "ready",
+                          new Class[] {Player.class, StateStore.Artifact.class, String.class},
+                          player,
+                          artifact,
+                          "active"),
+                  "ability ready before tick deadline");
+          }
+        } catch (Throwable ex) {
+          sender.sendMessage("NATIVE FAIL gametimers: " + ex);
+          getLogger().log(java.util.logging.Level.SEVERE, "Game timer check failed", ex);
+          finish();
+        }
+      }
+
+      private void finish() {
+        cancel();
+        manager.setTickRate(previousRate);
+        manager.setFrozen(previousFrozen);
+        try {
+          purge(MythicType.TOTEM);
+          purge(MythicType.REND);
+          purge(MythicType.BLAZING);
+          clearFakes();
+        } catch (Exception ex) {
+          getLogger().log(java.util.logging.Level.SEVERE, "Game timer cleanup", ex);
+        }
+      }
+    }.runTaskTimer(this, 1, 1);
+    sender.sendMessage("NATIVE RUNNING gametimers");
+  }
+
   private void totemClockChecks(CommandSender sender) throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "requires empty isolated server");
     World world =
@@ -2528,7 +2995,7 @@ public final class NativeChecks extends JavaPlugin {
         (StateStore.Artifact)
             call(field(mythics, "protection"), "held", new Class[] {Player.class}, player);
     a.charges = 0;
-    a.cooldowns.put("active", System.currentTimeMillis() + 60000);
+    a.cooldowns.put("active", mythics.states().gameTick + 1200);
     world.setFullTime(Math.floorDiv(previousTime, 24000) * 24000 + 23000);
     world.setGameRule(GameRule.DO_DAYLIGHT_CYCLE, true);
     long initialDay = Math.floorDiv(world.getFullTime(), 24000);
@@ -2555,7 +3022,7 @@ public final class NativeChecks extends JavaPlugin {
             require(
                 dawn.name().toString().contains("s") && !dawn.name().toString().contains("ticks"),
                 "dawn units");
-            if (dawns == 0) {
+            if (dawns == 0 && mythics.states().gameTick < a.cooldowns.get("active")) {
               var cooldown = bars.get(MythicType.TOTEM.title);
               require(
                   cooldown != null && !cooldown.name().toString().contains("ticks"),
@@ -3078,7 +3545,9 @@ public final class NativeChecks extends JavaPlugin {
     Object abilities = field(mythics, "abilities");
     EquipmentSlot hand =
         Items.type(p.getInventory().getItemInMainHand()) == null
-                && Items.type(p.getInventory().getItemInOffHand()) == MythicType.BLAZING
+                && Items.type(p.getInventory().getItemInOffHand()) != null
+                && Items.type(p.getInventory().getItemInOffHand()).heart()
+                && !Items.type(p.getInventory().getItemInOffHand()).child()
             ? EquipmentSlot.OFF_HAND
             : EquipmentSlot.HAND;
     var event =
@@ -3098,8 +3567,7 @@ public final class NativeChecks extends JavaPlugin {
     var crafts =
         (com.bountysmp.configurablecrafts.ConfigurableCraftsPlugin)
             getServer().getPluginManager().getPlugin("ConfigurableCrafts");
-    for (var type :
-        Arrays.stream(MythicType.values()).filter(t -> t != MythicType.WITHERED).toList()) {
+    for (var type : Arrays.stream(MythicType.values()).filter(t -> !t.child()).toList()) {
       p.getInventory().clear();
       if (type == MythicType.BLAZING)
         p.getInventory().setItemInOffHand(new ItemStack(Material.SHIELD));
@@ -4000,9 +4468,9 @@ public final class NativeChecks extends JavaPlugin {
       victim
           .getPersistentDataContainer()
           .set(
-              new NamespacedKey("mythicitems", "creaking_health_until"),
+              new NamespacedKey("mythicitems", "creaking_health_until_tick"),
               PersistentDataType.LONG,
-              System.currentTimeMillis() - 1);
+              mythics.states().gameTick - 1);
       call(abilities, "tick", new Class[] {});
       require(
           victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 20,

@@ -6,7 +6,7 @@ import json, hashlib, zipfile
 root=Path(__file__).resolve().parents[1]
 pack=root/'resource-pack'
 assets=pack/'assets'/'mythicitems'
-sources={key:root/'sprites'/f'{key}.png' for key in ['blazing','dial','totem','guardian','sculk','rend','withered']}
+sources={key:root/'sprites'/f'{key}.png' for key in ['blazing','dial','totem','guardian','sculk','rend','withered','seraph','nephilim']}
 def write(path,obj):
  path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps(obj,indent=2)+'\n',encoding='utf-8')
 def model(name):
@@ -23,10 +23,10 @@ for key,source in sources.items():
  img=Image.open(target).convert('RGBA');size=img.height
  assert img.width%size==0,(key,img.size)
  frames=[img.crop((i*size,0,(i+1)*size,size)) for i in range(img.width//size)]
- if key=='blazing':
+ if key in ('blazing','seraph'):
   vertical=Image.new('RGBA',(size,size*len(frames)))
   for i,frame in enumerate(frames):vertical.paste(frame,(0,i*size))
-  texture(key,vertical);item(key);write(assets/'textures'/'item'/'blazing.png.mcmeta',{'animation':{'frametime':2,'interpolate':False}})
+  texture(key,vertical);item(key);write(assets/'textures'/'item'/f'{key}.png.mcmeta',{'animation':{'frametime':2,'interpolate':False}})
  elif key=='dial':
   assert len(frames)==64
   for i,frame in enumerate(frames):texture(f'dial_{i:02}',frame)
@@ -40,7 +40,7 @@ for key,source in sources.items():
   texture(key,frames[0]);item(key)
  # Verify cropping/transposition preserved every pixel.
  for i,frame in enumerate(frames):
-  if key=='blazing':out=Image.open(assets/'textures'/'item'/'blazing.png').crop((0,i*size,size,(i+1)*size))
+  if key in ('blazing','seraph'):out=Image.open(assets/'textures'/'item'/f'{key}.png').crop((0,i*size,size,(i+1)*size))
   else:out=Image.open(assets/'textures'/'item'/f'{key+"_"+format(i,"02") if key=="dial" else key+"_"+str(3-i) if key=="totem" else key}.png')
   assert frame.tobytes()==out.tobytes()
 
@@ -59,7 +59,7 @@ for file in (assets/'items').glob('*.json'):check_models(json.loads(file.read_te
 for file in (assets/'models'/'item').glob('*.json'):
  for reference in json.loads(file.read_text())['textures'].values():
   assert (assets/'textures'/(reference.split(':',1)[1]+'.png')).is_file(),reference
-for name in ['guardian','sculk','dial','rend','blazing','withered']+[f'totem_{i}' for i in range(4)]:
+for name in ['guardian','sculk','dial','rend','blazing','withered','seraph','nephilim']+[f'totem_{i}' for i in range(4)]:
  assert (assets/'items'/f'{name}.json').is_file(),name
 dist=root/'dist';dist.mkdir(exist_ok=True)
 archive=dist/'MythicItems-ResourcePack-26.2.zip'

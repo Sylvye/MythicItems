@@ -103,7 +103,7 @@ public final class Items {
     meta.getPersistentDataContainer()
         .set(new NamespacedKey("itemlock", "tracked"), PersistentDataType.BYTE, (byte) 1);
     meta.displayName(name(t));
-    meta.setEnchantmentGlintOverride(t != MythicType.BLAZING && t != MythicType.WITHERED);
+    meta.setEnchantmentGlintOverride(!t.heart());
     meta.setMaxStackSize(1);
     meta.setUnbreakable(true);
     meta.setItemModel(
@@ -122,6 +122,17 @@ public final class Items {
           text(
               "Bank: " + String.format(Locale.ROOT, "%.1f", StateStore.levelAtXp(a.xp)) + " levels",
               t.color));
+    if (a != null && t.angel()) {
+      lore.add(text("Revival: " + a.charges + " / 1", t.color));
+      if (t == MythicType.SERAPH)
+        lore.add(
+            text(
+                "Holy power: "
+                    + format(a.holyPower)
+                    + " / "
+                    + format(settings.value(t, "power-cap")),
+                t.color));
+    }
     if (a != null && (t == MythicType.TOTEM || t == MythicType.REND))
       lore.add(text("Charges: " + a.charges + " / " + settings.integer(t, "cap"), t.color));
     if (!settings.on(t, "enabled")) lore.add(text("Abilities disabled", NamedTextColor.RED));
@@ -134,7 +145,8 @@ public final class Items {
         || t == MythicType.SCULK
         || t == MythicType.DIAL
         || t == MythicType.BLAZING
-        || t == MythicType.TOTEM)
+        || t == MythicType.TOTEM
+        || t == MythicType.SERAPH)
       stack.setData(
           DataComponentTypes.CONSUMABLE,
           Consumable.consumable()
@@ -150,7 +162,7 @@ public final class Items {
     var a = state(stack);
     if (a == null) return;
     var made = make(a);
-    if (a.type == MythicType.REND || a.type == MythicType.TOTEM) {
+    if (a.type == MythicType.REND || a.type == MythicType.TOTEM || a.type == MythicType.SERAPH) {
       if (a.type == MythicType.REND) stack.setType(Material.PAPER);
       stack.setData(DataComponentTypes.CONSUMABLE, made.getData(DataComponentTypes.CONSUMABLE));
     }
@@ -182,6 +194,8 @@ public final class Items {
           case TOTEM -> "A second chance, fueled by dawn.";
           case BLAZING -> "An undead curse that grows with kills.";
           case WITHERED -> "Bound to the Blazing Heart's holder.";
+          case SERAPH -> "An angelic curse fueled by holy power.";
+          case NEPHILIM -> "Bound to the Seraph Heart's holder.";
         };
     addLines(lore, summary, NamedTextColor.GRAY);
     switch (t) {
@@ -292,6 +306,85 @@ public final class Items {
             "Charge " + f(t, "charge") + "s; summon fangs for " + f(t, "duration") + "s.",
             "Slowness " + f(t, "slow-level") + " for " + f(t, "slow-time") + "s on hit.");
         detail(lore, "Radius: " + f(t, "radius") + " blocks · Cooldown: " + f(t, "cooldown") + "s");
+      }
+      case SERAPH, NEPHILIM -> {
+        ability(
+            lore,
+            "Angel's Curse",
+            "Bound offhand (permanent)",
+            "Fire Resistance and a golden nametag.",
+            "Wither brings Weakness I and Slowness I.");
+        ability(
+            lore,
+            "Communion",
+            "Receive positive effects",
+            "Share Strength, Speed, Regeneration,",
+            "Invisibility, Water Breathing, Jump Boost,",
+            "Night Vision and Resistance at half duration.",
+            "Instant Health shares half the healing.");
+        ability(
+            lore,
+            "Dawn's Mercy",
+            "Fatal hit",
+            "Revive at 1 HP with " + f(t, "absorption") + " absorption hearts",
+            "until depleted; Regeneration "
+                + f(t, "regen-level")
+                + " for "
+                + f(t, "regen-time")
+                + "s.");
+        detail(lore, "One revival; refreshes each overworld dawn.");
+        if (t == MythicType.SERAPH) {
+          ability(
+              lore,
+              "Holy Power",
+              "Bound offhand",
+              "Regenerate "
+                  + f(t, "power-regen")
+                  + " power each second; cap "
+                  + f(t, "power-cap")
+                  + ".",
+              "Each power adds " + f(t, "health-per-power") + " maximum HP.",
+              "Kills spread Angel's Curse.");
+          ability(
+              lore,
+              "Holy Flight",
+              "Hold Right Click, then release",
+              "Charge "
+                  + f(t, "charge-min")
+                  + "–"
+                  + f(t, "charge")
+                  + "s; spend "
+                  + f(t, "dash-cost")
+                  + " power per second.",
+              "Fly forward; crossed players take spent power as damage.");
+          detail(lore, "Cooldown: " + f(t, "cooldown-min") + "–" + f(t, "cooldown") + "s");
+          detail(
+              lore,
+              "Trail: " + f(t, "fire-damage") + " true HP/tick for " + f(t, "fire-time") + "s.");
+          ability(
+              lore,
+              "Judgment",
+              "Sneak + Hold Right Click",
+              "Charge " + f(t, "sword-charge") + "s; spend " + f(t, "sword-cost") + " holy power.",
+              "A golden sword falls within " + f(t, "sword-radius") + " blocks.",
+              "Deals up to " + f(t, "sword-damage") + " damage; launches and slows.");
+          detail(lore, "Cooldown: " + f(t, "sword-cooldown") + "s");
+          ability(
+              lore,
+              "Divine Strike",
+              "Sneaking critical hit",
+              "Spend "
+                  + f(t, "critical-cost")
+                  + " power for "
+                  + f(t, "critical-damage")
+                  + " bonus damage.");
+        }
+        ability(
+            lore,
+            "Cure",
+            "Die to a human's critical axe hit",
+            "Break the curse after revival is spent.");
+        detail(lore, "Opposing cursed kills convert child hearts.");
       }
       case BLAZING, WITHERED -> {
         ability(
