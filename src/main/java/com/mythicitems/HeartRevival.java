@@ -102,6 +102,7 @@ final class HeartRevival implements Listener {
     apply(player, heart);
     player.setHealth(attribute.getValue());
     player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, 100, 1));
+    plugin.combat.revive(event);
     plugin.nativeBridge.revivalAnimation(player, plugin.items.make(heart));
     var center = player.getLocation().add(0, 1, 0);
     var world = player.getWorld();
@@ -112,7 +113,6 @@ final class HeartRevival implements Listener {
     for (LivingEntity target : world.getNearbyLivingEntities(player.getLocation(), 5)) {
       if (target.getLocation().distanceSquared(player.getLocation()) > 25
           || Tag.ENTITY_TYPES_UNDEAD.isTagged(target.getType())
-          || target instanceof Player cursed && plugin.protection.bound(cursed) != null
           || !plugin.abilities.eligibleWild(player, target)) continue;
       Vector away = target.getLocation().toVector().subtract(player.getLocation().toVector());
       away.setY(0);

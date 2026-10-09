@@ -111,7 +111,7 @@ class SettingsTest {
     var yaml =
         org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
             folder.resolve("settings.yml").toFile());
-    assertEquals(9, yaml.getInt("revision"));
+    assertEquals(10, yaml.getInt("revision"));
     for (String key : Set.of("charge-min", "skulls", "skulls-max"))
       assertFalse(yaml.isSet("blazing." + key));
     var charge =
@@ -133,6 +133,28 @@ class SettingsTest {
     var fresh = new Settings(folder);
     assertEquals(1, fresh.value(MythicType.BLAZING, "charge"));
     fresh.close();
+  }
+
+  @Test
+  void combatDefaultsMigrateWithoutOverwritingCustomTuning() throws Exception {
+    for (int cone : new int[] {18, 27}) {
+      java.nio.file.Files.writeString(
+          folder.resolve("settings.yml"),
+          "revision: 9\nblazing:\n  cone: "
+              + cone
+              + "\n"
+              + "  blue-skull-count: 47\n"
+              + "seraph:\n"
+              + "  critical-sneak-grace: 0.25\n"
+              + "  sword-height-above: 48\n");
+      var settings = new Settings(folder);
+      assertEquals(cone == 18 ? 20 : 27, settings.value(MythicType.BLAZING, "cone"));
+      assertEquals(47, settings.integer(MythicType.BLAZING, "blue-skull-count"));
+      assertEquals(.25, settings.value(MythicType.SERAPH, "critical-sneak-grace"));
+      assertEquals(48, settings.value(MythicType.SERAPH, "sword-height-above"));
+      assertEquals(8, settings.value(MythicType.SERAPH, "sword-height-below"));
+      settings.close();
+    }
   }
 
   @Test

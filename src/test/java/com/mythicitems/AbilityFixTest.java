@@ -379,6 +379,7 @@ class AbilityFixTest {
     fixture.player.setSneaking(true);
     plugin.abilities.use(use(EquipmentSlot.HAND, Action.RIGHT_CLICK_AIR, null));
     Object c = charge();
+    field(c, "work", plugin.settings.value(MythicType.DIAL, "charge") * 20);
     world.setTime(1000);
     world.clearSpawnedParticles();
     call("finishFixedCharge", c, a);

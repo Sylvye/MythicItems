@@ -30,6 +30,7 @@ public final class Abilities implements Listener {
   final Terrain terrain;
   final Summons summons;
   final CreakingDrain creakingDrain;
+  final PaleBarrage barrage;
   final SculkParticles sculkParticles;
   final Geysers geysers;
   final EvokerWrath wrath;
@@ -88,10 +89,14 @@ public final class Abilities implements Listener {
     summons = new Summons(p);
     creakingDrain =
         new CreakingDrain(settings, () -> plugin.store.gameTick, plugin.store::legacyDeadline);
+    barrage = new PaleBarrage(p, this::eligibleWild);
     sculkParticles = new SculkParticles(settings);
-    geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild);
+    geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild, p.combat::accepted);
     for (var world : p.getServer().getWorlds())
-      for (var entity : world.getEntities()) creakingDrain.adopt(entity);
+      for (var entity : world.getEntities()) {
+        creakingDrain.adopt(entity);
+        barrage.adopt(entity);
+      }
   }
 
   private double v(MythicType t, String k) {
@@ -112,7 +117,10 @@ public final class Abilities implements Listener {
   }
 
   boolean eligible(Player owner, LivingEntity target) {
-    if (target.equals(owner) || target.isDead() || target instanceof ArmorStand) return false;
+    if (target.equals(owner)
+        || target.isDead()
+        || target instanceof ArmorStand
+        || plugin.combat.allies(owner, target)) return false;
     UUID summoned = Summons.owner(target);
     if (summoned != null && summoned.equals(owner.getUniqueId())) return false;
     if (target instanceof Tameable pet && pet.isTamed()) return false;
@@ -153,7 +161,6 @@ public final class Abilities implements Listener {
     // Passive hearts must never suppress the player's ordinary interaction.
     if (a == null || a.type.child()) return;
     if (!settings.active(a.type) || !p.hasPermission("mythicitems.use")) return;
-    if (a.type == MythicType.DIAL && !p.isSneaking()) return;
     e.setUseInteractedBlock(Event.Result.DENY);
     Charge existing = charges.get(p.getUniqueId());
     if (existing != null && (!existing.id.equals(a.id) || !chargeMode(p, existing))) {
@@ -170,7 +177,10 @@ public final class Abilities implements Listener {
     if (existing != null) {
       if (!existing.id.equals(a.id)
           || existing.summoning
-              != ((a.type == MythicType.BLAZING || a.type == MythicType.SERAPH) && p.isSneaking())
+              != ((a.type == MythicType.BLAZING
+                      || a.type == MythicType.SERAPH
+                      || a.type == MythicType.DIAL)
+                  && p.isSneaking())
           || a.type == MythicType.REND
               && (existing.rend.sneak() != p.isSneaking()
                   || existing.rend.closing() != null
@@ -187,7 +197,9 @@ public final class Abilities implements Listener {
             ? "geyser"
             : a.type == MythicType.SERAPH
                 ? p.isSneaking() ? "sword" : "dash"
-                : a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
+                : a.type == MythicType.DIAL && !p.isSneaking()
+                    ? "barrage"
+                    : a.type == MythicType.BLAZING && p.isSneaking() ? "summons" : "active";
     PocketDimensions.Action rend = null;
     if (a.type == MythicType.REND) {
       rend = plugin.pockets.prepare(p, plugin.pockets.action(p));
@@ -212,13 +224,15 @@ public final class Abilities implements Listener {
       e.setUseItemInHand(Event.Result.DENY);
       return;
     }
-    if (a.type == MythicType.DIAL && !dialReady(p, a)) {
+    if (a.type == MythicType.DIAL && (p.isSneaking() ? !dialReady(p, a) : barrage.busy(p))) {
       e.setUseItemInHand(Event.Result.DENY);
       return;
     }
     Charge c = new Charge(a, tick);
     c.geyser = a.type == MythicType.GUARDIAN && !p.isSneaking();
-    c.summoning = (a.type == MythicType.BLAZING || a.type == MythicType.SERAPH) && p.isSneaking();
+    c.summoning =
+        (a.type == MythicType.BLAZING || a.type == MythicType.SERAPH || a.type == MythicType.DIAL)
+            && p.isSneaking();
     if (a.type == MythicType.REND) c.rend = rend;
     charges.put(p.getUniqueId(), c);
     if (a.type == MythicType.GUARDIAN) {
@@ -268,6 +282,7 @@ public final class Abilities implements Listener {
 
   private double chargeSeconds(Charge c) {
     if (c.geyser) return 5;
+    if (c.type == MythicType.DIAL) return v(c.type, c.summoning ? "charge" : "barrage-charge");
     if (c.type == MythicType.SERAPH) return v(c.type, c.summoning ? "sword-charge" : "charge");
     if (c.type == MythicType.REND && c.rend.sneak())
       return v(c.type, c.rend.closing() == null ? "portal-charge" : "close-charge");
@@ -304,7 +319,7 @@ public final class Abilities implements Listener {
   private boolean chargeMode(Player p, Charge c) {
     if (c.type == MythicType.GUARDIAN) return c.geyser != p.isSneaking();
     if (c.type == MythicType.REND) return c.rend.sneak() == p.isSneaking();
-    return c.type == MythicType.BLAZING || c.type == MythicType.SERAPH
+    return c.type == MythicType.BLAZING || c.type == MythicType.SERAPH || c.type == MythicType.DIAL
         ? c.summoning == p.isSneaking()
         : c.type != MythicType.GUARDIAN && c.type != MythicType.DIAL || p.isSneaking();
   }
@@ -419,6 +434,7 @@ public final class Abilities implements Listener {
 
   private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
     if (c.activated) return;
+    if (c.type == MythicType.DIAL && c.work < chargeSeconds(c) * 20) return;
     if (c.type == MythicType.SERAPH) {
       if (c.summoning && c.work >= chargeSeconds(c) * 20) plugin.angels.sword(p, a);
       cancelCharge(p);
@@ -434,6 +450,10 @@ public final class Abilities implements Listener {
       c.activated = true;
       cooldown(a, "active", v(a.type, "cooldown"));
       wrath.start(p);
+    } else if (c.type == MythicType.DIAL && !c.summoning) {
+      if (!barrage.start(p, a)) return;
+      c.activated = true;
+      cooldown(a, "barrage", v(a.type, "barrage-cooldown"));
     } else if (c.type == MythicType.DIAL) {
       if (!dialReady(p, a)) return;
       long night = p.getWorld().getFullTime() / 24000;
@@ -473,7 +493,7 @@ public final class Abilities implements Listener {
   private void fireSkulls(Player p, Charge c, StateStore.Artifact a) {
     if (c.activated || c.work < chargeSeconds(c) * 20) return;
     c.activated = true;
-    int count = 15;
+    int count = settings.integer(a.type, "blue-skull-count");
     cooldown(a, "active", v(a.type, "cooldown"));
     Vector forward = p.getEyeLocation().getDirection().normalize();
     Vector right = forward.clone().crossProduct(new Vector(0, 1, 0));
@@ -565,8 +585,10 @@ public final class Abilities implements Listener {
           world.spawnParticle(
               Particle.WITCH, at.clone().add(Math.cos(angle), 0, Math.sin(angle)), 1, 0, 0, 0, 0);
         }
-      } else if (c.type == MythicType.DIAL) dialParticles(p, false);
-      else if (c.type == MythicType.REND && !c.rend.sneak()) {
+      } else if (c.type == MythicType.DIAL) {
+        if (c.summoning) dialParticles(p, false);
+        else barrage.chargeFeedback(p);
+      } else if (c.type == MythicType.REND && !c.rend.sneak()) {
         for (int i = 0; i < 8; i++) {
           double angle = tick * .15 + Math.PI * 2 * i / 8;
           Location particle = at.clone().add(Math.cos(angle) * .7, 0, Math.sin(angle) * .7);
@@ -647,9 +669,10 @@ public final class Abilities implements Listener {
   }
 
   private void hit(Player p, LivingEntity target, double damage, double knockback) {
-    target.damage(damage, p);
+    var previous = target.getLastDamageCause();
+    plugin.nativeBridge.magicPulse(p, target, damage);
     var last = target.getLastDamageCause();
-    if (last != null && !last.isCancelled()) {
+    if (last != previous && plugin.combat.accepted(last)) {
       Vector dir = target.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
       if (dir.lengthSquared() > .001)
         target.setVelocity(dir.normalize().multiply(knockback).setY(.35));
@@ -660,16 +683,12 @@ public final class Abilities implements Listener {
     var previous = target.getLastDamageCause();
     guardianHits.add(target.getUniqueId());
     try {
-      plugin.nativeBridge.guardianDamage(owner, target, damage);
+      plugin.nativeBridge.magicPulse(owner, target, damage);
     } finally {
       guardianHits.remove(target.getUniqueId());
     }
     var last = target.getLastDamageCause();
-    if (knockback <= 0
-        || last == null
-        || last == previous
-        || last.isCancelled()
-        || last.getFinalDamage() <= 0) return;
+    if (knockback <= 0 || last == null || last == previous || !plugin.combat.accepted(last)) return;
     Vector direction =
         target.getLocation().toVector().subtract(owner.getLocation().toVector()).setY(0);
     if (direction.lengthSquared() > .001)
@@ -707,6 +726,7 @@ public final class Abilities implements Listener {
     tick++;
     wrath.tick();
     creakingDrain.tick();
+    barrage.tick();
     sculkParticles.tick();
     terrain.tick();
     if (tick % 10 == 0) summons.tick();
@@ -777,7 +797,7 @@ public final class Abilities implements Listener {
                                           : "Closing pocket portal"
                                       : "Rend blink charge"
                                   : c.type == MythicType.DIAL
-                                      ? "Awakening creakings"
+                                      ? c.summoning ? "Awakening creakings" : "Bleaching Barrage"
                                       : c.type == MythicType.TOTEM
                                           ? "Evoker’s Wrath"
                                           : c.summoning ? "Raising undead" : "Wither skull charge";
@@ -1247,7 +1267,7 @@ public final class Abilities implements Listener {
     }
     if (e.getEntity() instanceof Player victim
         && undead(victim)
-        && !plugin.angels.abilityHit(e)
+        && !(plugin.angels.abilityHit(e) || plugin.combat.abilityHit(e))
         && source != null
         && e.getDamager() instanceof Player
         && (e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
@@ -1258,9 +1278,9 @@ public final class Abilities implements Listener {
     }
   }
 
-  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  @EventHandler(priority = EventPriority.MONITOR)
   public void attacked(EntityDamageByEntityEvent e) {
-    if (e.isCancelled()) return;
+    if (!plugin.combat.accepted(e)) return;
     Player source = attacker(e);
     if (source != null && e.getEntity() instanceof LivingEntity target && e.getFinalDamage() > 0) {
       wrath.slow(e, target);
@@ -1273,6 +1293,7 @@ public final class Abilities implements Listener {
             .add(source.getUniqueId());
       if (e.getDamager() instanceof Player
           && passive(source, MythicType.BLAZING)
+          && eligibleWild(source, target)
           && isNight(source.getWorld())
           && settings.on(MythicType.BLAZING, "wither-level"))
         target.addPotionEffect(
@@ -1283,19 +1304,22 @@ public final class Abilities implements Listener {
       if (target instanceof Player victim) {
         cureHits.remove(victim.getUniqueId());
         var victimHeart = plugin.protection.bound(victim);
-        if (victimHeart != null
+        if (!e.isCancelled()
+            && victimHeart != null
             && victimHeart.type.undead()
-            && !plugin.angels.abilityHit(e)
+            && !(plugin.angels.abilityHit(e) || plugin.combat.abilityHit(e))
             && e.getDamager() instanceof Player
             && source.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.SMITE) > 0
             && victim.hasPotionEffect(PotionEffectType.WEAKNESS)
             && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
-        if (victimHeart != null
+        if (!e.isCancelled()
+            && victimHeart != null
             && victimHeart.type.angel()
             && plugin.protection.bound(source) == null
             && e.getDamager() instanceof Player
             && e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
             && e.isCritical()
+            && !plugin.combat.abilityHit(e)
             && source.getInventory().getItemInMainHand().getType().name().endsWith("_AXE")
             && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
       }
@@ -1351,6 +1375,7 @@ public final class Abilities implements Listener {
   @EventHandler(priority = EventPriority.MONITOR)
   public void geyserDamageResult(EntityDamageEvent event) {
     geysers.damageEvent(event);
+    barrage.damageEvent(event);
   }
 
   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -1463,6 +1488,8 @@ public final class Abilities implements Listener {
     wrath.stop(e.getEntity().getUniqueId());
     Player victim = e.getEntity();
     creakingDrain.restore(victim);
+    barrage.restore(victim);
+    barrage.stop(victim.getUniqueId());
     cancelCharge(victim);
     hideCooldowns(victim);
     clearRage(victim);
@@ -1499,6 +1526,7 @@ public final class Abilities implements Listener {
 
   @EventHandler
   public void mobDeath(EntityDeathEvent e) {
+    barrage.restore(e.getEntity());
     if (Summons.owner(e.getEntity()) != null) {
       e.getDrops().clear();
       e.setDroppedExp(0);
@@ -1521,6 +1549,7 @@ public final class Abilities implements Listener {
             entity -> {
               summons.adopt(entity);
               creakingDrain.adopt(entity);
+              barrage.adopt(entity);
               if (entity instanceof WitherSkull skull
                   && skull.getPersistentDataContainer().has(SKULL)) {
                 var data = skull.getPersistentDataContainer();
@@ -1547,6 +1576,7 @@ public final class Abilities implements Listener {
   @EventHandler
   public void join(PlayerJoinEvent event) {
     creakingDrain.adopt(event.getPlayer());
+    barrage.adopt(event.getPlayer());
   }
 
   private void bar(Player p, String title, double progress, BossBar.Color color) {
@@ -1574,6 +1604,7 @@ public final class Abilities implements Listener {
   @EventHandler
   public void quit(PlayerQuitEvent e) {
     wrath.stop(e.getPlayer().getUniqueId());
+    barrage.stop(e.getPlayer().getUniqueId());
     Player p = e.getPlayer();
     cancelCharge(p);
     hideBar(p);
@@ -1613,6 +1644,7 @@ public final class Abilities implements Listener {
     if (target.equals(owner)
         || target.isDead()
         || target instanceof ArmorStand
+        || plugin.combat.allies(owner, target)
         || target instanceof Tameable t && t.isTamed()) return false;
     UUID summon = Summons.owner(target);
     var team = owner.getScoreboard().getEntryTeam(owner.getName());
@@ -1638,6 +1670,7 @@ public final class Abilities implements Listener {
   }
 
   void purge(MythicType type) {
+    if (type == MythicType.DIAL) barrage.purge();
     if (type == MythicType.SERAPH) plugin.angels.purge();
     if (type == MythicType.TOTEM) wrath.clear();
     if (type == MythicType.SCULK) sculkParticles.clear();
@@ -1665,6 +1698,7 @@ public final class Abilities implements Listener {
   @EventHandler
   public void wrathWorldChange(PlayerChangedWorldEvent e) {
     wrath.stop(e.getPlayer().getUniqueId());
+    barrage.stop(e.getPlayer().getUniqueId());
   }
 
   private void hideCooldowns(Player p) {
@@ -1692,25 +1726,31 @@ public final class Abilities implements Listener {
         double seconds = (entry.getValue() - plugin.store.gameTick) / 20.0;
         if (seconds <= 0) continue;
         String title =
-            entry.getKey().equals("sword")
-                ? "Judgment"
-                : entry.getKey().equals("dash")
-                    ? "Holy Flight"
-                    : entry.getKey().equals("geyser")
-                        ? "Abyssal geyser"
-                        : entry.getKey().equals("summons")
-                            ? "Undead legion"
-                            : entry.getKey().equals("freeze") ? "Crystallization" : a.type.title;
+            entry.getKey().equals("barrage")
+                ? "Bleaching Barrage"
+                : entry.getKey().equals("sword")
+                    ? "Judgment"
+                    : entry.getKey().equals("dash")
+                        ? "Holy Flight"
+                        : entry.getKey().equals("geyser")
+                            ? "Abyssal geyser"
+                            : entry.getKey().equals("summons")
+                                ? "Undead legion"
+                                : entry.getKey().equals("freeze")
+                                    ? "Crystallization"
+                                    : a.type.title;
         remaining.put(title, seconds);
         total.put(
             title,
             v(
                 a.type,
-                entry.getKey().equals("sword")
-                    ? "sword-cooldown"
-                    : entry.getKey().equals("geyser")
-                        ? "geyser-cooldown"
-                        : entry.getKey().equals("summons") ? "summon-cooldown" : "cooldown"));
+                entry.getKey().equals("barrage")
+                    ? "barrage-cooldown"
+                    : entry.getKey().equals("sword")
+                        ? "sword-cooldown"
+                        : entry.getKey().equals("geyser")
+                            ? "geyser-cooldown"
+                            : entry.getKey().equals("summons") ? "summon-cooldown" : "cooldown"));
       }
       if (a.type == MythicType.DIAL && p.getWorld().getEnvironment() == World.Environment.NORMAL) {
         long time = p.getWorld().getTime();
@@ -1826,6 +1866,7 @@ public final class Abilities implements Listener {
   }
 
   void shutdown() {
+    barrage.shutdown();
     if (plugin.angels != null) plugin.angels.shutdown();
     wrath.clear();
     sculkParticles.clear();

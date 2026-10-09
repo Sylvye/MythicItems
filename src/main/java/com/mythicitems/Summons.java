@@ -289,10 +289,7 @@ final class Summons {
 
   boolean canAttack(Mob mob, Player owner, LivingEntity target) {
     return (mob instanceof Creaking
-            ? plugin.abilities.eligible(owner, target)
-            : plugin.abilities.eligibleWild(owner, target))
-        && (!(target instanceof Player p)
-            || mob instanceof Creaking
-            || plugin.protection.bound(p) == null);
+        ? plugin.abilities.eligible(owner, target)
+        : plugin.abilities.eligibleWild(owner, target));
   }
 }

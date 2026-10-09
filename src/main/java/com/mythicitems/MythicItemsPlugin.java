@@ -19,6 +19,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   Items items;
   Protection protection;
   Abilities abilities;
+  Combat combat;
   HeartRevival hearts;
   AngelHearts angels;
   final MythicBars bossBars = new MythicBars();
@@ -43,6 +44,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       crafts.registry().removeOrRevert("mythic_spyglass");
       locks.registry().remove("mythic_spyglass");
       protection = new Protection(this);
+      combat = new Combat(this);
       nativeBridge = NativeBridge.create(this);
       abilities = new Abilities(this);
       hearts = new HeartRevival(this);

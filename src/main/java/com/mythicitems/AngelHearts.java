@@ -49,6 +49,8 @@ final class AngelHearts implements Listener {
   private final List<Judgment> judgments = new ArrayList<>();
   private final List<Pool> pools = new ArrayList<>();
   private final Map<UUID, InstantApplication> instantApplications = new HashMap<>();
+  private final Map<UUID, Boolean> sneakInput = new HashMap<>();
+  private final Map<UUID, Long> sneakReleased = new HashMap<>();
   private long nextFirePulse;
   private final Map<UUID, PoolHealing> poolHealing = new HashMap<>();
 
@@ -65,7 +67,7 @@ final class AngelHearts implements Listener {
 
   private final Deque<DamageContext> damageContexts = new ArrayDeque<>();
 
-  private record DamageContext(Player owner, LivingEntity target) {}
+  private record DamageContext(Player owner, LivingEntity target, boolean customKnockback) {}
 
   private boolean sharing;
 
@@ -147,13 +149,20 @@ final class AngelHearts implements Listener {
         && p.hasPermission("mythicitems.use");
   }
 
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void impactKnockback(io.papermc.paper.event.entity.EntityKnockbackEvent event) {
+    if (damageContexts.stream()
+        .anyMatch(c -> c.customKnockback && c.target.equals(event.getEntity())))
+      event.setCancelled(true);
+  }
+
   boolean abilityHit(EntityDamageByEntityEvent event) {
     return damageContexts.stream()
         .anyMatch(c -> c.owner.equals(event.getDamager()) && c.target.equals(event.getEntity()));
   }
 
   private void damage(Player owner, LivingEntity target, double amount, boolean trueDamage) {
-    damageContexts.push(new DamageContext(owner, target));
+    damageContexts.push(new DamageContext(owner, target, !trueDamage));
     try {
       if (trueDamage) plugin.nativeBridge.trueDamage(owner, target, amount);
       else plugin.nativeBridge.guardianDamage(owner, target, amount);
@@ -333,6 +342,7 @@ final class AngelHearts implements Listener {
           PotionEffectType.REGENERATION,
           level - 1,
           (int) StateStore.ticks(plugin.settings.value(a.type, "regen-time")));
+    plugin.combat.revive(event);
     plugin.nativeBridge.revivalAnimation(p, plugin.items.make(a));
     burst(p.getLocation().add(0, 1, 0), 60);
     p.getWorld().playSound(p.getLocation(), "minecraft:block.beacon.activate", 1, 1.5f);
@@ -517,15 +527,16 @@ final class AngelHearts implements Listener {
                 Particle.TRIAL_SPAWNER_DETECTION, p.getLocation().add(0, 1, 0), 8, .4, .6, .4, .02);
       }
     }
-    if (sword)
-      for (LivingEntity target :
-          p.getWorld().getNearbyLivingEntities(p.getLocation(), v("sword-radius"))) {
+    if (sword) {
+      Location center = ground(p.getLocation(), 16);
+      if (center == null) return;
+      for (LivingEntity target : judgmentTargets(center, v("sword-radius"))) {
         if (!holyTarget(p, target)) continue;
         Vector pull = p.getLocation().toVector().subtract(target.getLocation().toVector()).setY(0);
-        if (pull.lengthSquared() > 1
-            && pull.lengthSquared() <= v("sword-radius") * v("sword-radius"))
+        if (pull.lengthSquared() > 1)
           target.setVelocity(target.getVelocity().add(pull.normalize().multiply(.025)));
       }
+    }
   }
 
   private void tickFlights() {
@@ -555,7 +566,7 @@ final class AngelHearts implements Listener {
                   .rayTrace(start, delta.clone().normalize(), length)
               != null) {
             flight.hit.add(target.getUniqueId());
-            damage(p, target, flight.damage, false);
+            magicDamage(p, target, flight.damage);
             if (flights.get(entry.getKey()) != flight) break;
             burst(target.getLocation().add(0, 1, 0), 12);
           }
@@ -842,18 +853,14 @@ final class AngelHearts implements Listener {
       double angle = i * 2.399963229728653, radius = judgment.radius * Math.sqrt(i / 120.0);
       burst(judgment.center.clone().add(Math.cos(angle) * radius, .2, Math.sin(angle) * radius), 2);
     }
-    for (LivingEntity target :
-        judgment.center.getWorld().getNearbyLivingEntities(judgment.center, judgment.radius)) {
-      double distance = target.getLocation().distance(judgment.center);
+    for (LivingEntity target : judgmentTargets(judgment.center, judgment.radius)) {
+      double distance = horizontalDistance(target.getLocation(), judgment.center);
       if (distance >= judgment.radius || !holyTarget(owner, target)) continue;
       var before = target.getLastDamageCause();
       damage(owner, target, v("sword-damage") * Math.max(0, 1 - distance / judgment.radius), false);
       if (!judgments.contains(judgment)) return;
       var result = target.getLastDamageCause();
-      if (result == null
-          || result == before
-          || result.isCancelled()
-          || result.getFinalDamage() <= 0) continue;
+      if (result == null || result == before || !plugin.combat.accepted(result)) continue;
       Vector away = target.getLocation().toVector().subtract(judgment.center.toVector()).setY(0);
       if (away.lengthSquared() < 1e-6) away = owner.getLocation().getDirection().setY(0);
       if (away.lengthSquared() < 1e-6) away = new Vector(1, 0, 0);
@@ -967,7 +974,7 @@ final class AngelHearts implements Listener {
     var owner = plugin.getServer().getPlayer(healing.pool.owner);
     if (!active(owner, plugin.store.artifacts.get(healing.pool.artifact))
         || !plugin.abilities.eligibleWild(owner, victim)) return true;
-    damageContexts.push(new DamageContext(owner, victim));
+    damageContexts.push(new DamageContext(owner, victim, false));
     try {
       plugin.nativeBridge.magicDamage(owner, victim, amount);
     } finally {
@@ -1023,6 +1030,71 @@ final class AngelHearts implements Listener {
     }
   }
 
+  private void magicDamage(Player owner, LivingEntity target, double amount) {
+    damageContexts.push(new DamageContext(owner, target, false));
+    try {
+      plugin.nativeBridge.magicPulse(owner, target, amount);
+    } finally {
+      damageContexts.pop();
+    }
+  }
+
+  static double horizontalDistance(Location a, Location b) {
+    return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
+  }
+
+  Collection<LivingEntity> judgmentTargets(Location center, double radius) {
+    double below = v("sword-height-below"), above = v("sword-height-above");
+    var middle = center.clone().add(0, (above - below) / 2, 0);
+    return center
+        .getWorld()
+        .getNearbyLivingEntities(middle, radius, (above + below) / 2, radius)
+        .stream()
+        .filter(
+            t ->
+                t.getLocation().getY() >= center.getY() - below
+                    && t.getLocation().getY() <= center.getY() + above
+                    && horizontalDistance(t.getLocation(), center) < radius)
+        .toList();
+  }
+
+  private void sneak(Player p, boolean value) {
+    boolean old = sneakInput.getOrDefault(p.getUniqueId(), p.isSneaking());
+    sneakInput.put(p.getUniqueId(), value);
+    if (old && !value) sneakReleased.put(p.getUniqueId(), now());
+    if (value) sneakReleased.remove(p.getUniqueId());
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void sneakChanged(PlayerToggleSneakEvent event) {
+    sneak(event.getPlayer(), event.isSneaking());
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR)
+  public void input(PlayerInputEvent event) {
+    sneak(event.getPlayer(), event.getInput().isSneak());
+  }
+
+  boolean smiteSneaking(Player p) {
+    if (sneakInput.getOrDefault(p.getUniqueId(), p.isSneaking())) return true;
+    long grace = StateStore.ticks(v("critical-sneak-grace"));
+    Long released = sneakReleased.get(p.getUniqueId());
+    return grace > 0 && released != null && now() - released >= 0 && now() - released < grace;
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR)
+  public void death(PlayerDeathEvent event) {
+    Player p = event.getEntity();
+    sneakInput.remove(p.getUniqueId());
+    sneakReleased.remove(p.getUniqueId());
+    var heart = plugin.protection.bound(p);
+    if (heart != null && heart.type.angel() && plugin.settings.on(heart.type, "enabled")) {
+      heart.charges = 1;
+      plugin.store.save();
+      refreshItem(p);
+    }
+  }
+
   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
   public void critical(EntityDamageByEntityEvent event) {
     if (!(event.getDamager() instanceof Player p)
@@ -1030,7 +1102,8 @@ final class AngelHearts implements Listener {
         || event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK
         || !event.isCritical()
         || abilityHit(event)
-        || !p.isSneaking()) return;
+        || plugin.combat.abilityHit(event)
+        || !smiteSneaking(p)) return;
     var a = plugin.protection.bound(p);
     if (!active(p, a)
         || a.holyPower < v("critical-cost")
@@ -1042,7 +1115,7 @@ final class AngelHearts implements Listener {
   @EventHandler(priority = EventPriority.MONITOR)
   public void criticalResult(EntityDamageByEntityEvent event) {
     var a = criticals.remove(event);
-    if (a == null || event.isCancelled() || event.getFinalDamage() <= 0) return;
+    if (a == null || !plugin.combat.accepted(event)) return;
     Player p = (Player) event.getDamager();
     if (!spend(p, a, v("critical-cost"))) return;
     Location at = event.getEntity().getLocation();
@@ -1117,6 +1190,8 @@ final class AngelHearts implements Listener {
   }
 
   void clear(Player p) {
+    sneakInput.remove(p.getUniqueId());
+    sneakReleased.remove(p.getUniqueId());
     loadAbsorption(p);
     stopActions(p.getUniqueId());
     hidePower(p);
@@ -1129,6 +1204,8 @@ final class AngelHearts implements Listener {
   }
 
   void depart(Player p) {
+    sneakInput.remove(p.getUniqueId());
+    sneakReleased.remove(p.getUniqueId());
     // Infinite absorption is an earned, saved buff and must survive logout/restart.
     stopActions(p.getUniqueId());
     hidePower(p);
@@ -1155,6 +1232,8 @@ final class AngelHearts implements Listener {
   }
 
   void purge() {
+    sneakInput.clear();
+    sneakReleased.clear();
     flights.clear();
     for (var fire : new ArrayList<>(flames)) removeFlame(fire);
     pools.forEach(p -> p.cloud.remove());

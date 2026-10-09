@@ -129,6 +129,14 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS wrath");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("barrage")) {
+                  barrageChecks();
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("combat")) {
+                  combatChecks();
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("sculkcoverage")) {
                   denseSculkCoverage();
                   return true;
@@ -447,6 +455,603 @@ public final class NativeChecks extends JavaPlugin {
             entry.getValue());
       }
       for (var fake : fakes) fake.getBukkitEntity().setOp(false);
+      clearFakes();
+    }
+  }
+
+  private static int armorWear(Player player) {
+    int wear = 0;
+    for (var item : player.getInventory().getArmorContents())
+      if (item != null && item.getItemMeta() instanceof org.bukkit.inventory.meta.Damageable d)
+        wear += d.getDamage();
+    return wear;
+  }
+
+  private void barrageChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    world.setPVP(true);
+    world.setTime(1000);
+    for (int x = -3; x <= 3; x++)
+      for (int z = -2; z <= 40; z++)
+        for (int y = 98; y <= 106; y++)
+          world.getBlockAt(x, y, z).setType(y == 98 ? Material.STONE : Material.AIR, false);
+    var caster = fake("BarrageCaster", world, .5, 99, .5);
+    var handle = fake("BarrageVictim", world, .5, 99, 6.5);
+    Player owner = caster.getBukkitEntity(), victim = handle.getBukkitEntity();
+    call(caster.connection, "markClientLoaded", new Class[] {});
+    call(handle.connection, "markClientLoaded", new Class[] {});
+    caster.setYRot(0);
+    caster.setXRot(0);
+    Object abilities = field(mythics, "abilities"), barrage = field(abilities, "barrage");
+    var events =
+        new org.bukkit.event.Listener() {
+          boolean cancel;
+          final List<Long> ticks = new ArrayList<>();
+
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+          public void hit(org.bukkit.event.entity.EntityDamageEvent event) {
+            if (!event.getEntity().equals(victim)) return;
+            if (cancel) event.setCancelled(true);
+            else ticks.add(mythics.states().gameTick);
+          }
+        };
+    getServer().getPluginManager().registerEvents(events, this);
+    try {
+      purge(MythicType.DIAL);
+      grant(owner, MythicType.DIAL);
+      var artifact =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "held", new Class[] {Player.class}, owner);
+      victim.getAttribute(Attribute.MAX_HEALTH).setBaseValue(120);
+      victim
+          .getInventory()
+          .setArmorContents(
+              new ItemStack[] {
+                new ItemStack(Material.DIAMOND_BOOTS),
+                new ItemStack(Material.DIAMOND_LEGGINGS),
+                new ItemStack(Material.DIAMOND_CHESTPLATE),
+                new ItemStack(Material.DIAMOND_HELMET)
+              });
+      handle.doTick();
+      victim.setHealth(120);
+      victim.setNoDamageTicks(0);
+      begin(owner, false);
+      Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
+      require(charge != null, "daytime ordinary Dial charging rejected");
+      set(charge, "work", 39d);
+      call(abilities, "tick", new Class[] {});
+      require(
+          artifact.cooldowns.containsKey("barrage"),
+          "full charge did not start independent barrage cooldown");
+      require(
+          !artifact.nights.containsKey(world.getUID().toString()),
+          "barrage consumed nightly summon allowance");
+      require(
+          (boolean) call(barrage, "busy", new Class[] {Player.class}, owner),
+          "sequence did not start");
+      require(
+          !(boolean)
+              call(
+                  barrage,
+                  "start",
+                  new Class[] {Player.class, StateStore.Artifact.class},
+                  owner,
+                  artifact),
+          "overlapping sequence accepted");
+      var displays =
+          world.getEntitiesByClass(BlockDisplay.class).stream()
+              .filter(
+                  d ->
+                      d.getPersistentDataContainer()
+                          .has(new NamespacedKey("mythicitems", "barrage_display")))
+              .toList();
+      require(
+          displays.size() == 1
+              && displays.getFirst().getBlock().getMaterial() == Material.PALE_MOSS_BLOCK,
+          "pale moss model absent");
+      require(
+          Math.abs(displays.getFirst().getTransformation().getScale().x - .75) < .001,
+          "projectile scale mismatch");
+      owner.getInventory().setHeldItemSlot(1);
+      for (int i = 0; i < 50; i++) {
+        mythics.states().gameTick++;
+        call(barrage, "tick", new Class[] {});
+      }
+      require(
+          events.ticks.size() == 6,
+          "expected six consecutive projectile impacts, got " + events.ticks);
+      for (int i = 1; i < events.ticks.size(); i++)
+        require(
+            events.ticks.get(i) - events.ticks.get(i - 1) == 4,
+            "shot interval/i-frame bypass mismatch");
+      require(
+          armorWear(victim) > 0 && victim.getHealth() < 108 && victim.getHealth() > 60,
+          "normal damage mitigation/wear missing: " + victim.getHealth());
+      require(
+          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 108,
+          "six stacking health losses missing");
+      require(
+          victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS),
+          "blindness missing");
+      require(
+          !(boolean) call(barrage, "busy", new Class[] {Player.class}, owner),
+          "sequence not cleaned after range/impact");
+      owner.getInventory().setHeldItemSlot(0);
+      handle.setPos(6.5, 99, .5);
+      require(
+          (boolean)
+              call(
+                  barrage,
+                  "start",
+                  new Class[] {Player.class, StateStore.Artifact.class},
+                  owner,
+                  artifact),
+          "second isolated sequence rejected");
+      owner.setRotation(90, 0);
+      for (int i = 0; i < 4; i++) {
+        mythics.states().gameTick++;
+        call(barrage, "tick", new Class[] {});
+      }
+      List<?> aimed = (List<?>) field(barrage, "shots");
+      require(aimed.size() == 2, "four-tick follow-aim fixture shot count");
+      var firstDirection = (org.bukkit.util.Vector) field(aimed.getFirst(), "direction");
+      var secondDirection = (org.bukkit.util.Vector) field(aimed.getLast(), "direction");
+      require(
+          firstDirection.getZ() > .99 && secondDirection.getX() < -.99,
+          "each shot did not follow current aim");
+      owner.getInventory().clear();
+      mythics.states().gameTick++;
+      call(barrage, "tick", new Class[] {});
+      require(
+          !(boolean) call(barrage, "busy", new Class[] {Player.class}, owner),
+          "custody loss did not stop barrage");
+      owner.getInventory().setItemInMainHand(stack(artifact));
+      owner.setRotation(0, 0);
+      handle.setPos(.5, 99, 6.5);
+      events.cancel = true;
+      double before = victim.getHealth();
+      require(
+          !(boolean)
+              call(barrage, "hit", new Class[] {Player.class, LivingEntity.class}, owner, victim),
+          "cancelled damage accepted");
+      require(
+          victim.getHealth() == before
+              && victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 108,
+          "cancelled hit drained health");
+      events.cancel = false;
+      call(barrage, "restore", new Class[] {LivingEntity.class}, victim);
+      long deadline = 600;
+      call(
+          barrage,
+          "drain",
+          new Class[] {LivingEntity.class, double.class, long.class},
+          victim,
+          2d,
+          deadline);
+      mythics.states().gameTick += 599;
+      call(barrage, "tick", new Class[] {});
+      require(victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 118, "drain expired early");
+      call(
+          barrage,
+          "drain",
+          new Class[] {LivingEntity.class, double.class, long.class},
+          victim,
+          2d,
+          deadline);
+      mythics.states().gameTick++;
+      call(barrage, "tick", new Class[] {});
+      require(
+          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 116,
+          "latest hit failed to refresh timer");
+      before = victim.getHealth();
+      mythics.states().gameTick += 599;
+      call(barrage, "tick", new Class[] {});
+      require(
+          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 120
+              && victim.getHealth() == before,
+          "recovery healed or failed");
+      // Blocking retains vanilla shield behavior; no debuff is committed on a blocked hit.
+      victim.getInventory().setArmorContents(new ItemStack[4]);
+      victim.getInventory().setItemInOffHand(new ItemStack(Material.SHIELD));
+      victim.setRotation(180, 0);
+      victim.startUsingItem(EquipmentSlot.OFF_HAND);
+      for (int i = 0; i < 10; i++) handle.doTick();
+      handle.setYHeadRot(180);
+      require(handle.isBlocking(), "barrage shield fixture not blocking");
+      before = victim.getHealth();
+      require(
+          !(boolean)
+              call(barrage, "hit", new Class[] {Player.class, LivingEntity.class}, owner, victim),
+          "shield-blocked barrage accepted");
+      require(
+          victim.getHealth() == before
+              && victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 120,
+          "blocked barrage drained health");
+      victim.clearActiveItem();
+      victim.getInventory().setItemInOffHand(null);
+      // A wall wins over the entity beyond it, including a high-speed segment.
+      world.getBlockAt(0, 100, 3).setType(Material.STONE, false);
+      Object collision =
+          call(
+              barrage,
+              "collision",
+              new Class[] {
+                Player.class,
+                Location.class,
+                org.bukkit.util.Vector.class,
+                double.class,
+                double.class
+              },
+              owner,
+              owner.getEyeLocation(),
+              new org.bukkit.util.Vector(0, 0, 1),
+              10d,
+              .75d);
+      require(
+          collision != null && call(collision, "target", new Class[] {}) == null,
+          "projectile tunneled through wall");
+      world.getBlockAt(0, 100, 3).setType(Material.AIR, false);
+      victim.setGameMode(GameMode.CREATIVE);
+      require(
+          call(
+                  barrage,
+                  "collision",
+                  new Class[] {
+                    Player.class,
+                    Location.class,
+                    org.bukkit.util.Vector.class,
+                    double.class,
+                    double.class
+                  },
+                  owner,
+                  owner.getEyeLocation(),
+                  new org.bukkit.util.Vector(0, 0, 1),
+                  10d,
+                  .75d)
+              == null,
+          "protected player intercepted barrage");
+      victim.setGameMode(GameMode.SURVIVAL);
+      require(!world.isChunkLoaded(500, 500), "unloaded fixture already loaded");
+      call(
+          barrage,
+          "collision",
+          new Class[] {
+            Player.class, Location.class, org.bukkit.util.Vector.class, double.class, double.class
+          },
+          owner,
+          new Location(world, 8000.5, 100, 8000.5),
+          new org.bukkit.util.Vector(0, 0, 1),
+          10d,
+          .75d);
+      require(!world.isChunkLoaded(500, 500), "collision loaded an unavailable chunk");
+      victim.getInventory().setArmorContents(new ItemStack[4]);
+      handle.doTick();
+      for (MythicType type :
+          List.of(
+              MythicType.BLAZING, MythicType.WITHERED, MythicType.SERAPH, MythicType.NEPHILIM)) {
+        purge(MythicType.BLAZING);
+        purge(MythicType.SERAPH);
+        victim.getInventory().clear();
+        if (type.child()) {
+          grant(victim, type == MythicType.WITHERED ? MythicType.BLAZING : MythicType.SERAPH);
+          var primary =
+              (StateStore.Artifact)
+                  call(field(mythics, "protection"), "bound", new Class[] {Player.class}, victim);
+          call(field(mythics, "protection"), "cure", new Class[] {Player.class}, victim);
+          call(
+              field(mythics, "protection"),
+              "curse",
+              new Class[] {Player.class, StateStore.Artifact.class},
+              victim,
+              primary);
+        } else grant(victim, type);
+        victim.removePotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION);
+        victim.removePotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+        victim.setAbsorptionAmount(0);
+        victim.setHealth(1);
+        victim.setNoDamageTicks(0);
+        require(
+            (boolean)
+                call(barrage, "hit", new Class[] {Player.class, LivingEntity.class}, owner, victim),
+            "revival hit not accepted for " + type);
+        require(
+            !victim.isDead()
+                && victim
+                        .getAttribute(Attribute.MAX_HEALTH)
+                        .getModifier(new NamespacedKey("mythicitems", "barrage_health_loss"))
+                    != null,
+            "revival impact lost drain for " + type);
+        call(barrage, "restore", new Class[] {LivingEntity.class}, victim);
+      }
+      purge(MythicType.BLAZING);
+      purge(MythicType.SERAPH);
+      victim.getInventory().clear();
+      victim.removePotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION);
+      victim.setAbsorptionAmount(0);
+      victim.setHealth(100);
+      call(
+          barrage, "start", new Class[] {Player.class, StateStore.Artifact.class}, owner, artifact);
+      call(barrage, "purge", new Class[] {});
+      require(
+          world.getEntitiesByClass(BlockDisplay.class).stream()
+              .noneMatch(
+                  d ->
+                      d.getPersistentDataContainer()
+                          .has(new NamespacedKey("mythicitems", "barrage_display"))),
+          "purge left projectile displays");
+      getLogger()
+          .info(
+              "NATIVE PASS barrage: daytime charge/cooldown, six four-tick impacts, armor"
+                  + " wear/mitigation, i-frame bypass, hand switching, cancellation, health"
+                  + " stacking/recovery, walls, four-heart revival, and cleanup");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(events);
+      call(barrage, "shutdown", new Class[] {});
+      purge(MythicType.DIAL);
+      purge(MythicType.BLAZING);
+      purge(MythicType.SERAPH);
+      clearFakes();
+    }
+  }
+
+  private void combatChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    world.setPVP(true);
+    Object bridge = field(mythics, "nativeBridge"), protection = field(mythics, "protection");
+    var caster = fake("CombatCaster", world, .5, 99, .5);
+    var victimHandle = fake("CombatVictim", world, .5, 99, 3.5);
+    Player owner = caster.getBukkitEntity(), victim = victimHandle.getBukkitEntity();
+    call(caster.connection, "markClientLoaded", new Class[] {});
+    call(victimHandle.connection, "markClientLoaded", new Class[] {});
+    var cancel =
+        new org.bukkit.event.Listener() {
+          boolean enabled;
+
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+          public void hit(org.bukkit.event.entity.EntityDamageEvent event) {
+            if (enabled && event.getEntity().equals(victim)) event.setCancelled(true);
+          }
+        };
+    getServer().getPluginManager().registerEvents(cancel, this);
+    try {
+      for (String kind : List.of("guardianDamage", "magicPulse", "trueDamage")) {
+        for (int protectionLevel : new int[] {0, 4}) {
+          var armor =
+              new ItemStack[] {
+                new ItemStack(Material.DIAMOND_BOOTS),
+                new ItemStack(Material.DIAMOND_LEGGINGS),
+                new ItemStack(Material.DIAMOND_CHESTPLATE),
+                new ItemStack(Material.DIAMOND_HELMET)
+              };
+          if (protectionLevel > 0)
+            for (var piece : armor)
+              piece.addUnsafeEnchantment(
+                  org.bukkit.enchantments.Enchantment.PROTECTION, protectionLevel);
+          victim.getInventory().setArmorContents(armor);
+          victimHandle.doTick();
+          victim.setHealth(20);
+          victim.setNoDamageTicks(0);
+          victim.setAbsorptionAmount(0);
+          call(
+              bridge,
+              kind,
+              new Class[] {Player.class, LivingEntity.class, double.class},
+              owner,
+              victim,
+              10d);
+          double damage = 20 - victim.getHealth();
+          if (kind.equals("guardianDamage"))
+            require(
+                damage > 0 && damage < 10 && armorWear(victim) > 0,
+                "normal damage must mitigate/wear armor: damage="
+                    + damage
+                    + " wear="
+                    + armorWear(victim));
+          else if (kind.equals("magicPulse"))
+            require(
+                armorWear(victim) == 0
+                    && (protectionLevel == 0 ? damage == 10 : damage > 0 && damage < 10),
+                "magic must bypass armor/wear but respect Protection: " + damage);
+          else require(damage == 10 && armorWear(victim) == 0, "true damage mitigation/wear");
+          victim.setHealth(20);
+          victim.setNoDamageTicks(0);
+          victim.addPotionEffect(
+              new org.bukkit.potion.PotionEffect(
+                  org.bukkit.potion.PotionEffectType.RESISTANCE, 100, 4));
+          call(
+              bridge,
+              kind,
+              new Class[] {Player.class, LivingEntity.class, double.class},
+              owner,
+              victim,
+              10d);
+          require(
+              victim.getHealth() == (kind.equals("trueDamage") ? 10 : 20),
+              "Resistance category " + kind);
+          victim.removePotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+          victim.setHealth(20);
+          victim.setNoDamageTicks(0);
+          victim.addPotionEffect(
+              new org.bukkit.potion.PotionEffect(
+                  org.bukkit.potion.PotionEffectType.ABSORPTION, 100, 1));
+          victim.setAbsorptionAmount(8);
+          call(
+              bridge,
+              kind,
+              new Class[] {Player.class, LivingEntity.class, double.class},
+              owner,
+              victim,
+              4d);
+          require(
+              kind.equals("trueDamage")
+                  ? victim.getHealth() == 16 && victim.getAbsorptionAmount() == 8
+                  : victim.getHealth() == 20 && victim.getAbsorptionAmount() < 8,
+              "absorption category " + kind);
+          victim.setHealth(20);
+          victim.setNoDamageTicks(0);
+          victim.removePotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION);
+          victim.setAbsorptionAmount(0);
+          cancel.enabled = true;
+          int beforeWear = armorWear(victim);
+          call(
+              bridge,
+              kind,
+              new Class[] {Player.class, LivingEntity.class, double.class},
+              owner,
+              victim,
+              10d);
+          require(
+              victim.getHealth() == 20 && armorWear(victim) == beforeWear,
+              "cancelled damage modified health/armor " + kind);
+          cancel.enabled = false;
+        }
+      }
+      for (MythicType type :
+          List.of(
+              MythicType.BLAZING, MythicType.WITHERED, MythicType.SERAPH, MythicType.NEPHILIM)) {
+        purge(MythicType.BLAZING);
+        purge(MythicType.SERAPH);
+        grant(victim, type);
+        victim.getInventory().setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));
+        victim.setAbsorptionAmount(0);
+        victim.setHealth(1);
+        victim.setNoDamageTicks(0);
+        victim.removePotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
+        call(bridge, "tick", new Class[] {});
+        packets(victimHandle);
+        packets(caster);
+        call(
+            bridge,
+            "guardianDamage",
+            new Class[] {Player.class, LivingEntity.class, double.class},
+            owner,
+            victim,
+            50d);
+        require(
+            !victim.isDead() && victim.getHealth() > 0 && armorWear(victim) > 0,
+            "revival lost native armor wear " + type);
+        var output = packets(victimHandle);
+        require(
+            output.stream()
+                .anyMatch(
+                    packet ->
+                        packet
+                                instanceof
+                                net.minecraft.network.protocol.game.ClientboundDamageEventPacket
+                            || packet
+                                    instanceof
+                                    net.minecraft.network.protocol.game.ClientboundEntityEventPacket
+                                        entity
+                                && entity.getEventId() == 2),
+            "revival hurt flash absent " + type);
+        if (type == MythicType.BLAZING || type == MythicType.WITHERED)
+          require(
+              soundCount(output, "minecraft:entity.zombie.hurt") == 1,
+              "undead revival hurt sound absent/duplicated " + type);
+        else
+          // Vanilla plays the victim's hurt sound from this damage packet; Player.playSound
+          // deliberately excludes the victim. These fake clients do not run the client renderer.
+          require(
+              output.stream()
+                  .anyMatch(
+                      packet ->
+                          packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundDamageEventPacket),
+              "angel revival client hurt/audio cue absent " + type);
+        require(
+            victim.getNoDamageTicks() > 0 && victim.getVelocity().lengthSquared() > 0,
+            "revival hurt timing/knockback absent " + type);
+      }
+      purge(MythicType.BLAZING);
+      purge(MythicType.SERAPH);
+      grant(owner, MythicType.SERAPH);
+      var heart =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, owner);
+      Object angels = field(mythics, "angels");
+      victimHandle.setPos(5.5, 129, .5);
+      victim.setAbsorptionAmount(0);
+      victim.setHealth(20);
+      victim.setNoDamageTicks(0);
+      victim.getInventory().setArmorContents(new ItemStack[4]);
+      var targets =
+          (Collection<?>)
+              call(
+                  angels,
+                  "judgmentTargets",
+                  new Class[] {Location.class, double.class},
+                  owner.getLocation(),
+                  10d);
+      require(targets.contains(victim), "airborne target excluded from Judgment cylinder");
+      victimHandle.setPos(5.5, 132, .5);
+      require(
+          !((Collection<?>)
+                  call(
+                      angels,
+                      "judgmentTargets",
+                      new Class[] {Location.class, double.class},
+                      owner.getLocation(),
+                      10d))
+              .contains(victim),
+          "Judgment exceeded vertical bound");
+      org.bukkit.Input input =
+          new org.bukkit.Input() {
+            public boolean isSneak() {
+              return true;
+            }
+
+            public boolean isSprint() {
+              return false;
+            }
+
+            public boolean isJump() {
+              return false;
+            }
+
+            public boolean isForward() {
+              return false;
+            }
+
+            public boolean isBackward() {
+              return false;
+            }
+
+            public boolean isLeft() {
+              return false;
+            }
+
+            public boolean isRight() {
+              return false;
+            }
+          };
+      getServer()
+          .getPluginManager()
+          .callEvent(new org.bukkit.event.player.PlayerInputEvent(owner, input));
+      require(
+          (boolean) call(angels, "smiteSneaking", new Class[] {Player.class}, owner),
+          "input not accepted before pose updates");
+      getServer()
+          .getPluginManager()
+          .callEvent(new org.bukkit.event.player.PlayerToggleSneakEvent(owner, false));
+      mythics.states().gameTick++;
+      require(
+          (boolean) call(angels, "smiteSneaking", new Class[] {Player.class}, owner),
+          "sneak grace ended early");
+      mythics.states().gameTick++;
+      require(
+          !(boolean) call(angels, "smiteSneaking", new Class[] {Player.class}, owner),
+          "sneak grace did not expire");
+      getLogger()
+          .info(
+              "NATIVE PASS combat: armor/magic/true mitigation, Protection, Resistance, absorption,"
+                  + " cancellation, four-heart revival armor/flash/knockback, vertical Judgment,"
+                  + " and sneak input/grace");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(cancel);
+      purge(MythicType.BLAZING);
+      purge(MythicType.SERAPH);
       clearFakes();
     }
   }
@@ -4107,7 +4712,12 @@ public final class NativeChecks extends JavaPlugin {
         .filter(
             packet ->
                 packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound
-                    && sound.getSound().value().location().toString().equals(key))
+                        && sound.getSound().value().location().toString().equals(key)
+                    || packet
+                            instanceof
+                            net.minecraft.network.protocol.game.ClientboundSoundEntityPacket
+                                soundEntity
+                        && soundEntity.getSound().value().location().toString().equals(key))
         .count();
   }
 
@@ -5075,8 +5685,11 @@ public final class NativeChecks extends JavaPlugin {
         "skulls fired before the default one-second charge");
     call(abilities, "tick", new Class[] {});
     require(
-        ownedSkulls(p).size() == 15 && ownedSkulls(p).stream().allMatch(WitherSkull::isCharged),
-        "default charge did not fire fifteen blue skulls at tick twenty");
+        ownedSkulls(p).size()
+                == ((Settings) field(mythics, "settings"))
+                    .integer(MythicType.BLAZING, "blue-skull-count")
+            && ownedSkulls(p).stream().allMatch(WitherSkull::isCharged),
+        "default charge did not fire configured blue skulls at tick twenty");
     require(
         soundCount(packets(fakes.get(1)), "minecraft:entity.wither.shoot") == 1,
         "skull firing feedback missing or duplicated nearby");
@@ -5116,7 +5729,11 @@ public final class NativeChecks extends JavaPlugin {
         }
         skull.remove();
       }
-    require(directions.size() == 15, "skulls did not spread into cone");
+    require(
+        directions.size()
+            == ((Settings) field(mythics, "settings"))
+                .integer(MythicType.BLAZING, "blue-skull-count"),
+        "skulls did not spread into cone");
     require(
         ((Map) field(abilities, "charges")).isEmpty(), "maximum charge did not fire automatically");
     begin(p, true);
@@ -5197,8 +5814,11 @@ public final class NativeChecks extends JavaPlugin {
       require(ownedSkulls(p).isEmpty(), "resumed skull charge fired early");
       call(abilities, "tick", new Class[] {});
       require(
-          ownedSkulls(p).size() == 15 && ownedSkulls(p).stream().allMatch(WitherSkull::isCharged),
-          "resumed custom charge did not fire fifteen blue skulls");
+          ownedSkulls(p).size()
+                  == ((Settings) field(mythics, "settings"))
+                      .integer(MythicType.BLAZING, "blue-skull-count")
+              && ownedSkulls(p).stream().allMatch(WitherSkull::isCharged),
+          "resumed custom charge did not fire configured blue skulls");
       ownedSkulls(p).forEach(Entity::remove);
       artifact.cooldowns.remove("active");
       begin(p, false);
@@ -5207,9 +5827,12 @@ public final class NativeChecks extends JavaPlugin {
       p.clearActiveItem();
       call(abilities, "releaseCharge", new Class[] {Player.class, charge.getClass()}, p, charge);
       require(
-          ownedSkulls(p).size() == 15 && ((Map<?, ?>) field(abilities, "charges")).isEmpty(),
+          ownedSkulls(p).size()
+                  == ((Settings) field(mythics, "settings"))
+                      .integer(MythicType.BLAZING, "blue-skull-count")
+              && ((Map<?, ?>) field(abilities, "charges")).isEmpty(),
           "full custom charge failed to fire once on release");
-      getLogger().info("NATIVE PASS fixed-fifteen-blue-skulls-custom-charge-release-decay-resume");
+      getLogger().info("NATIVE PASS configured-blue-skulls-custom-charge-release-decay-resume");
     } finally {
       ownedSkulls(p).forEach(Entity::remove);
       call(abilities, "cancelCharge", new Class[] {Player.class}, p);
@@ -5986,6 +6609,11 @@ public final class NativeChecks extends JavaPlugin {
         count++;
         if (skull.isCharged()) blue++;
       }
-    require(count == 15 && blue == 15, "maximum cone count=" + count + " blue=" + blue);
+    require(
+        count
+                == ((Settings) field(mythics, "settings"))
+                    .integer(MythicType.BLAZING, "blue-skull-count")
+            && blue == count,
+        "maximum cone count=" + count + " blue=" + blue);
   }
 }

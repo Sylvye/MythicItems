@@ -78,6 +78,16 @@ public final class Settings {
     n(MythicType.SERAPH, "sword-cost", "Judgment holy power cost", 60, 0, 1000, 5, false);
     n(MythicType.SERAPH, "sword-cooldown", "Judgment cooldown seconds", 30, 0, 600, 1, false);
     n(MythicType.SERAPH, "sword-radius", "Judgment radius blocks", 10, 1, 32, 1, false);
+    n(
+        MythicType.SERAPH,
+        "sword-height-above",
+        "Judgment height above ground",
+        32,
+        1,
+        128,
+        1,
+        false);
+    n(MythicType.SERAPH, "sword-height-below", "Judgment depth below ground", 8, 0, 128, 1, false);
     n(MythicType.SERAPH, "sword-damage", "Judgment center damage", 200, 0, 1000, 5, false);
     n(MythicType.SERAPH, "sword-launch", "Judgment upward velocity", 1.2, 0, 5, .1, false);
     n(MythicType.SERAPH, "sword-knockback", "Judgment horizontal velocity", 1, 0, 5, .1, false);
@@ -87,6 +97,15 @@ public final class Settings {
     n(MythicType.SERAPH, "pool-pulse", "Pool reapplication seconds", 1, .25, 30, .25, false);
     n(MythicType.SERAPH, "pool-heal-level", "Pool instant healing level", 2, 0, 5, 1, true);
     n(MythicType.SERAPH, "pool-resistance-level", "Pool resistance level", 1, 0, 5, 1, true);
+    n(
+        MythicType.SERAPH,
+        "critical-sneak-grace",
+        "Critical sneak release grace seconds",
+        .1,
+        0,
+        1,
+        .05,
+        false);
     n(MythicType.SERAPH, "critical-cost", "Critical strike holy power cost", 5, 0, 1000, 1, false);
     n(MythicType.SERAPH, "critical-damage", "Critical strike bonus damage", 10, 0, 1000, 1, false);
     n(MythicType.GUARDIAN, "strength", "Water strength level", 3, 0, 10, 1, true);
@@ -172,6 +191,57 @@ public final class Settings {
         false);
     n(MythicType.SCULK, "blast-rays", "Blast sonic wave rays", 16, 0, 48, 1, true);
     n(MythicType.SCULK, "blast-pops", "Explosion sculk pop particles", 240, 0, 1200, 20, true);
+    n(MythicType.DIAL, "barrage-charge", "Barrage charge seconds", 2, 0.1, 30, 0.1, false);
+    n(MythicType.DIAL, "barrage-cooldown", "Barrage cooldown seconds", 30, 0, 600, 1, false);
+    n(MythicType.DIAL, "barrage-count", "Barrage projectile count", 6, 1, 64, 1, true);
+    n(
+        MythicType.DIAL,
+        "barrage-interval",
+        "Barrage shot interval seconds",
+        0.2,
+        0.05,
+        5,
+        0.05,
+        false);
+    n(
+        MythicType.DIAL,
+        "barrage-size",
+        "Barrage projectile width blocks",
+        0.75,
+        0.1,
+        4,
+        0.05,
+        false);
+    n(MythicType.DIAL, "barrage-speed", "Barrage speed blocks per tick", 1.5, 0.1, 10, 0.1, false);
+    n(MythicType.DIAL, "barrage-range", "Barrage maximum range blocks", 32, 1, 128, 1, false);
+    n(MythicType.DIAL, "barrage-damage", "Barrage damage per hit", 10, 0, 200, 0.5, false);
+    n(
+        MythicType.DIAL,
+        "barrage-health-loss",
+        "Barrage maximum HP loss per hit",
+        2,
+        0,
+        20,
+        0.5,
+        false);
+    n(
+        MythicType.DIAL,
+        "barrage-health-recovery",
+        "Barrage recovery after last hit seconds",
+        30,
+        1,
+        600,
+        1,
+        false);
+    n(
+        MythicType.DIAL,
+        "barrage-blindness-time",
+        "Barrage blindness seconds",
+        1,
+        0,
+        30,
+        0.05,
+        false);
     n(MythicType.DIAL, "speed", "Speed bonus fraction", .3, 0, 2, .05, false);
     n(MythicType.DIAL, "range", "Stare range", 24, 1, 128, 1, false);
     n(MythicType.DIAL, "resistance", "Pale garden resistance level", 1, 0, 10, 1, true);
@@ -252,7 +322,8 @@ public final class Settings {
         5,
         .1,
         false);
-    n(MythicType.BLAZING, "cone", "Skull cone half-angle degrees", 18, 0, 60, 1, false);
+    n(MythicType.BLAZING, "blue-skull-count", "Blue skull count", 30, 1, 128, 1, true);
+    n(MythicType.BLAZING, "cone", "Skull cone half-angle degrees", 20, 0, 60, 1, false);
     n(MythicType.BLAZING, "summon-charge", "Undead charge seconds", 2, .1, 30, .1, false);
     n(MythicType.BLAZING, "infection-cap", "Maximum infection bonus hearts", 10, 0, 40, 1, true);
     n(MythicType.BLAZING, "infection-hearts", "Hearts per infected player", 1, 0, 10, .5, false);
@@ -330,6 +401,10 @@ public final class Settings {
       if (yaml.getDouble("sculk.charge-particles", 48) == 12)
         yaml.set("sculk.charge-particles", 48);
       yaml.set("revision", 9);
+    }
+    if (yaml.getInt("revision", 1) < 10) {
+      if (yaml.getDouble("blazing.cone", 18) == 18) yaml.set("blazing.cone", 20);
+      yaml.set("revision", 10);
     }
     yaml.set("sculk.damage-min", null);
     yaml.set("sculk.damage-max", null);

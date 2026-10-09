@@ -131,8 +131,7 @@ final class EvokerWrath {
   }
 
   void slow(EntityDamageByEntityEvent event, LivingEntity target) {
-    if (!event.isCancelled()
-        && event.getFinalDamage() > 0
+    if (plugin.combat.accepted(event)
         && event.getDamager() instanceof EvokerFangs fang
         && fang.getPersistentDataContainer().has(FANG))
       target.addPotionEffect(

@@ -128,9 +128,15 @@ class ActiveRevisionTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"20", "50", "100"})
-  void fullyChargedVolleyAlwaysHasFifteenBlueSkullsAndCannotFireTwice(double work)
+  @CsvSource({"20,1", "50,30", "100,64"})
+  void fullyChargedVolleyUsesConfiguredBlueSkullsAndCannotFireTwice(double work, int count)
       throws Exception {
+    var spec =
+        plugin.settings.specs(MythicType.BLAZING).stream()
+            .filter(s -> s.key().equals("blue-skull-count"))
+            .findFirst()
+            .orElseThrow();
+    plugin.settings.set(MythicType.BLAZING, spec, count);
     Object c = begin(MythicType.BLAZING, false);
     field(c, "work", work);
     var player = mock(org.bukkit.entity.Player.class);
@@ -156,15 +162,15 @@ class ActiveRevisionTest {
             "fireSkulls", org.bukkit.entity.Player.class, c.getClass(), StateStore.Artifact.class);
     fire.setAccessible(true);
     fire.invoke(plugin.abilities, player, c, artifact);
-    assertEquals(15, skulls.size());
-    assertEquals(15, directions.size());
+    assertEquals(count, skulls.size());
+    assertEquals(count, directions.size());
     for (var skull : skulls) {
       verify(skull).setCharged(true);
       verify(skull).setVelocity(argThat(v -> Math.abs(v.length() - 1.4) < .0001));
     }
     long cooldown = artifact.cooldowns.get("active");
     fire.invoke(plugin.abilities, player, c, artifact);
-    assertEquals(15, skulls.size());
+    assertEquals(count, skulls.size());
     assertEquals(cooldown, artifact.cooldowns.get("active"));
   }
 
@@ -224,7 +230,7 @@ class ActiveRevisionTest {
       assertEquals(0d, (double) field(charge(), "work"));
       return;
     }
-    if (type == MythicType.BLAZING) {
+    if (type == MythicType.BLAZING || type == MythicType.DIAL) {
       assertNotSame(c, charge());
       assertEquals(0d, field(charge(), "work"));
       return;

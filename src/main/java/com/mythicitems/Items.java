@@ -202,7 +202,7 @@ public final class Items {
         ability(
             lore,
             "Hydrodynamics",
-            "Carry in inventory",
+            "Passive",
             "In water: Dolphin's Grace, Water",
             "Breathing and Strength " + f(t, "strength") + ".");
         ability(
@@ -226,7 +226,7 @@ public final class Items {
         ability(
             lore,
             "Sculk Veil",
-            "Carry in inventory",
+            "Passive",
             "Sculk sensors and Wardens ignore you.",
             "Block Darkness and store earned XP.");
         detail(lore, "XP capacity: " + f(t, "cap") + " levels");
@@ -242,25 +242,35 @@ public final class Items {
       case DIAL -> {
         ability(
             lore,
-            "Pale Watcher",
-            "Carry in inventory",
-            "Creakings ignore you; gain",
-            "resistance while in pale gardens.");
-        ability(lore, "Stalk", "Look at a player's back", "Move faster when moving towards them.");
+            "Stalker",
+            "Passive",
+            "Creakings ignore you.",
+            "Gain resistance in pale gardens.",
+            "Stare at players' backs to move faster towards them.");
+        ability(
+            lore,
+            "Bleaching Barrage",
+            "Hold Right Click",
+            f(t, "barrage-charge") + "s charge · " + f(t, "barrage-cooldown") + "s cooldown",
+            f(t, "barrage-count")
+                + " shots: "
+                + f(t, "barrage-damage")
+                + " damage, -"
+                + f(t, "barrage-health-loss")
+                + " max HP/hit.",
+            "Blindness; max HP returns after " + f(t, "barrage-health-recovery") + "s.");
         ability(
             lore,
             "Bleak Reckoning",
-            "Sneak + Hold Right Click",
-            "Charge " + f(t, "charge") + "s. Call Creakings that",
-            "temporarily drain maximum health.");
-        detail(lore, "Creates a permanent pale garden.");
-        detail(lore, "Limit: Once per night");
+            "Shift + Hold Use",
+            "Charge " + f(t, "charge") + "s · Once per night",
+            "Garden & Creakings that drain max HP.");
       }
       case REND -> {
         ability(
             lore,
             "Pocket Boons",
-            "Carry in inventory",
+            "Passive",
             "Gain Resistance and Regeneration",
             "in your pocket dimension.");
         ability(
@@ -326,7 +336,7 @@ public final class Items {
                 + " for "
                 + f(t, "regen-time")
                 + "s.");
-        detail(lore, "One revival; refreshes each dawn.");
+        detail(lore, "One revival; refreshes at dawn.");
         if (t == MythicType.SERAPH) {
           ability(
               lore,
@@ -349,7 +359,7 @@ public final class Items {
                   + "s; spend "
                   + f(t, "dash-cost")
                   + " power per second.",
-              "Fly forward; crossed players take spent power as damage.");
+              "Fly forward; crossed players take spent power as magic damage.");
           detail(lore, "Cooldown: " + f(t, "cooldown-min") + "–" + f(t, "cooldown") + "s");
           detail(
               lore,
@@ -365,7 +375,13 @@ public final class Items {
               "Judgment",
               "Sneak + Hold Right Click",
               "Charge " + f(t, "sword-charge") + "s; spend " + f(t, "sword-cost") + " holy power.",
-              "Up to " + f(t, "sword-damage") + " damage in " + f(t, "sword-radius") + " blocks.",
+              "Up to "
+                  + f(t, "sword-damage")
+                  + " damage; radius "
+                  + f(t, "sword-radius")
+                  + ", height "
+                  + f(t, "sword-height-above")
+                  + ".",
               "Launch & slow; "
                   + f(t, "pool-time")
                   + "s pool: Heal "
@@ -415,7 +431,11 @@ public final class Items {
               lore,
               "Spectral Salvo",
               "Hold Right Click",
-              "Charge " + f(t, "charge") + "s to fire blue skulls.");
+              "Charge "
+                  + f(t, "charge")
+                  + "s to fire "
+                  + f(t, "blue-skull-count")
+                  + " blue skulls.");
           detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
           ability(
               lore,
