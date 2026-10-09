@@ -303,7 +303,7 @@ class HeartPresentationTest {
   }
 
   @Test
-  void everyCatalogItemIsVisibleAndOperatorClicksMatchSlots() {
+  void catalogVisibilityAndOperatorClicksMatchSlots() {
     Map<MythicType, Integer> slots =
         Map.of(
             MythicType.GUARDIAN,
@@ -315,11 +315,11 @@ class HeartPresentationTest {
             MythicType.REND,
             13,
             MythicType.TOTEM,
-            16,
-            MythicType.BLAZING,
             14,
+            MythicType.BLAZING,
+            16,
             MythicType.WITHERED,
-            5,
+            7,
             MythicType.SERAPH,
             15,
             MythicType.NEPHILIM,
@@ -328,7 +328,9 @@ class HeartPresentationTest {
       f.player.setOp(op);
       f.plugin.menus.open(f.player, null, true, 0);
       var inv = f.player.getOpenInventory().getTopInventory();
-      slots.forEach((type, slot) -> assertEquals(type, Items.type(inv.getItem(slot))));
+      slots.forEach(
+          (type, slot) ->
+              assertEquals(!op && type.child() ? null : type, Items.type(inv.getItem(slot))));
       if (op) {
         for (var entry : slots.entrySet()) {
           f.plugin.menus.open(f.player, null, true, 0);

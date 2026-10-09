@@ -84,6 +84,10 @@ public enum MythicType {
     return this == WITHERED || this == NEPHILIM;
   }
 
+  public MythicType parentType() {
+    return this == WITHERED ? BLAZING : this == NEPHILIM ? SERAPH : this;
+  }
+
   public MythicType childType() {
     return angel() ? NEPHILIM : WITHERED;
   }

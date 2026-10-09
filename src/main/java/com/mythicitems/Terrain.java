@@ -137,12 +137,42 @@ final class Terrain {
 
   void sculk(Location origin, double radius, double power) {
     long seed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
-    patches(MythicType.SCULK, "minecraft:sculk_patch_deep_dark", origin, radius, seed);
-    // Run after patch writes and deferred veins; also repair older floating veins in this area.
-    jobs.add(
-        new Job(
-            MythicType.SCULK,
-            () -> jobs.add(new Job(MythicType.SCULK, () -> queueVeinCleanup(origin, radius)))));
+    queueSculkPatches(origin.clone(), radius, seed, sculkPlan(origin, radius, seed).iterator());
+  }
+
+  static List<Location> sculkPlan(Location origin, double radius, long seed) {
+    return gardenPlan(origin, (int) Math.ceil(radius), seed, 0).stream()
+        .flatMap(band -> band.moss().stream())
+        .filter(
+            p ->
+                inside(
+                    p.getBlockX() - origin.getBlockX(),
+                    p.getBlockZ() - origin.getBlockZ(),
+                    radius,
+                    seed))
+        .toList();
+  }
+
+  private void queueSculkPatches(
+      Location origin, double radius, long seed, Iterator<Location> patches) {
+    if (!patches.hasNext()) {
+      queueVeinCleanup(origin, radius);
+      return;
+    }
+    Location patch = patches.next().clone();
+    long patchSeed =
+        seed
+            ^ ((long) patch.getBlockX() * 341873128712L)
+            ^ ((long) patch.getBlockZ() * 132897987541L);
+    queuePatch(
+        MythicType.SCULK,
+        "minecraft:sculk_patch_deep_dark",
+        origin,
+        radius,
+        seed,
+        patch,
+        patchSeed,
+        () -> queueSculkPatches(origin, radius, seed, patches));
   }
 
   record GardenBand(
@@ -377,21 +407,6 @@ final class Terrain {
             seed);
   }
 
-  private void patches(MythicType type, String key, Location origin, double radius, long seed) {
-    for (int i = 0; i < 5; i++) {
-      double angle = i * 2.399963229728653;
-      Location patch =
-          origin
-              .clone()
-              .add(
-                  i == 0 ? 0 : Math.cos(angle) * radius * .45,
-                  0,
-                  i == 0 ? 0 : Math.sin(angle) * radius * .45);
-      long patchSeed = seed + i;
-      queuePatch(type, key, origin, radius, seed, patch, patchSeed);
-    }
-  }
-
   private void queuePatch(
       MythicType type,
       String key,
@@ -399,13 +414,17 @@ final class Terrain {
       double radius,
       long seed,
       Location patch,
-      long patchSeed) {
+      long patchSeed,
+      Runnable finished) {
     jobs.add(
         new Job(
             type,
             () -> {
               World world = origin.getWorld();
-              if (!world.isChunkLoaded(patch.getBlockX() >> 4, patch.getBlockZ() >> 4)) return;
+              if (!world.isChunkLoaded(patch.getBlockX() >> 4, patch.getBlockZ() >> 4)) {
+                finished.run();
+                return;
+              }
               patch.setY(
                   surface(
                       world,
@@ -426,12 +445,24 @@ final class Terrain {
                     location.getBlockZ() - origin.getBlockZ(),
                     radius,
                     seed)) continue;
-                Runnable apply = () -> placeFeature(type, origin, location, data);
+                var expected = location.getBlock().getBlockData().clone();
+                Runnable apply =
+                    () -> {
+                      if (loaded(
+                              world,
+                              location.getBlockX(),
+                              location.getBlockY(),
+                              location.getBlockZ())
+                          && location.getBlock().getBlockData().equals(expected))
+                        placeFeature(type, origin, location, data);
+                    };
                 if (data.getMaterial() == Material.SCULK_VEIN)
                   // Veins must see committed terrain, never the staging boundary's fake bedrock.
                   jobs.add(new Job(type, () -> jobs.add(new Job(type, apply))));
                 else jobs.add(new Job(type, apply));
               }
+              // The continuation runs after both terrain writes and deferred vein writes.
+              jobs.add(new Job(type, () -> jobs.add(new Job(type, finished))));
             }));
   }
 

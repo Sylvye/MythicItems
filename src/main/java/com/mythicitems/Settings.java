@@ -127,7 +127,7 @@ public final class Settings {
     n(MythicType.SCULK, "base-damage", "Blast base damage (HP)", 0, 0, 1000, 1, false);
     n(MythicType.SCULK, "damage-per-level", "Blast damage per level (HP)", 2, 0, 100, .5, false);
     for (String k : List.of("radius", "knockback")) {
-      double low = k.equals("radius") ? 5 : 1, high = k.equals("radius") ? 12 : 3;
+      double low = k.equals("radius") ? 5 : 1, high = k.equals("radius") ? 16 : 3;
       n(
           MythicType.SCULK,
           k + "-min",
@@ -150,7 +150,7 @@ public final class Settings {
     n(MythicType.SCULK, "wardens", "Generated shriekers can summon Wardens", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "spread", "Sculk spread enabled", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "darkness", "Darkness immunity", 1, 0, 1, 1, true);
-    n(MythicType.SCULK, "charge-particles", "Charge soul particles per pulse", 12, 0, 64, 1, true);
+    n(MythicType.SCULK, "charge-particles", "Charge soul particles per pulse", 48, 0, 64, 1, true);
     n(
         MythicType.SCULK,
         "particle-interval",
@@ -315,6 +315,12 @@ public final class Settings {
       if (yaml.getDouble("seraph.sword-damage", 200) == 100) yaml.set("seraph.sword-damage", 200);
       yaml.set("revision", 8);
     }
+    if (yaml.getInt("revision", 1) < 9) {
+      if (yaml.getDouble("sculk.radius-max", 16) == 12) yaml.set("sculk.radius-max", 16);
+      if (yaml.getDouble("sculk.charge-particles", 48) == 12)
+        yaml.set("sculk.charge-particles", 48);
+      yaml.set("revision", 9);
+    }
     yaml.set("sculk.damage-min", null);
     yaml.set("sculk.damage-max", null);
     for (var t : MythicType.values())
@@ -356,7 +362,7 @@ public final class Settings {
   }
 
   public boolean on(MythicType t, String key) {
-    return value(t, key) > 0;
+    return value(key.equals("enabled") ? t.parentType() : t, key) > 0;
   }
 
   public boolean passive(MythicType t) {

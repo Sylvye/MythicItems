@@ -156,7 +156,7 @@ class RevisionTest {
         Material.STONE,
         world.getBlockAt(origin.getBlockX(), origin.getBlockY() - 1, origin.getBlockZ()).getType());
     assertEquals(Material.SCULK, target.getBlock().getType());
-    org.mockito.Mockito.verify(feature, org.mockito.Mockito.times(5))
+    org.mockito.Mockito.verify(feature, org.mockito.Mockito.times(1))
         .feature(
             org.mockito.ArgumentMatchers.eq("minecraft:sculk_patch_deep_dark"),
             org.mockito.ArgumentMatchers.any(),
@@ -242,7 +242,7 @@ class RevisionTest {
   }
 
   @Test
-  void guardianSuspendsButOtherChargesResetOnDamage() throws Exception {
+  void guardianSuspendsButOtherChargesContinueOnDamage() throws Exception {
     use(MythicType.GUARDIAN, true);
     damage();
     assertFalse(charges().isEmpty());
@@ -263,7 +263,8 @@ class RevisionTest {
             BlockFace.SELF,
             EquipmentSlot.HAND));
     damage();
-    assertFalse(charges().containsKey(player.getUniqueId()));
+    assertTrue(charges().containsKey(player.getUniqueId()));
+    assertFalse(suspended.getBoolean(charges().get(player.getUniqueId())));
     assertEquals(1000, sculk.xp);
   }
 

@@ -129,6 +129,10 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS wrath");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("toggles")) {
+                  toggleChecks();
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("selftest")) {
                   selftest(sender);
                   return true;
@@ -193,6 +197,231 @@ public final class NativeChecks extends JavaPlugin {
 
   private final List<net.minecraft.server.level.ServerPlayer> fakes = new ArrayList<>();
 
+  private void toggleChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    var settings = (com.mythicitems.Settings) field(mythics, "settings");
+    var crafts =
+        (com.bountysmp.configurablecrafts.ConfigurableCraftsPlugin)
+            getServer().getPluginManager().getPlugin("ConfigurableCrafts");
+    var registry = crafts.registry();
+    var gui = (com.bountysmp.configurablecrafts.gui.GuiManager) field(crafts, "guiManager");
+    var protection = field(mythics, "protection");
+    var menus = field(mythics, "menus");
+    Map<MythicType, Boolean> previous = new EnumMap<>(MythicType.class);
+    for (var type : MythicType.values()) previous.put(type, settings.on(type, "enabled"));
+    var world = getServer().getWorlds().getFirst();
+    try {
+      for (var type : MythicType.values()) {
+        purge(type);
+        if (!type.child())
+          call(mythics, "setEnabled", new Class[] {MythicType.class, boolean.class}, type, true);
+      }
+      var handle = fake("ToggleAdmin", world, 20, 99, 20);
+      var childHandle = fake("ToggleChild", world, 23, 99, 20);
+      for (var fake : List.of(handle, childHandle))
+        call(fake.connection, "markClientLoaded", new Class[] {});
+      var admin = handle.getBukkitEntity();
+      var child = childHandle.getBukkitEntity();
+      admin.setOp(true);
+      grant(admin, MythicType.SERAPH);
+      var parent =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, admin);
+      call(
+          protection,
+          "curse",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          child,
+          parent);
+      call(field(mythics, "angels"), "tick", new Class[] {});
+      require(
+          admin.getAttribute(Attribute.MAX_HEALTH).getValue() == 40,
+          "initial holy health modifier absent");
+      var owner = registry.owner("mythic_seraph");
+      require(
+          crafts.consumeOwnedAllowance("mythic_seraph", owner, admin.getUniqueId()) == null,
+          "initial permanent allowance unavailable");
+      mythics.states().crafted.add(MythicType.SERAPH);
+      mythics.states().save();
+      call(
+          menus,
+          "open",
+          new Class[] {Player.class, MythicType.class, boolean.class, int.class},
+          admin,
+          null,
+          true,
+          0);
+      var toggle =
+          new org.bukkit.event.inventory.InventoryClickEvent(
+              admin.getOpenInventory(),
+              org.bukkit.event.inventory.InventoryType.SlotType.CONTAINER,
+              15,
+              org.bukkit.event.inventory.ClickType.RIGHT,
+              org.bukkit.event.inventory.InventoryAction.PICKUP_ALL);
+      getServer().getPluginManager().callEvent(toggle);
+      require(
+          !settings.on(MythicType.SERAPH, "enabled") && !registry.byId("mythic_seraph").enabled(),
+          "mythic catalog toggle did not disable both states");
+      require(
+          mythics.states().artifacts.isEmpty()
+              && call(protection, "bound", new Class[] {Player.class}, admin) == null
+              && call(protection, "bound", new Class[] {Player.class}, child) == null,
+          "disable did not recover parent and children");
+      require(
+          admin.getAttribute(Attribute.MAX_HEALTH).getValue() == 20,
+          "disable retained holy power health modifier");
+      var key = registry.byId("mythic_seraph").managedKey(crafts);
+      require(
+          Bukkit.getRecipe(key) == null && !admin.hasDiscoveredRecipe(key),
+          "disabled mythic recipe remained registered/discovered");
+      gui.openMain(
+          child, 0, "Seraph", com.bountysmp.configurablecrafts.model.RecipeListFilter.DISABLED);
+      require(
+          Arrays.stream(child.getOpenInventory().getTopInventory().getContents())
+              .noneMatch(item -> Items.type(item) == MythicType.SERAPH),
+          "disabled recipe leaked to non-admin");
+      gui.openMain(
+          admin, 0, "Seraph", com.bountysmp.configurablecrafts.model.RecipeListFilter.DISABLED);
+      var disabledIcon = admin.getOpenInventory().getTopInventory().getItem(18);
+      require(
+          disabledIcon != null
+              && disabledIcon.getItemMeta().hasDisplayName()
+              && net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+                  .serialize(disabledIcon.getItemMeta().displayName())
+                  .contains("Seraph Heart"),
+          "admin Disabled filter cannot find mythic (including its blinking barrier icon)");
+      getServer()
+          .getPluginManager()
+          .callEvent(
+              new org.bukkit.event.inventory.InventoryClickEvent(
+                  admin.getOpenInventory(),
+                  org.bukkit.event.inventory.InventoryType.SlotType.CONTAINER,
+                  18,
+                  org.bukkit.event.inventory.ClickType.RIGHT,
+                  org.bukkit.event.inventory.InventoryAction.PICKUP_ALL));
+      require(
+          settings.on(MythicType.SERAPH, "enabled")
+              && registry.byId("mythic_seraph").enabled()
+              && Bukkit.getRecipe(key) != null
+              && mythics.states().artifacts.isEmpty(),
+          "CC toggle did not reenable crafting without recreating items");
+      require(
+          crafts.consumeOwnedAllowance("mythic_seraph", owner, admin.getUniqueId()) == null,
+          "disable failed to restore allowance");
+      crafts.resetOwnedAllowance("mythic_seraph", owner);
+      admin.closeInventory();
+      child.closeInventory();
+      grant(admin, MythicType.SERAPH);
+      parent = (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, admin);
+      call(
+          protection,
+          "curse",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          child,
+          parent);
+      call(
+          menus,
+          "open",
+          new Class[] {Player.class, MythicType.class, boolean.class, int.class},
+          admin,
+          null,
+          true,
+          0);
+      getServer()
+          .getPluginManager()
+          .callEvent(
+              new org.bukkit.event.inventory.InventoryClickEvent(
+                  admin.getOpenInventory(),
+                  org.bukkit.event.inventory.InventoryType.SlotType.CONTAINER,
+                  6,
+                  org.bukkit.event.inventory.ClickType.RIGHT,
+                  org.bukkit.event.inventory.InventoryAction.PICKUP_ALL));
+      require(settings.on(MythicType.NEPHILIM, "enabled"), "child menu changed inherited state");
+      require(
+          call(protection, "bound", new Class[] {Player.class}, child) != null,
+          "child right click recovered holder");
+      registry.setEnabled("mythic_seraph", false);
+      require(
+          call(protection, "bound", new Class[] {Player.class}, admin) == null,
+          "CC disable failed to recover mythic");
+      var saved =
+          org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+              new java.io.File(mythics.getDataFolder(), "settings.yml"));
+      require(saved.getDouble("seraph.enabled", 1) == 0, "shared disable did not persist settings");
+      var recipes =
+          new com.bountysmp.configurablecrafts.storage.RecipeRepository(
+                  new java.io.File(crafts.getDataFolder(), "recipes.yml"))
+              .load();
+      require(
+          recipes.stream().anyMatch(r -> r.id().equals("mythic_seraph") && !r.enabled()),
+          "shared disable did not persist recipe state");
+      var custom =
+          new com.bountysmp.configurablecrafts.model.ManagedRecipe(
+              "native_toggle", com.bountysmp.configurablecrafts.model.RecipeKind.SHAPELESS);
+      custom.setResult(new ItemStack(Material.DIAMOND));
+      custom.setIngredient(
+          0,
+          com.bountysmp.configurablecrafts.model.IngredientSpec.fromSample(
+              new ItemStack(Material.STICK)));
+      custom.setAllowCrafters(true);
+      registry.upsert(custom);
+      var cached =
+          (org.bukkit.inventory.CraftingRecipe) Bukkit.getRecipe(custom.managedKey(crafts));
+      registry.setEnabled(custom.id(), false);
+      var crafter =
+          new org.bukkit.event.block.CrafterCraftEvent(
+              world.getBlockAt(20, 99, 20), cached, custom.result());
+      getServer().getPluginManager().callEvent(crafter);
+      require(crafter.isCancelled(), "cached allowed-crafter recipe bypassed disable");
+      for (var kind :
+          List.of(
+              com.bountysmp.configurablecrafts.model.RecipeKind.SMELTING,
+              com.bountysmp.configurablecrafts.model.RecipeKind.SMOKING,
+              com.bountysmp.configurablecrafts.model.RecipeKind.BLASTING,
+              com.bountysmp.configurablecrafts.model.RecipeKind.CAMPFIRE)) {
+        var cooking =
+            new com.bountysmp.configurablecrafts.model.ManagedRecipe(
+                "native_toggle_" + kind.name().toLowerCase(), kind);
+        cooking.setResult(new ItemStack(Material.DIAMOND));
+        cooking.setIngredient(
+            0,
+            com.bountysmp.configurablecrafts.model.IngredientSpec.fromSample(
+                new ItemStack(Material.STICK)));
+        registry.upsert(cooking);
+        var cachedCook =
+            (org.bukkit.inventory.CookingRecipe<?>) Bukkit.getRecipe(cooking.managedKey(crafts));
+        registry.setEnabled(cooking.id(), false);
+        var cooked =
+            new org.bukkit.event.block.BlockCookEvent(
+                world.getBlockAt(20, 99, 20),
+                new ItemStack(Material.STICK),
+                cooking.result(),
+                cachedCook);
+        getServer().getPluginManager().callEvent(cooked);
+        require(cooked.isCancelled(), "in-progress " + kind + " bypassed disable");
+        registry.removeOrRevert(cooking.id());
+      }
+      getLogger()
+          .info(
+              "NATIVE PASS toggles: shared menu state, parent/child recovery, health cleanup,"
+                  + " allowance reset, disabled visibility, persistence and cached crafter/cooking"
+                  + " cancellation");
+    } finally {
+      registry.removeOrRevert("native_toggle");
+      for (var entry : previous.entrySet()) {
+        purge(entry.getKey());
+        if (entry.getKey().child()) continue;
+        call(
+            mythics,
+            "setEnabled",
+            new Class[] {MythicType.class, boolean.class},
+            entry.getKey(),
+            entry.getValue());
+      }
+      for (var fake : fakes) fake.getBukkitEntity().setOp(false);
+      clearFakes();
+    }
+  }
+
   private void angelChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World world = getServer().getWorlds().getFirst();
@@ -239,6 +468,37 @@ public final class NativeChecks extends JavaPlugin {
           "holy power grants ten hearts");
       require(
           child.getAttribute(Attribute.MAX_HEALTH).getValue() == 20, "Nephilim has no holy health");
+      for (var type : MythicType.values()) {
+        var preview = ((Items) field(mythics, "items")).preview(type);
+        var nativeItem = org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(preview);
+        var tooltip = nativeItem.get(net.minecraft.core.component.DataComponents.TOOLTIP_DISPLAY);
+        require(
+            nativeItem.has(net.minecraft.core.component.DataComponents.UNBREAKABLE)
+                && tooltip != null
+                && !tooltip.shows(net.minecraft.core.component.DataComponents.UNBREAKABLE),
+            "artifact Unbreakable tooltip not hidden " + type);
+      }
+      var abilities = field(mythics, "abilities");
+      for (boolean judgment : List.of(false, true)) {
+        begin(owner, judgment);
+        var charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
+        require(charge != null, "Seraph charge absent");
+        set(charge, "work", 5d);
+        getServer()
+            .getPluginManager()
+            .callEvent(
+                new org.bukkit.event.entity.EntityDamageEvent(
+                    owner, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 1));
+        require(
+            ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId()) == charge
+                && !(boolean) field(charge, "suspended")
+                && (double) field(charge, "work") == 5
+                && owner.hasActiveItem(),
+            "damage interrupted Seraph " + (judgment ? "Judgment" : "dash"));
+        call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
+        owner.clearActiveItem();
+      }
+      owner.setSneaking(false);
       var stableHeart = owner.getInventory().getItemInOffHand().clone();
       caster.containerMenu.broadcastChanges();
       packets(caster);
@@ -306,10 +566,12 @@ public final class NativeChecks extends JavaPlugin {
       require(
           heart.holyPower == 95 && heart.cooldowns.get("dash") == mythics.states().gameTick + 60,
           "flight cost and cooldown");
+      childHandle.setPos(.5, 99, 2.5);
       world.getBlockAt(0, 99, 2).setType(Material.SHORT_GRASS, false);
       caster.setPos(.5, 99, 4.5);
       call(angels, "tickFlights", new Class[] {});
       require(enemy.getHealth() == 20, "flight incorrectly bypassed normal Resistance V");
+      require(child.getHealth() == 20, "Nephilim harmed by Seraph dash");
       caster.setPos(.5, 104, 6.5);
       call(angels, "tickFlights", new Class[] {});
       require(
@@ -359,6 +621,7 @@ public final class NativeChecks extends JavaPlugin {
       mythics.states().gameTick++;
       call(angels, "tickFlames", new Class[] {});
       require(enemy.getHealth() == 16, "holy fire failed configurable five-tick cadence");
+      require(child.getHealth() == 20, "Nephilim harmed by overlapping holy fire pulses");
       listener.cancelled = true;
       mythics.states().gameTick += 5;
       call(angels, "tickFlames", new Class[] {});
@@ -374,6 +637,7 @@ public final class NativeChecks extends JavaPlugin {
           fireBlock.getType() == Material.AIR, "fire cleanup restored removed grass or left fire");
       heart.holyPower = 100;
       caster.setPos(.5, 99, .5);
+      childHandle.setPos(8.5, 99, .5);
       Cow center = world.spawn(new Location(world, .5, 99, .5), Cow.class);
       Cow halfway = world.spawn(new Location(world, 5.5, 99, .5), Cow.class);
       Cow outside = world.spawn(new Location(world, 11.5, 99, .5), Cow.class);
@@ -410,8 +674,13 @@ public final class NativeChecks extends JavaPlugin {
               .rotate(transform.getLeftRotation())
               .scale(transform.getScale())
               .rotate(transform.getRightRotation());
-      var tip = matrix.transformPosition(new org.joml.Vector3f(.5f, .5f, 0));
+      var tip =
+          matrix.rotateY((float) Math.PI).transformPosition(new org.joml.Vector3f(.5f, .5f, 0));
+      var hilt = matrix.transformPosition(new org.joml.Vector3f(-.5f, -.5f, 0));
       require(tip.y < -.1 && tip.y > -.4, "golden sword tip does not embed slightly into ground");
+      require(
+          hilt.y > 9.8 && Math.abs(hilt.x - tip.x) < .001 && Math.abs(hilt.z - tip.z) < .001,
+          "golden sword blade is not vertical after the client renderer's Y rotation");
       mythics.states().gameTick += 10;
       call(angels, "tickJudgments", new Class[] {});
       require(
@@ -3908,16 +4177,19 @@ public final class NativeChecks extends JavaPlugin {
                 && !(boolean) field(charge, "suspended"),
             "same charge did not resume " + mode);
         require(artifact.xp == 2000 && artifact.cooldowns.isEmpty(), "suspension spent resources");
-        if (type == MythicType.GUARDIAN) {
-          call(
-              abilities,
-              "damaged",
-              new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
-              new org.bukkit.event.entity.EntityDamageEvent(
-                  p, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 1));
-          require((boolean) field(charge, "suspended"), "guardian damage discarded charge");
-          begin(p, true);
-        }
+        call(
+            abilities,
+            "damaged",
+            new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
+            new org.bukkit.event.entity.EntityDamageEvent(
+                p, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 1));
+        require(
+            ((Map<?, ?>) field(abilities, "charges")).get(p.getUniqueId()) == charge,
+            "damage discarded charge " + mode);
+        require(
+            (boolean) field(charge, "suspended") == (type == MythicType.GUARDIAN),
+            "damage interruption must be exclusive to Tomus Abyssi " + mode);
+        if (type == MythicType.GUARDIAN) begin(p, true);
         p.clearActiveItem();
         purge(type);
       }
@@ -4709,7 +4981,7 @@ public final class NativeChecks extends JavaPlugin {
         require(
             new Location(world, particle.getX(), particle.getY(), particle.getZ())
                     .distanceSquared(origin)
-                <= 144.0001,
+                <= 256.0001,
             "charge particle escaped blast radius");
       }
       double before = cow.getHealth(), zombieBefore = zombie.getHealth();
@@ -5156,8 +5428,8 @@ public final class NativeChecks extends JavaPlugin {
     World world = p.getWorld();
     Location origin = p.getLocation().getBlock().getLocation();
     int y = origin.getBlockY() - 1;
-    for (int x = -9; x <= 9; x++)
-      for (int z = -9; z <= 9; z++) {
+    for (int x = -18; x <= 18; x++)
+      for (int z = -18; z <= 18; z++) {
         require(
             world.isChunkLoaded((origin.getBlockX() + x) >> 4, (origin.getBlockZ() + z) >> 4),
             "preloaded fixture");
@@ -5233,9 +5505,18 @@ public final class NativeChecks extends JavaPlugin {
         "sculk",
         new Class[] {Location.class, double.class, double.class},
         origin,
-        7.0,
+        16.0,
         1.0);
-    for (int i = 0; i < 150; i++) call(terrain, "tick", new Class[] {});
+    for (int i = 0; i < 500; i++) call(terrain, "tick", new Class[] {});
+    int outerSculk = 0;
+    for (int dx = -16; dx <= 16; dx++)
+      for (int dz = -16; dz <= 16; dz++) {
+        if (dx * dx + dz * dz > 144
+            && world.getBlockAt(origin.getBlockX() + dx, y, origin.getBlockZ() + dz).getType()
+                == Material.SCULK) outerSculk++;
+      }
+    require(outerSculk > 20, "large sculk area failed outer coverage: " + outerSculk);
+    getLogger().info("NATIVE PASS sculk-radius-16-outer-coverage blocks=" + outerSculk);
     require(
         chest.getBlock().getType() == Material.CHEST
             && bedrock.getBlock().getType() == Material.BEDROCK,

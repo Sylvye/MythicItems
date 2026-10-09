@@ -520,7 +520,7 @@ final class AngelHearts implements Listener {
     if (sword)
       for (LivingEntity target :
           p.getWorld().getNearbyLivingEntities(p.getLocation(), v("sword-radius"))) {
-        if (!judgmentTarget(p, target)) continue;
+        if (!holyTarget(p, target)) continue;
         Vector pull = p.getLocation().toVector().subtract(target.getLocation().toVector()).setY(0);
         if (pull.lengthSquared() > 1
             && pull.lengthSquared() <= v("sword-radius") * v("sword-radius"))
@@ -548,8 +548,7 @@ final class AngelHearts implements Listener {
       if (length > 1e-6) {
         Vector start = flight.previous.toVector().add(new Vector(0, .9, 0));
         for (Player target : p.getWorld().getPlayers()) {
-          if (flight.hit.contains(target.getUniqueId())
-              || !plugin.abilities.eligibleWild(p, target)) continue;
+          if (flight.hit.contains(target.getUniqueId()) || !holyTarget(p, target)) continue;
           if (target
                   .getBoundingBox()
                   .expand(.3, .9, .3)
@@ -594,7 +593,7 @@ final class AngelHearts implements Listener {
     return null;
   }
 
-  private boolean judgmentTarget(Player owner, LivingEntity target) {
+  private boolean holyTarget(Player owner, LivingEntity target) {
     if (target instanceof Player player) {
       var heart = plugin.protection.bound(player);
       if (heart != null && heart.type == MythicType.NEPHILIM) return false;
@@ -690,7 +689,7 @@ final class AngelHearts implements Listener {
           fire.location.getWorld().getNearbyLivingEntities(fire.location, 2)) {
         if (hit.contains(target.getUniqueId())
             || !fire.box.overlaps(target.getBoundingBox())
-            || !plugin.abilities.eligibleWild(owner, target)) continue;
+            || !holyTarget(owner, target)) continue;
         hit.add(target.getUniqueId());
         if (v("fire-damage") > 0) damage(owner, target, v("fire-damage"), true);
       }
@@ -779,7 +778,8 @@ final class AngelHearts implements Listener {
                       new Matrix4f()
                           .rotateY((float) Math.toRadians(-p.getYaw()))
                           .translate(0, 4.84f, 0)
-                          .rotateZ((float) Math.toRadians(-135))
+                          // ItemDisplay rendering rotates the model 180 degrees around Y first.
+                          .rotateZ((float) Math.toRadians(135))
                           .scale(7.2f));
                   d.getPersistentDataContainer().set(VISUAL, PersistentDataType.BYTE, (byte) 1);
                 });
@@ -845,7 +845,7 @@ final class AngelHearts implements Listener {
     for (LivingEntity target :
         judgment.center.getWorld().getNearbyLivingEntities(judgment.center, judgment.radius)) {
       double distance = target.getLocation().distance(judgment.center);
-      if (distance >= judgment.radius || !judgmentTarget(owner, target)) continue;
+      if (distance >= judgment.radius || !holyTarget(owner, target)) continue;
       var before = target.getLastDamageCause();
       damage(owner, target, v("sword-damage") * Math.max(0, 1 - distance / judgment.radius), false);
       if (!judgments.contains(judgment)) return;

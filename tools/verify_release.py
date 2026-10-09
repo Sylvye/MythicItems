@@ -14,21 +14,23 @@ assert hashlib.sha1(pack.read_bytes()).hexdigest() == (dist / 'MythicItems-Resou
 assert all(result['tests'] > 0 and result['failures'] == 0 and result['skipped'] == 0 for result in manifest['tests'].values())
 with zipfile.ZipFile(dist / 'MythicItems-release.zip') as release:
     jars = sorted(name for name in release.namelist() if name.endswith('.jar'))
-    assert jars == ['ConfigurableCrafts-0.2.1.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.4.1.jar'], jars
+    assert jars == ['ConfigurableCrafts-0.2.2.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.4.4.jar'], jars
     for name in manifest['files']:
         assert release.read(name) == (dist / name).read_bytes(), name
     for sprite in (root / 'sprites').glob('*.png'):
         assert release.read('sprites/' + sprite.name) == sprite.read_bytes(), sprite
-with zipfile.ZipFile(dist / 'MythicItems-1.4.1.jar') as plugin:
+with zipfile.ZipFile(dist / 'MythicItems-1.4.4.jar') as plugin:
     names = plugin.namelist()
     assert 'com/mythicitems/NativePaper.class' in names
     assert 'com/mythicitems/AngelHearts.class' in names
     assert 'com/mythicitems/MythicBars.class' in names
-    assert "version: '1.4.1'" in plugin.read('plugin.yml').decode('utf-8')
+    assert "version: '1.4.4'" in plugin.read('plugin.yml').decode('utf-8')
     assert "resetdimension" in plugin.read('plugin.yml').decode('utf-8')
     assert not any('/testing/' in name or name.startswith('net/minecraft/') for name in names)
-with zipfile.ZipFile(dist / 'ConfigurableCrafts-0.2.1.jar') as plugin:
-    assert 'version: 0.2.1' in plugin.read('plugin.yml').decode('utf-8')
+with zipfile.ZipFile(dist / 'ConfigurableCrafts-0.2.2.jar') as plugin:
+    assert 'version: 0.2.2' in plugin.read('plugin.yml').decode('utf-8')
+    assert b'enabledChanged' in plugin.read('com/bountysmp/configurablecrafts/api/OwnedRecipe.class')
+    assert b'setEnabled' in plugin.read('com/bountysmp/configurablecrafts/crafting/ManagedRecipeRegistry.class')
 with zipfile.ZipFile(dist / 'MythicItems-source.zip') as source:
     names = source.namelist()
     assert all('/test-server/' not in name and '/build/' not in name and '/.gradle/' not in name for name in names)

@@ -1342,13 +1342,7 @@ public final class Abilities implements Listener {
   public void damaged(EntityDamageEvent e) {
     if (e.getEntity() instanceof Player p) {
       Charge c = charges.get(p.getUniqueId());
-      if (e.getFinalDamage() > 0 && c != null) {
-        if (c.type == MythicType.GUARDIAN) suspend(p);
-        else {
-          cancelCharge(p);
-          p.clearActiveItem();
-        }
-      }
+      if (e.getFinalDamage() > 0 && c != null && c.type == MythicType.GUARDIAN) suspend(p);
       if (!(e instanceof EntityDamageByEntityEvent)
           && e.getCause() != EntityDamageEvent.DamageCause.WITHER) cureHits.remove(p.getUniqueId());
     }

@@ -27,6 +27,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   ConfigurableCraftsPlugin crafts;
   com.bountysmp.itemlock.ItemLockPlugin locks;
   NativeBridge nativeBridge;
+  private final Set<MythicType> changingEnabled = EnumSet.noneOf(MythicType.class);
 
   @Override
   public void onEnable() {
@@ -67,8 +68,11 @@ public class MythicItemsPlugin extends JavaPlugin {
         locks.registry().upsert(def);
         locks.registry().recoveryValidator("mythic_" + t.key, protection::mayRecover);
         if (t.child()) continue;
+        var savedRecipe = crafts.registry().byId("mythic_" + t.key);
+        if (savedRecipe != null && !savedRecipe.enabled()) settings.set(t, enabledSpec(t), 0);
         var recipe = new ManagedRecipe("mythic_" + t.key, RecipeKind.SHAPED);
         recipe.setResult(items.preview(t));
+        recipe.setEnabled(settings.on(t, "enabled"));
         for (int i = 0; i < 9; i++)
           recipe.setIngredient(
               i,
@@ -88,7 +92,11 @@ public class MythicItemsPlugin extends JavaPlugin {
                   }
 
                   public boolean available() {
-                    return !store.crafted.contains(t);
+                    return settings.on(t, "enabled") && !store.crafted.contains(t);
+                  }
+
+                  public void enabledChanged(boolean enabled) {
+                    setEnabled(t, enabled);
                   }
 
                   public String failure(Player player) {
@@ -142,6 +150,22 @@ public class MythicItemsPlugin extends JavaPlugin {
                   }
                 });
       }
+      for (var type : MythicType.values())
+        if (type.child())
+          settings.set(type, enabledSpec(type), settings.on(type.parentType(), "enabled") ? 1 : 0);
+      settings.save();
+      for (var type : MythicType.values())
+        if (!type.child() && !settings.on(type, "enabled")) {
+          try {
+            setEnabled(type, false);
+          } catch (RuntimeException ex) {
+            getLogger()
+                .log(
+                    java.util.logging.Level.SEVERE,
+                    "Disabled mythic cleanup failed; acquisition remains blocked: " + type.key,
+                    ex);
+          }
+        }
       locks.registry().flush();
       for (var type : List.copyOf(store.pendingAllowanceResets)) resetAllowance(type);
       for (var listener : List.of(protection, hearts, angels, abilities, menus, pockets))
@@ -190,6 +214,96 @@ public class MythicItemsPlugin extends JavaPlugin {
     if (nativeBridge != null) nativeBridge.close();
     if (store != null) store.save();
     if (settings != null) settings.close();
+  }
+
+  private Settings.Spec enabledSpec(MythicType type) {
+    return settings.specs(type).stream()
+        .filter(s -> s.key().equals("enabled"))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private boolean needsRecovery(MythicType type) {
+    return store.crafted.contains(type)
+        || store.pendingAllowanceResets.contains(type)
+        || store.artifacts.values().stream()
+            .anyMatch(
+                a -> a.type == type || type.heart() && !type.child() && a.type == type.childType());
+  }
+
+  private void syncEnabledRecipe(MythicType type, boolean enabled) {
+    if (type.child()) return;
+    String id = "mythic_" + type.key;
+    var recipe = crafts.registry().byId(id);
+    if (recipe != null && recipe.enabled() != enabled) crafts.registry().setEnabled(id, enabled);
+  }
+
+  private void enabledState(MythicType type, boolean enabled) {
+    settings.set(type, enabledSpec(type), enabled ? 1 : 0);
+    if (type.heart() && !type.child())
+      settings.set(type.childType(), enabledSpec(type.childType()), enabled ? 1 : 0);
+  }
+
+  void setEnabled(MythicType type, boolean enabled) {
+    if (type.child())
+      throw new IllegalArgumentException("Child hearts are controlled by their parent.");
+    if (!changingEnabled.add(type)) return;
+    boolean previous = settings.on(type, "enabled");
+    try {
+      // A failed disable must finish invalidation before the mythic can be enabled again.
+      if (enabled && !previous && needsRecovery(type)) protection.recover(type);
+      enabledState(type, enabled);
+      RuntimeException persistence = null;
+      try {
+        settings.save();
+      } catch (RuntimeException ex) {
+        if (enabled) {
+          enabledState(type, previous);
+          syncEnabledRecipe(type, previous);
+          throw ex;
+        }
+        persistence = ex;
+      }
+      try {
+        syncEnabledRecipe(type, enabled);
+      } catch (RuntimeException ex) {
+        if (enabled) {
+          enabledState(type, false);
+          try {
+            settings.save();
+          } catch (RuntimeException save) {
+            ex.addSuppressed(save);
+          }
+          try {
+            syncEnabledRecipe(type, false);
+          } catch (RuntimeException save) {
+            ex.addSuppressed(save);
+          }
+          if (needsRecovery(type)) {
+            try {
+              protection.recover(type);
+            } catch (RuntimeException cleanup) {
+              ex.addSuppressed(cleanup);
+            }
+          }
+        }
+        throw ex;
+      }
+      if (!enabled && (previous || needsRecovery(type))) protection.recover(type);
+      if (persistence != null) throw persistence;
+    } finally {
+      changingEnabled.remove(type);
+      refreshAll();
+    }
+  }
+
+  void resetSettings(MythicType type) {
+    if (!type.child()) setEnabled(type, true);
+    settings.reset(type);
+    if (type.child())
+      settings.set(type, enabledSpec(type), settings.on(type.parentType(), "enabled") ? 1 : 0);
+    settings.save();
+    refreshAll();
   }
 
   void refreshAll() {

@@ -154,18 +154,19 @@ class ChargeDawnRevisionTest {
   }
 
   @ParameterizedTest
-  @EnumSource(
-      value = MythicType.class,
-      names = {"SCULK", "DIAL", "BLAZING", "REND"})
-  void AllNonGuardianChargesResetOnActualDamage(MythicType type) throws Exception {
+  @org.junit.jupiter.params.provider.MethodSource("nonGuardianModes")
+  void allNonGuardianChargesRetainProgressOnActualDamage(MythicType type, boolean sneak)
+      throws Exception {
     var a = f.grant(type);
     a.xp = StateStore.xpAtLevel(100);
+    f.player.setSneaking(sneak);
     if (type == MythicType.DIAL) {
       f.player.setSneaking(true);
       f.player.getWorld().setFullTime(14000);
     }
-    var p = spy(f.player);
-    doReturn(null).when(p).rayTraceBlocks(anyDouble(), any(FluidCollisionMode.class));
+    var p = type == MythicType.REND && sneak ? aim() : spy(f.player);
+    if (type != MythicType.REND || !sneak)
+      doReturn(null).when(p).rayTraceBlocks(anyDouble(), any(FluidCollisionMode.class));
     use(p);
     var c = charge();
     assertNotNull(c);
@@ -176,10 +177,24 @@ class ChargeDawnRevisionTest {
     assertSame(c, charge());
     when(damage.getFinalDamage()).thenReturn(1d);
     f.plugin.abilities.damaged(damage);
-    assertNull(charge());
-    verify(p).clearActiveItem();
+    assertSame(c, charge());
+    assertEquals(5d, field(c, "work"));
+    assertFalse((boolean) field(c, "suspended"));
+    verify(p, never()).clearActiveItem();
     assertTrue(a.cooldowns.isEmpty());
     assertEquals(StateStore.xpAtLevel(100), a.xp);
+  }
+
+  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> nonGuardianModes() {
+    return java.util.stream.Stream.of(
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.SCULK, false),
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.DIAL, true),
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.BLAZING, false),
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.BLAZING, true),
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.REND, false),
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.REND, true),
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.SERAPH, false),
+        org.junit.jupiter.params.provider.Arguments.of(MythicType.SERAPH, true));
   }
 
   @SuppressWarnings("unchecked")

@@ -385,15 +385,14 @@ class ActiveRevisionTest {
   }
 
   @Test
-  void rendDamageResetsWhileDropAndTransferFadeAndRecoveryClears() throws Exception {
+  void rendDamagePreservesChargeWhileDropAndTransferFadeAndRecoveryClears() throws Exception {
     Object c = begin(MythicType.REND, false);
     field(c, "work", 8d);
     plugin.abilities.damaged(
         new EntityDamageEvent(fixture.player, EntityDamageEvent.DamageCause.CUSTOM, 1));
-    assertNull(charge());
-    use();
-    c = charge();
-    field(c, "work", 8d);
+    assertSame(c, charge());
+    assertEquals(8d, field(c, "work"));
+    assertFalse((boolean) field(c, "suspended"));
     fixture.player.getInventory().setItemInMainHand(null);
     artifact.holder = null;
     plugin.abilities.tick();

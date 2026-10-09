@@ -29,7 +29,7 @@ class LoreTest {
       var lore = fixture.plugin.items.preview(type).lore();
       assertNotNull(lore);
       var lines = lore.stream().map(plain::serialize).toList();
-      assertEquals("MYTHIC", lines.getLast());
+      assertEquals(type.child() ? "LEGENDARY" : "MYTHIC", lines.getLast());
       assertEquals(fixture.plugin.items.description(type), lines.subList(0, lines.size() - 2));
       assertTrue(lines.stream().allMatch(line -> line.length() <= 40), type.toString());
       assertTrue(
@@ -46,6 +46,15 @@ class LoreTest {
                           || line.children().stream()
                               .anyMatch(child -> NamedTextColor.YELLOW.equals(child.color()))));
       System.out.println(type.title + "\n" + String.join("\n", lines));
+    }
+  }
+
+  @Test
+  void everyArtifactRetainsUnbreakabilityWithoutItsVanillaTooltip() {
+    for (var type : MythicType.values()) {
+      var meta = fixture.plugin.items.preview(type).getItemMeta();
+      assertTrue(meta.isUnbreakable(), type.toString());
+      assertTrue(meta.hasItemFlag(org.bukkit.inventory.ItemFlag.HIDE_UNBREAKABLE), type.toString());
     }
   }
 
@@ -68,7 +77,7 @@ class LoreTest {
               .anyMatch(
                   line -> line.startsWith(type == MythicType.SCULK ? "Bank: " : "Charges: ")));
       assertTrue(lines.contains("Abilities disabled"));
-      assertEquals("MYTHIC", lines.getLast());
+      assertEquals(type.child() ? "LEGENDARY" : "MYTHIC", lines.getLast());
     }
   }
 }

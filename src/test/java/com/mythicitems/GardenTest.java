@@ -67,6 +67,56 @@ class GardenTest {
   }
 
   @Test
+  void sculkPlanScalesAcrossBandsAndSequencesCommittedFeatures() throws Exception {
+    var small = Terrain.sculkPlan(origin, 5, 42);
+    var large = Terrain.sculkPlan(origin, 16, 42);
+    assertEquals(large, Terrain.sculkPlan(origin, 16, 42));
+    assertTrue(large.size() > small.size());
+    assertTrue(large.stream().anyMatch(p -> p.distanceSquared(origin) > 12 * 12));
+    for (int i = 0; i < large.size(); i++) {
+      assertTrue(Terrain.inside(large.get(i).getBlockX(), large.get(i).getBlockZ(), 16, 42));
+      for (int j = i + 1; j < large.size(); j++)
+        assertTrue(large.get(i).distanceSquared(large.get(j)) >= 16);
+    }
+    origin.getBlock().setType(Material.STONE);
+    var calls = new AtomicInteger();
+    when(bridge.feature(anyString(), any(), anyDouble(), anyLong()))
+        .thenAnswer(
+            invocation -> {
+              if (calls.getAndIncrement() > 0)
+                assertEquals(Material.SCULK, origin.getBlock().getType());
+              return Map.of(origin, Material.SCULK.createBlockData());
+            });
+    terrain.sculk(origin, 16, 1);
+    drain();
+    assertTrue(calls.get() > 5);
+  }
+
+  @Test
+  void sculkPlanSkipsUnloadedChunksAndCommitsPreserveConcurrentChanges() throws Exception {
+    origin.getWorld().unloadChunk(0, 0);
+    int loaded = origin.getWorld().getLoadedChunks().length;
+    assertTrue(
+        Terrain.sculkPlan(origin, 16, 42).stream()
+            .noneMatch(p -> p.getBlockX() >> 4 == 0 && p.getBlockZ() >> 4 == 0));
+    assertEquals(loaded, origin.getWorld().getLoadedChunks().length);
+    origin.getWorld().loadChunk(0, 0);
+    origin.getBlock().setType(Material.STONE);
+    var staged = new AtomicInteger();
+    when(bridge.feature(anyString(), any(), anyDouble(), anyLong()))
+        .thenAnswer(
+            invocation -> {
+              staged.incrementAndGet();
+              return Map.of(origin, Material.SCULK.createBlockData());
+            });
+    terrain.sculk(origin, 1, 1);
+    while (staged.get() == 0) step();
+    origin.getBlock().setType(Material.DIAMOND_BLOCK);
+    drain();
+    assertEquals(Material.DIAMOND_BLOCK, origin.getBlock().getType());
+  }
+
+  @Test
   void biomeExtendsThirtyTwoBlocksBothWaysAndClipsToWorldLimits() throws Exception {
     World world = origin.getWorld();
     origin.clone().add(0, -1, 0).getBlock().setType(Material.DIRT);

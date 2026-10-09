@@ -160,3 +160,25 @@ Judgment checks verify the sixty-power cost and independent cooldown, 200/100/0 
 `nativechecks selftest` passes all existing server acceptance checks. `nativechecks hearts` also passes undead revival, particles/sounds, totem suppression, recovery, exhaustion and respawn bonuses. Log: `test-server/heart-revision-native-check.log`. Only isolated acceptance worlds were used; the server was stopped cleanly. The vanilla 26.2 client model assets were inspected to avoid the inherited fixed-pose rotation when orienting the sword; no in-game graphical acceptance run was performed. Sword/flame appearance, bar layout and offhand animation still need graphical-client confirmation, although item metadata and outgoing slot packets are verified.
 
 The supplied corrected Withered PNG is copied byte-for-byte into `sprites/withered.png`. Every authoritative frame is sixteen by sixteen, including frames in horizontal animation strips. Pack generation validates pixels, models and textures; release verification validates the 1.4.1 JAR, native adapter, bossbar controller, archive contents and hashes. Replace the MythicItems JAR and resource pack together.
+
+
+## 1.4.2 heart presentation and charge revisions
+
+- Full Java 25 Gradle build and native-checks JAR succeeded: 371 MythicItems, 111 ConfigurableCrafts, and 38 ItemLock tests (520 total), zero failures, errors or skips.
+- Catalog tests cover operator click mappings and non-operator child exclusion: Totem 14, Seraph 15, Blazing 16, Nephilim 6, Withered 7. Both children are LEGENDARY; every artifact remains unbreakable with that vanilla tooltip hidden. Existing lore wording is preserved; three pre-existing syntax errors were repaired.
+- Eight non-Guardian modes preserve charge progress, item use and resources when damaged: Sculk, Dial, skull attack, undead summons, Rend blink/opening, Seraph dash/Judgment. Tomus Abyssi retains charging suspension, beam termination and geyser interruption.
+- Native Paper 26.2 build 129 checks `angels`, `selftest`, and `hearts` passed. The added checks verify Nephilim immunity to crossed-player dash damage and overlapping true-fire pulses, native tooltip components, and uninterrupted Seraph item use. One early `hearts` invocation overlapped asynchronous selftest fixtures; rerunning after fixture cleanup passed.
+- Sword orientation accounts for the client ItemDisplay renderer's additional 180-degree Y rotation. Native matrix checks include that rotation and verify a vertical blade about ten blocks tall, with its tip slightly below ground. The local 26.2 client renderer was inspected directly.
+- Resource pack rebuilt with pixel verification; release/source archives and packaged models/assets verified. No graphical-client appearance or offhand-animation verification was performed during this revision.
+- Native acceptance log: `test-server/heart-presentation-native-check.log`. The isolated server was stopped after validation.
+
+
+## 1.4.3 mythic and recipe toggles
+
+- Full Java 25 Gradle build and native-checks JAR succeeded: 387 MythicItems, 124 ConfigurableCrafts, and 38 ItemLock tests (549 total), zero failures, errors or skips. ConfigurableCrafts is now 0.2.2; install it alongside MythicItems 1.4.3.
+- Mythic toggle tests cover all nine types, op/edit permissions, right-click toggling versus left-click settings, recovery and allowance reset, parent/child independence, disabled infection, recipe/settings preservation, conservative startup migration, settings reset, and cleanup/persistence failures. Failed enables stay disabled and cleanup can be retried.
+- Recipe tests cover immediate owned-recipe callbacks, admin-only Disabled filtering, search/direct-view restrictions, live menu refresh, stale list clicks, stale editor saves, persisted ingredients/flags, cached crafting/crafter events, four cooking stations, smithing, stonecutting, custom brewing, vanilla override disabling/restoration, and failed saves. Paper effective-name behavior is supplied only at the MockBukkit fixture boundary; no tests are skipped.
+- Native Paper 26.2 build 129 checks `toggles`, `angels`, `hearts`, and `selftest` passed with both updated plugin JARs. Toggle checks exercised the actual menu listeners, parent/child curse removal, max-health cleanup, durable allowance reset, hidden recipes, persisted flags, and cached crafter/cooking cancellation.
+- Native checking identified and corrected an owned-recipe registration timing bug: registration now follows the owner callback, so CC re-enabling immediately restores crafting. The native visibility assertion also accounts for disabled entries' existing blinking barrier presentation. Final native log contains no failures.
+- Resource pack rebuilt and pixel-verified; release/source archives, versions, hashes, models, sprites and toggle API classes verified. Native menus were exercised through server inventory events; no graphical-client appearance check was performed.
+- Acceptance log: `test-server/mythic-toggles-native-check.log`. The isolated server was stopped cleanly after validation. Existing workspace/lore changes are preserved.

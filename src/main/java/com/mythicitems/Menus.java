@@ -24,11 +24,11 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
           MythicType.REND,
           13,
           MythicType.TOTEM,
-          16,
-          MythicType.BLAZING,
           14,
+          MythicType.BLAZING,
+          16,
           MythicType.WITHERED,
-          5,
+          7,
           MythicType.SERAPH,
           15,
           MythicType.NEPHILIM,
@@ -239,7 +239,12 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       admin = false;
       page = 0;
     }
-    Holder holder = new Holder(type, admin && p.hasPermission("mythicitems.admin"), page);
+    admin = admin && p.hasPermission("mythicitems.admin");
+    if (type != null && !admin && !plugin.settings.on(type, "enabled")) {
+      type = null;
+      page = 0;
+    }
+    Holder holder = new Holder(type, admin, page);
     render(holder, p);
     p.openInventory(holder.inventory);
   }
@@ -248,7 +253,8 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     for (Player p : plugin.getServer().getOnlinePlayers())
       if (p.getOpenInventory().getTopInventory() != null
           && p.getOpenInventory().getTopInventory().getHolder() instanceof Holder h) {
-        if (!p.isOp() && h.type != null) openLater(p, null, false, 0);
+        if (h.type != null && (!p.isOp() || !h.admin && !plugin.settings.on(h.type, "enabled")))
+          openLater(p, null, false, 0);
         else render(h, p);
       }
   }
@@ -264,13 +270,39 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
             });
   }
 
+  private List<Settings.Spec> visibleSpecs(MythicType type) {
+    return plugin.settings.specs(type).stream()
+        .filter(s -> !type.child() || !s.key().equals("enabled"))
+        .toList();
+  }
+
   private void render(Holder holder, Player viewer) {
     MythicType type = holder.type;
     boolean admin = holder.admin;
     int page = holder.page;
     Inventory inv = Bukkit.createInventory(null, holder.inventory.getSize());
     if (type == null) {
-      CATALOG_SLOTS.forEach((t, slot) -> inv.setItem(slot, plugin.items.preview(t, viewer)));
+      CATALOG_SLOTS.forEach(
+          (t, slot) -> {
+            if ((!t.child() || viewer.isOp()) && (admin || plugin.settings.on(t, "enabled"))) {
+              var icon = plugin.items.preview(t, viewer);
+              if (admin && viewer.isOp() && viewer.hasPermission("mythicitems.admin")) {
+                var lore = new ArrayList<>(icon.lore());
+                lore.add(
+                    Items.text(
+                        plugin.settings.on(t, "enabled") ? "Enabled" : "Disabled",
+                        NamedTextColor.GRAY));
+                lore.add(
+                    Items.text(
+                        t.child()
+                            ? "Controlled by " + t.parentType().title
+                            : "Left-click settings; right-click toggle",
+                        NamedTextColor.GRAY));
+                icon.lore(lore);
+              }
+              inv.setItem(slot, icon);
+            }
+          });
       if (viewer.isOp())
         inv.setItem(
             22,
@@ -280,7 +312,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
                 "Click to browse"));
     } else {
       inv.setItem(4, plugin.items.preview(type, viewer));
-      var specs = plugin.settings.specs(type);
+      var specs = visibleSpecs(type);
       for (int n = page * 12; n < Math.min(specs.size(), (page + 1) * 12); n++) {
         var s = specs.get(n);
         int i = n - page * 12, slot = 10 + i / 4 * 9 + i % 4 * 2;
@@ -340,6 +372,21 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     if (h.type == null) {
       for (var entry : CATALOG_SLOTS.entrySet())
         if (slot == entry.getValue()) {
+          if (!h.admin && !plugin.settings.on(entry.getKey(), "enabled")) return;
+          if (h.admin && entry.getKey().child() && e.isRightClick()) return;
+          if (h.admin && p.hasPermission("mythicitems.admin") && e.isRightClick()) {
+            try {
+              plugin.setEnabled(entry.getKey(), !plugin.settings.on(entry.getKey(), "enabled"));
+              p.sendMessage(
+                  plugin.settings.on(entry.getKey(), "enabled")
+                      ? "Mythic enabled."
+                      : "Mythic disabled and recovered.");
+            } catch (RuntimeException ex) {
+              p.sendMessage("Could not finish mythic toggle: " + ex.getMessage());
+              plugin.getLogger().log(java.util.logging.Level.SEVERE, "Mythic toggle failed", ex);
+            }
+            return;
+          }
           openLater(p, entry.getKey(), h.admin, 0);
           return;
         }
@@ -360,8 +407,11 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
     }
     if (!h.admin || !p.isOp() || !p.hasPermission("mythicitems.admin")) return;
     if (slot == 49) {
-      plugin.settings.reset(h.type);
-      plugin.refreshAll();
+      try {
+        plugin.resetSettings(h.type);
+      } catch (RuntimeException ex) {
+        p.sendMessage("Could not reset settings: " + ex.getMessage());
+      }
       return;
     }
     if (slot == 50 && !h.type.child()) {
@@ -371,7 +421,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
           .runTask(plugin, () -> plugin.crafts.openRecipe(p, "mythic_" + h.type.key));
       return;
     }
-    var specs = plugin.settings.specs(h.type);
+    var specs = visibleSpecs(h.type);
     for (int n = h.page * 12; n < Math.min(specs.size(), (h.page + 1) * 12); n++) {
       int i = n - h.page * 12, valueSlot = 10 + i / 4 * 9 + i % 4 * 2;
       var s = specs.get(n);
@@ -438,8 +488,11 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
   private void set(Player p, MythicType t, Settings.Spec spec, double value) {
     if (!p.isOp() || !p.hasPermission("mythicitems.admin")) return;
     try {
-      plugin.settings.set(t, spec, value);
-      plugin.refreshAll();
+      if (spec.key().equals("enabled")) plugin.setEnabled(t, value > 0);
+      else {
+        plugin.settings.set(t, spec, value);
+        plugin.refreshAll();
+      }
       if (plugin.settings.persistenceFailed())
         p.sendMessage(
             "Settings applied; saving is being retried. Check the server log if it continues.");

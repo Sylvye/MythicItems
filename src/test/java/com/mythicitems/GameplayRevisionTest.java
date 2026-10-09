@@ -263,7 +263,7 @@ class GameplayRevisionTest {
   }
 
   @Test
-  void openingRendDamageDiscardsAllProgressWithoutCooldown() throws Exception {
+  void openingRendDamagePreservesProgressWithoutCooldown() throws Exception {
     var a = fixture.grant(MythicType.REND);
     fixture.player.setSneaking(true);
     var c = charge(a);
@@ -273,12 +273,12 @@ class GameplayRevisionTest {
     when(damage.getEntity()).thenReturn(fixture.player);
     when(damage.getFinalDamage()).thenReturn(1d);
     plugin.abilities.damaged(damage);
-    assertTrue(((Map<?, ?>) field(plugin.abilities, "charges")).isEmpty());
+    assertSame(
+        c, ((Map<?, ?>) field(plugin.abilities, "charges")).get(fixture.player.getUniqueId()));
+    assertEquals(150d, field(c, "work"));
+    assertFalse((boolean) field(c, "suspended"));
     assertTrue(a.cooldowns.isEmpty());
     assertEquals(0, plugin.pockets.creationRemaining());
-    var next = charge(a);
-    assertNotNull(next);
-    assertEquals(0d, field(next, "work"));
   }
 
   @Test
@@ -300,10 +300,10 @@ class GameplayRevisionTest {
     var inv = fixture.player.getOpenInventory().getTopInventory();
     assertEquals(27, inv.getSize());
     assertNull(inv.getItem(22));
-    assertTrue(
+    assertFalse(
         Arrays.stream(inv.getContents())
             .filter(Objects::nonNull)
-            .anyMatch(i -> Items.type(i) == MythicType.WITHERED));
+            .anyMatch(i -> Items.type(i).child()));
     var sculk = inv.getItem(11);
     assertTrue(
         sculk.lore().stream()
@@ -328,7 +328,7 @@ class GameplayRevisionTest {
     plugin.menus.open(fixture.player, null, true, 0);
     assertEquals(
         MythicType.WITHERED,
-        Items.type(fixture.player.getOpenInventory().getTopInventory().getItem(5)));
+        Items.type(fixture.player.getOpenInventory().getTopInventory().getItem(7)));
     assertNotNull(fixture.player.getOpenInventory().getTopInventory().getItem(22));
     assertTrue(
         plugin

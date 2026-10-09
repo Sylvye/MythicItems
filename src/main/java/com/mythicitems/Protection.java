@@ -79,6 +79,7 @@ public final class Protection implements Listener {
 
   public void curse(Player p, StateStore.Artifact parent) {
     if (bound(p) != null) return;
+    if (!plugin.settings.on(parent == null ? MythicType.BLAZING : parent.type, "enabled")) return;
     if (!plugin.settings.on(
         parent == null ? MythicType.WITHERED : parent.type.childType(), "enabled")) return;
     StateStore.Artifact old = carried(p);

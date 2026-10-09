@@ -339,7 +339,7 @@ class AngelHeartsTest {
   }
 
   @Test
-  void actualDamageResetsChargeAndSwitchingModesStartsFresh() throws Exception {
+  void actualDamagePreservesChargeAndSwitchingModesStartsFresh() throws Exception {
     var a = bind(player, MythicType.SERAPH);
     var use =
         new PlayerInteractEvent(
@@ -360,7 +360,8 @@ class AngelHeartsTest {
     f.server
         .getPluginManager()
         .callEvent(new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 1));
-    assertTrue(((Map<?, ?>) field(plugin.abilities, "charges")).isEmpty());
+    assertSame(charge, ((Map<?, ?>) field(plugin.abilities, "charges")).get(player.getUniqueId()));
+    assertFalse((boolean) field(charge, "suspended"));
     assertEquals(100, a.holyPower);
     assertTrue(a.cooldowns.isEmpty());
   }

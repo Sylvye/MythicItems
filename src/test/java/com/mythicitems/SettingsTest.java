@@ -11,6 +11,24 @@ class SettingsTest {
   @TempDir Path folder;
 
   @Test
+  void sculkCoverageDefaultsMigrateWithoutOverwritingCustomValues() throws Exception {
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"),
+        "revision: 8\nsculk:\n  radius-max: 12\n  charge-particles: 12\n");
+    var settings = new Settings(folder);
+    assertEquals(16, settings.value(MythicType.SCULK, "radius-max"));
+    assertEquals(48, settings.value(MythicType.SCULK, "charge-particles"));
+    settings.close();
+    java.nio.file.Files.writeString(
+        folder.resolve("settings.yml"),
+        "revision: 8\nsculk:\n  radius-max: 24\n  charge-particles: 32\n");
+    settings = new Settings(folder);
+    assertEquals(24, settings.value(MythicType.SCULK, "radius-max"));
+    assertEquals(32, settings.value(MythicType.SCULK, "charge-particles"));
+    settings.close();
+  }
+
+  @Test
   void suppliedDefaultsAndBorderMigrationPreserveOverrides() throws Exception {
     var s = new Settings(folder);
     var guardian =
@@ -93,7 +111,7 @@ class SettingsTest {
     var yaml =
         org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
             folder.resolve("settings.yml").toFile());
-    assertEquals(8, yaml.getInt("revision"));
+    assertEquals(9, yaml.getInt("revision"));
     for (String key : Set.of("charge-min", "skulls", "skulls-max"))
       assertFalse(yaml.isSet("blazing." + key));
     var charge =

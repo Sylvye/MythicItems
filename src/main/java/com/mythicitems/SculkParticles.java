@@ -28,7 +28,10 @@ final class SculkParticles {
 
   void charge(Location origin, double radius) {
     var random = java.util.concurrent.ThreadLocalRandom.current();
-    for (int i = 0; i < settings.integer(MythicType.SCULK, "charge-particles"); i++) {
+    int count = settings.integer(MythicType.SCULK, "charge-particles");
+    int boundary = count / 2;
+    double phase = random.nextDouble(Math.PI * 2);
+    for (int i = 0; i < count; i++) {
       double y = random.nextDouble(-1, 1), angle = random.nextDouble(Math.PI * 2);
       double distance = Math.cbrt(random.nextDouble()) * radius, horizontal = Math.sqrt(1 - y * y);
       Location point =
@@ -38,6 +41,10 @@ final class SculkParticles {
                   Math.cos(angle) * horizontal * distance,
                   y * distance,
                   Math.sin(angle) * horizontal * distance);
+      if (i < boundary) {
+        double edgeAngle = phase + i * Math.PI * 2 / boundary;
+        point = origin.clone().add(Math.cos(edgeAngle) * radius, 0, Math.sin(edgeAngle) * radius);
+      }
       if (visible(point) && !point.getBlock().getType().isSolid())
         point.getWorld().spawnParticle(Particle.SCULK_SOUL, point, 1, 0, 0, 0, 0);
     }

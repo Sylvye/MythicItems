@@ -41,7 +41,15 @@ class SculkRevisionTest {
   void chargeSoulParticlesStaySparseAndInsideItsRadius() {
     plugin.abilities.sculkParticles.charge(origin, 7);
     var particles = world.getSpawnedParticles();
-    assertEquals(12, particles.size());
+    assertEquals(48, particles.size());
+    assertEquals(
+        24,
+        particles.stream()
+            .filter(
+                p ->
+                    Math.abs(new Location(world, p.x(), p.y(), p.z()).distanceSquared(origin) - 49)
+                        < .000001)
+            .count());
     for (var particle : particles) {
       assertEquals(Particle.SCULK_SOUL, particle.particle());
       assertEquals(1, particle.count());
@@ -128,12 +136,12 @@ class SculkRevisionTest {
             "sculkRadius", charge.getClass(), StateStore.Artifact.class);
     radius.setAccessible(true);
     assertEquals(
-        5 + 7 * StateStore.levelAtXp(300) / 100.0,
+        5 + 11 * StateStore.levelAtXp(300) / 100.0,
         (double) radius.invoke(plugin.abilities, charge, artifact),
         .000001);
     artifact.xp = StateStore.xpAtLevel(100);
     double current = (double) radius.invoke(plugin.abilities, charge, artifact);
-    assertTrue(current > 5 && current < 12);
+    assertTrue(current > 5 && current < 16);
   }
 
   @Test
@@ -146,7 +154,7 @@ class SculkRevisionTest {
     var wolf = world.spawn(origin.clone().add(0, 0, 2), Wolf.class);
     wolf.setOwner(fixture.player);
     var ally = world.spawn(origin.clone().add(0, 0, -2), Cow.class);
-    var outside = world.spawn(origin.clone().add(11, 0, 11), Cow.class);
+    var outside = world.spawn(origin.clone().add(17, 0, 17), Cow.class);
     double outsideHealth = outside.getHealth();
     double wolfHealth = wolf.getHealth(), allyHealth = ally.getHealth();
     fixture.player.getScoreboard().registerNewTeam("friend").addEntry(fixture.player.getName());

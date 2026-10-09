@@ -7,6 +7,7 @@ import java.util.*;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.*;
 import org.bukkit.*;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -106,6 +107,7 @@ public final class Items {
     meta.setEnchantmentGlintOverride(!t.heart());
     meta.setMaxStackSize(1);
     meta.setUnbreakable(true);
+    meta.addItemFlags(ItemFlag.HIDE_UNBREAKABLE);
     meta.setItemModel(
         new NamespacedKey(
             "mythicitems",
@@ -129,7 +131,7 @@ public final class Items {
       lore.add(text("Charges: " + a.charges + " / " + settings.integer(t, "cap"), t.color));
     if (!settings.on(t, "enabled")) lore.add(text("Abilities disabled", NamedTextColor.RED));
     lore.add(Component.empty());
-    lore.add(text("MYTHIC", t.color).decorate(TextDecoration.BOLD));
+    lore.add(text(t.child() ? "LEGENDARY" : "MYTHIC", t.color).decorate(TextDecoration.BOLD));
     meta.lore(lore);
     stack.setItemMeta(meta);
     if (t == MythicType.REND
@@ -273,7 +275,7 @@ public final class Items {
             "Mend Rift",
             "Sneak + Hold Right Click",
             "Aim at portal; charge " + f(t, "close-charge") + "s to close.",
-            "The pocket must have no online players.");
+            "The pocket must have no players inside.");
         ability(
             lore,
             "Blink",
@@ -332,7 +334,7 @@ public final class Items {
               "Bound offhand",
               "Regenerate "
                   + f(t, "power-regen")
-                  + " power each second; cap "
+                  + " power each second; max "
                   + f(t, "power-cap")
                   + ".",
               "Each power adds " + f(t, "health-per-power") + " maximum HP.");
@@ -390,24 +392,15 @@ public final class Items {
             "Undead Curse",
             "Bound offhand",
             "Undead ignore you.",
-            "Higher base damage on melee attacks"
+            "Higher base damage on melee attacks",
             "Sunlight burns; Weak to smite.");
         detail(lore, "Undead potion inversions & immunities apply.");
-        ability(
-            lore,
-            "Infection",
-            "On Player Kill",
-            "Killing players spreads the curse",
-        );
+        ability(lore, "Infection", "On Player Kill", "Killing players spreads the curse");
         if (t == MythicType.BLAZING) {
-          detail(lore, "Each infection raises max health.")
+          detail(lore, "Each infection raises max health.");
         }
         if (t == MythicType.BLAZING) {
-          ability(
-              lore,
-              "Withering Touch",
-              "Night attacks",
-              "Nighttime attacks inflict Wither.");
+          ability(lore, "Withering Touch", "Night attacks", "Nighttime attacks inflict Wither.");
         }
         ability(
             lore,
