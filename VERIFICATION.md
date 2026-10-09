@@ -182,3 +182,11 @@ The supplied corrected Withered PNG is copied byte-for-byte into `sprites/wither
 - Native checking identified and corrected an owned-recipe registration timing bug: registration now follows the owner callback, so CC re-enabling immediately restores crafting. The native visibility assertion also accounts for disabled entries' existing blinking barrier presentation. Final native log contains no failures.
 - Resource pack rebuilt and pixel-verified; release/source archives, versions, hashes, models, sprites and toggle API classes verified. Native menus were exercised through server inventory events; no graphical-client appearance check was performed.
 - Acceptance log: `test-server/mythic-toggles-native-check.log`. The isolated server was stopped cleanly after validation. Existing workspace/lore changes are preserved.
+
+## Catalog, inherited toggles, and Sculk coverage — 1.4.4
+
+Full Java 25 Gradle build passed: 390 MythicItems, 124 ConfigurableCrafts, and 38 ItemLock tests (552 total; zero failures, errors, or skips). Tests cover hidden disabled catalog entries and stale clicks, retained admin settings, rejected child toggles, parent-controlled recovery/reset/persistence and legacy alignment, seeded area-scaled Sculk distribution and sequencing, concurrent terrain changes, loaded chunks, boundary particles, and default/custom migration.
+
+Native Paper 26.2 build 129 checks `toggles`, `angels`, `hearts`, and `selftest` passed. The radius-16 terrain check requires more than 20 Sculk blocks beyond radius 12 while retaining protected blocks, supported veins, native decorations, and loaded-chunk limits. ConfigurableCrafts 0.2.3 fixes Paper rejecting a null cancelled-crafter result; a real event regression test verifies cancellation without exceptions. Final native log: `test-server/coverage-native-check.log`. Earlier diagnostic logs retain the discovered crafter error and a premature selftest invocation before asynchronous heart fixtures had cleared.
+
+Resource-pack sprite pixels, models, release hashes, bundled JAR versions, and editable source/release archives were verified. Graphical-client menu/particle appearance has not been verified; no running client was interrupted.

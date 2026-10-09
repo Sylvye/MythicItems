@@ -3,7 +3,7 @@ package com.mythicitems;
 import java.util.*;
 import org.bukkit.*;
 
-/** Sparse volume preview followed by a short outward-moving sonic wave. */
+/** Volume and boundary preview followed by a short outward-moving sonic wave. */
 final class SculkParticles {
   private final Settings settings;
   private final List<Wave> waves = new ArrayList<>();

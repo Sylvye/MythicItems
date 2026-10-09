@@ -269,6 +269,31 @@ public final class NativeChecks extends JavaPlugin {
       require(
           admin.getAttribute(Attribute.MAX_HEALTH).getValue() == 20,
           "disable retained holy power health modifier");
+      call(
+          menus,
+          "open",
+          new Class[] {Player.class, MythicType.class, boolean.class, int.class},
+          admin,
+          null,
+          false,
+          0);
+      require(
+          Items.type(admin.getOpenInventory().getTopInventory().getItem(15)) == null
+              && Items.type(admin.getOpenInventory().getTopInventory().getItem(6)) == null,
+          "disabled parent or child leaked into mythic catalog");
+      call(
+          menus,
+          "open",
+          new Class[] {Player.class, MythicType.class, boolean.class, int.class},
+          admin,
+          null,
+          true,
+          0);
+      require(
+          Items.type(admin.getOpenInventory().getTopInventory().getItem(15)) == MythicType.SERAPH
+              && Items.type(admin.getOpenInventory().getTopInventory().getItem(6))
+                  == MythicType.NEPHILIM,
+          "admin settings lost disabled hearts");
       var key = registry.byId("mythic_seraph").managedKey(crafts);
       require(
           Bukkit.getRecipe(key) == null && !admin.hasDiscoveredRecipe(key),

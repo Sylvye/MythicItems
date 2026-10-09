@@ -1,6 +1,6 @@
 # MythicItems 1.4.4
 
-Paper 26.2 build 129 · Java 25. Includes ConfigurableCrafts 0.2.2, ItemLock 0.2.0, and a format-88.0 resource pack. Native support is bundled; no additional plugin is required.
+Paper 26.2 build 129 · Java 25. Includes ConfigurableCrafts 0.2.3, ItemLock 0.2.0, and a format-88.0 resource pack. Native support is bundled; no additional plugin is required.
 
 ## Upgrade
 
@@ -109,7 +109,7 @@ Existing charge interruption/decay, game-tick timers, permissions and targeting 
 
 ## Recipe toggles
 
-ConfigurableCrafts 0.2.2 adds admin right-click enable/disable controls to managed, vanilla and brewing recipe lists. Left-click edits; shift-right-click removes/reverts an existing change. Disabled entries appear only to admins through the Disabled filter or vanilla editor browser. Ordinary lists, searches, brewing views and recipe discovery exclude them. Disabling blocks cached crafting, crafters and in-progress cooking/brewing; it does not delete previously crafted ordinary items.
+ConfigurableCrafts 0.2.3 adds admin right-click enable/disable controls to managed, vanilla and brewing recipe lists. Left-click edits; shift-right-click removes/reverts an existing change. Disabled entries appear only to admins through the Disabled filter or vanilla editor browser. Ordinary lists, searches, brewing views and recipe discovery exclude them. Disabling blocks cached crafting, crafters and in-progress cooking/brewing; it does not delete previously crafted ordinary items.
 
 Mythic recipe toggles in `/cc` and `/mythics settings` share the persisted Enabled state, including editor saves and settings reset. Existing recipe ingredients and gameplay tuning survive toggles. New entries default to enabled; migration preserves a disable in either saved mythic settings or its recipe. Startup reconciles disabled items with existing recovery. Failed cleanup leaves acquisition blocked and reports the error; enabling retries cleanup before permitting acquisition.
 
