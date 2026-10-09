@@ -115,6 +115,43 @@ final class Terrain {
             || block.getType() == Material.PALE_HANGING_MOSS);
   }
 
+  static boolean sculkPlant(Block block) {
+    return !(block.getState() instanceof TileState)
+        && !block.isLiquid()
+        && !(block.getBlockData() instanceof org.bukkit.block.data.Waterlogged w
+            && w.isWaterlogged())
+        && sculkPlant(block.getType());
+  }
+
+  private static boolean sculkPlant(Material type) {
+    return Tag.SMALL_FLOWERS.isTagged(type)
+        || Set.of(
+                Material.SHORT_GRASS,
+                Material.TALL_GRASS,
+                Material.FERN,
+                Material.LARGE_FERN,
+                Material.SUNFLOWER,
+                Material.LILAC,
+                Material.ROSE_BUSH,
+                Material.PEONY,
+                Material.PITCHER_PLANT,
+                Material.DEAD_BUSH,
+                Material.BROWN_MUSHROOM,
+                Material.RED_MUSHROOM,
+                Material.CRIMSON_ROOTS,
+                Material.WARPED_ROOTS,
+                Material.NETHER_SPROUTS,
+                Material.CRIMSON_FUNGUS,
+                Material.WARPED_FUNGUS,
+                Material.PINK_PETALS,
+                Material.WILDFLOWERS,
+                Material.LEAF_LITTER,
+                Material.SHORT_DRY_GRASS,
+                Material.TALL_DRY_GRASS,
+                Material.FIREFLY_BUSH)
+            .contains(type);
+  }
+
   static boolean treePlant(Block block) {
     Material type = block.getType();
     return !(block.getState() instanceof TileState)
@@ -135,44 +172,148 @@ final class Terrain {
     return x * x + z * z <= edge * edge;
   }
 
+  private record SculkSurface(Location ground, org.bukkit.block.data.BlockData expected) {}
+
+  private static final class SculkRun {
+    final Location origin;
+    final double radius;
+    final long seed;
+    final Map<Long, SculkSurface> surfaces = new LinkedHashMap<>();
+    final Set<Long> excluded = new HashSet<>();
+    final Set<Location> clearedPlants = new HashSet<>();
+
+    SculkRun(Location origin, double radius, long seed) {
+      this.origin = origin.clone();
+      this.radius = radius;
+      this.seed = seed;
+    }
+
+    boolean current(long key) {
+      SculkSurface surface = surfaces.get(key);
+      if (surface == null || excluded.contains(key)) return false;
+      Location ground = surface.ground();
+      if (!loaded(ground.getWorld(), ground.getBlockX(), ground.getBlockY(), ground.getBlockZ()))
+        return false;
+      if (!ground.getBlock().getBlockData().equals(surface.expected())) {
+        excluded.add(key);
+        return false;
+      }
+      return true;
+    }
+  }
+
   void sculk(Location origin, double radius, double power) {
-    long seed = java.util.concurrent.ThreadLocalRandom.current().nextLong();
-    queueSculkPatches(origin.clone(), radius, seed, sculkPlan(origin, radius, seed).iterator());
+    sculk(origin, radius, java.util.concurrent.ThreadLocalRandom.current().nextLong());
+  }
+
+  void sculk(Location origin, double radius, long seed) {
+    var run = new SculkRun(origin, radius, seed);
+    int extent = (int) Math.ceil(radius);
+    for (int x = -extent; x <= extent; x++)
+      for (int z = -extent; z <= extent; z++) {
+        if (!inside(x, z, radius, seed)) continue;
+        int cx = origin.getBlockX() + x, cz = origin.getBlockZ() + z;
+        jobs.add(new Job(MythicType.SCULK, () -> collectSculkSurface(run, cx, cz)));
+      }
+    jobs.add(
+        new Job(
+            MythicType.SCULK, () -> queueSculkPatches(run, sculkCells(run, 4, 0).iterator(), 0)));
+  }
+
+  private static void collectSculkSurface(SculkRun run, int x, int z) {
+    Location surface = sculkSurface(run.origin, x, z);
+    if (surface != null) {
+      Location ground = surface.clone().add(0, -1, 0);
+      run.surfaces.put(
+          columnKey(x, z), new SculkSurface(ground, ground.getBlock().getBlockData().clone()));
+    }
+  }
+
+  static Location sculkSurface(Location origin, int x, int z) {
+    World world = origin.getWorld();
+    if (!world.isChunkLoaded(x >> 4, z >> 4)) return null;
+    for (int distance = 0; distance <= 24; distance++) {
+      for (int direction : distance == 0 ? new int[] {1} : new int[] {1, -1}) {
+        int y = origin.getBlockY() - 1 + distance * direction;
+        if (!loaded(world, x, y, z) || !loaded(world, x, y + 1, z)) continue;
+        Block ground = world.getBlockAt(x, y, z), above = world.getBlockAt(x, y + 1, z);
+        Material top = above.getType();
+        if (!ground.getType().isSolid()
+            || !natural(ground)
+            || Tag.LOGS.isTagged(ground.getType())
+            || Tag.LEAVES.isTagged(ground.getType())
+            || above.isLiquid()) continue;
+        boolean open =
+            top.isAir()
+                || top == Material.SCULK_VEIN
+                || top == Material.SCULK_SENSOR
+                || top == Material.SCULK_CATALYST
+                || top == Material.SCULK_SHRIEKER
+                || sculkPlant(above);
+        if (open) return new Location(world, x, y + 1, z);
+      }
+    }
+    return null;
   }
 
   static List<Location> sculkPlan(Location origin, double radius, long seed) {
-    return gardenPlan(origin, (int) Math.ceil(radius), seed, 0).stream()
-        .flatMap(band -> band.moss().stream())
-        .filter(
-            p ->
-                inside(
-                    p.getBlockX() - origin.getBlockX(),
-                    p.getBlockZ() - origin.getBlockZ(),
-                    radius,
-                    seed))
-        .toList();
+    var run = new SculkRun(origin, radius, seed);
+    int extent = (int) Math.ceil(radius);
+    for (int x = -extent; x <= extent; x++)
+      for (int z = -extent; z <= extent; z++)
+        if (inside(x, z, radius, seed))
+          collectSculkSurface(run, origin.getBlockX() + x, origin.getBlockZ() + z);
+    return sculkCells(run, 4, 0);
   }
 
-  private void queueSculkPatches(
-      Location origin, double radius, long seed, Iterator<Location> patches) {
+  private static List<Location> sculkCells(SculkRun run, int size, int pass) {
+    Map<Long, List<Location>> cells = new LinkedHashMap<>();
+    for (var entry : run.surfaces.entrySet()) {
+      if (!run.current(entry.getKey())) continue;
+      Location ground = entry.getValue().ground();
+      if (ground.getBlock().getType() == Material.SCULK) continue;
+      Location surface = sculkSurface(run.origin, ground.getBlockX(), ground.getBlockZ());
+      if (surface == null || !surface.clone().add(0, -1, 0).equals(ground)) {
+        run.excluded.add(entry.getKey());
+        continue;
+      }
+      long cell =
+          columnKey(
+              Math.floorDiv(ground.getBlockX() - run.origin.getBlockX(), size),
+              Math.floorDiv(ground.getBlockZ() - run.origin.getBlockZ(), size));
+      cells.computeIfAbsent(cell, k -> new ArrayList<>()).add(surface);
+    }
+    var random = new Random(run.seed ^ ((long) pass * 0x9e3779b97f4a7c15L));
+    List<Location> patches = new ArrayList<>();
+    for (var cell : cells.values()) patches.add(cell.get(random.nextInt(cell.size())));
+    patches.sort(
+        java.util.Comparator.comparingDouble(
+                (Location p) ->
+                    Math.hypot(
+                        p.getBlockX() - run.origin.getBlockX(),
+                        p.getBlockZ() - run.origin.getBlockZ()))
+            .thenComparingInt(Location::getBlockX)
+            .thenComparingInt(Location::getBlockZ));
+    return patches;
+  }
+
+  private void queueSculkPatches(SculkRun run, Iterator<Location> patches, int pass) {
     if (!patches.hasNext()) {
-      queueVeinCleanup(origin, radius);
+      if (pass < 2)
+        jobs.add(
+            new Job(
+                MythicType.SCULK,
+                () -> queueSculkPatches(run, sculkCells(run, 3, pass + 1).iterator(), pass + 1)));
+      else queueVeinCleanup(run.origin, run.radius);
       return;
     }
     Location patch = patches.next().clone();
     long patchSeed =
-        seed
+        run.seed
             ^ ((long) patch.getBlockX() * 341873128712L)
-            ^ ((long) patch.getBlockZ() * 132897987541L);
-    queuePatch(
-        MythicType.SCULK,
-        "minecraft:sculk_patch_deep_dark",
-        origin,
-        radius,
-        seed,
-        patch,
-        patchSeed,
-        () -> queueSculkPatches(origin, radius, seed, patches));
+            ^ ((long) patch.getBlockZ() * 132897987541L)
+            ^ ((long) pass * 0x9e3779b97f4a7c15L);
+    queuePatch(run, patch, patchSeed, () -> queueSculkPatches(run, patches, pass));
   }
 
   record GardenBand(
@@ -407,80 +548,134 @@ final class Terrain {
             seed);
   }
 
-  private void queuePatch(
-      MythicType type,
-      String key,
-      Location origin,
-      double radius,
-      long seed,
-      Location patch,
-      long patchSeed,
-      Runnable finished) {
+  private void queuePatch(SculkRun run, Location patch, long patchSeed, Runnable finished) {
     jobs.add(
         new Job(
-            type,
+            MythicType.SCULK,
             () -> {
-              World world = origin.getWorld();
-              if (!world.isChunkLoaded(patch.getBlockX() >> 4, patch.getBlockZ() >> 4)) {
+              World world = run.origin.getWorld();
+              long center = columnKey(patch.getBlockX(), patch.getBlockZ());
+              Location surface =
+                  run.current(center)
+                      ? sculkSurface(run.origin, patch.getBlockX(), patch.getBlockZ())
+                      : null;
+              if (surface == null) {
                 finished.run();
                 return;
               }
-              patch.setY(
-                  surface(
-                      world,
-                      patch.getBlockX(),
-                      patch.getBlockZ(),
-                      type == MythicType.SCULK
-                          ? origin.getBlockY()
-                          : world.getHighestBlockYAt(patch.getBlockX(), patch.getBlockZ()) + 1));
               for (var entry :
                   plugin
                       .nativeBridge
-                      .feature(key, patch, Math.min(radius, 7), patchSeed)
+                      .feature(
+                          "minecraft:sculk_patch_deep_dark",
+                          surface,
+                          Math.min(run.radius, 7),
+                          patchSeed)
                       .entrySet()) {
-                Location location = entry.getKey();
+                Location location = entry.getKey().clone();
                 var data = entry.getValue().clone();
+                long column = columnKey(location.getBlockX(), location.getBlockZ());
                 if (!inside(
-                    location.getBlockX() - origin.getBlockX(),
-                    location.getBlockZ() - origin.getBlockZ(),
-                    radius,
-                    seed)) continue;
+                        location.getBlockX() - run.origin.getBlockX(),
+                        location.getBlockZ() - run.origin.getBlockZ(),
+                        run.radius,
+                        run.seed)
+                    || !loaded(
+                        world, location.getBlockX(), location.getBlockY(), location.getBlockZ())
+                    || run.excluded.contains(column)) continue;
                 var expected = location.getBlock().getBlockData().clone();
                 Runnable apply =
                     () -> {
-                      if (loaded(
-                              world,
-                              location.getBlockX(),
-                              location.getBlockY(),
-                              location.getBlockZ())
-                          && location.getBlock().getBlockData().equals(expected))
-                        placeFeature(type, origin, location, data);
+                      if (!loaded(
+                          world, location.getBlockX(), location.getBlockY(), location.getBlockZ()))
+                        return;
+                      if (!location.getBlock().getBlockData().equals(expected)
+                          && !(run.clearedPlants.contains(location)
+                              && location.getBlock().getType().isAir())) {
+                        run.excluded.add(column);
+                        return;
+                      }
+                      if (run.surfaces.containsKey(column) && !run.current(column)) return;
+                      if (!placeFeature(
+                          MythicType.SCULK, run.origin, location, data, run.clearedPlants)) {
+                        run.excluded.add(column);
+                        return;
+                      }
+                      SculkSurface previous = run.surfaces.get(column);
+                      if (previous != null && previous.ground().equals(location))
+                        run.surfaces.put(
+                            column,
+                            new SculkSurface(location, location.getBlock().getBlockData().clone()));
                     };
                 if (data.getMaterial() == Material.SCULK_VEIN)
-                  // Veins must see committed terrain, never the staging boundary's fake bedrock.
-                  jobs.add(new Job(type, () -> jobs.add(new Job(type, apply))));
-                else jobs.add(new Job(type, apply));
+                  jobs.add(
+                      new Job(MythicType.SCULK, () -> jobs.add(new Job(MythicType.SCULK, apply))));
+                else jobs.add(new Job(MythicType.SCULK, apply));
               }
-              // The continuation runs after both terrain writes and deferred vein writes.
-              jobs.add(new Job(type, () -> jobs.add(new Job(type, finished))));
+              jobs.add(
+                  new Job(MythicType.SCULK, () -> jobs.add(new Job(MythicType.SCULK, finished))));
             }));
   }
 
-  private void placeFeature(
+  boolean sculkDecorationAllowed(Location candidate, Material material) {
+    boolean sensor =
+        material == Material.SCULK_SENSOR || material == Material.CALIBRATED_SCULK_SENSOR;
+    if (!sensor && material != Material.SCULK_SHRIEKER) return true;
+    double spacing =
+        plugin.settings.value(MythicType.SCULK, sensor ? "sensor-spacing" : "shrieker-spacing");
+    if (spacing <= 0) return true;
+    World world = candidate.getWorld();
+    int reach = (int) Math.ceil(spacing);
+    for (int cx = (candidate.getBlockX() - reach) >> 4;
+        cx <= (candidate.getBlockX() + reach) >> 4;
+        cx++)
+      for (int cz = (candidate.getBlockZ() - reach) >> 4;
+          cz <= (candidate.getBlockZ() + reach) >> 4;
+          cz++) {
+        if (!world.isChunkLoaded(cx, cz)) continue;
+        for (var state : world.getChunkAt(cx, cz).getTileEntities()) {
+          Material existing = state.getType();
+          boolean same =
+              sensor
+                  ? existing == Material.SCULK_SENSOR
+                      || existing == Material.CALIBRATED_SCULK_SENSOR
+                  : existing == Material.SCULK_SHRIEKER;
+          if (same
+              && !state.getLocation().equals(candidate)
+              && state.getLocation().distanceSquared(candidate) < spacing * spacing) return false;
+        }
+      }
+    return true;
+  }
+
+  private boolean placeFeature(
       MythicType type, Location origin, Location location, org.bukkit.block.data.BlockData data) {
+    return placeFeature(type, origin, location, data, null);
+  }
+
+  private boolean placeFeature(
+      MythicType type,
+      Location origin,
+      Location location,
+      org.bukkit.block.data.BlockData data,
+      Set<Location> clearedPlants) {
     World world = location.getWorld();
     if (!loaded(world, location.getBlockX(), location.getBlockY(), location.getBlockZ())
         || !(convertible(location.getBlock())
-            || type == MythicType.DIAL && treePlant(location.getBlock()))) return;
+            || type == MythicType.DIAL && treePlant(location.getBlock())
+            || type == MythicType.SCULK && sculkPlant(location.getBlock()))) return false;
+    // A skipped decoration is successful for repair bookkeeping; its ground remains eligible.
+    if (type == MythicType.SCULK && !sculkDecorationAllowed(location, data.getMaterial()))
+      return true;
     if (type == MythicType.DIAL
         && paleMoss(data.getMaterial())
-        && Tag.LOGS.isTagged(location.getBlock().getType())) return;
+        && Tag.LOGS.isTagged(location.getBlock().getType())) return false;
     if (data.getMaterial() == Material.SCULK_VEIN) {
       data = supportedVein(location.getBlock(), data);
       if (data == null) {
         if (location.getBlock().getType() == Material.SCULK_VEIN)
           spread(origin.getBlock(), location.getBlock(), Material.AIR);
-        return;
+        return true;
       }
     }
     // A protected upper plant half must not be left unsupported by replacing its lower half.
@@ -489,16 +684,16 @@ final class Terrain {
         && location.getBlock().getBlockData() instanceof org.bukkit.block.data.Bisected plant
         && plant.getHalf() == org.bukkit.block.data.Bisected.Half.BOTTOM) {
       var above = location.clone().add(0, 1, 0);
-      if (!loaded(world, above.getBlockX(), above.getBlockY(), above.getBlockZ())) return;
+      if (!loaded(world, above.getBlockX(), above.getBlockY(), above.getBlockZ())) return false;
       if (above.getBlock().getType() == location.getBlock().getType()
           && above.getBlock().getBlockData() instanceof org.bukkit.block.data.Bisected top
-          && top.getHalf() == org.bukkit.block.data.Bisected.Half.TOP) return;
+          && top.getHalf() == org.bukkit.block.data.Bisected.Half.TOP) return false;
     }
     if (type == MythicType.SCULK
         && data instanceof org.bukkit.block.data.type.SculkShrieker shrieker)
       shrieker.setCanSummon(plugin.settings.on(MythicType.SCULK, "wardens"));
-    spread(origin.getBlock(), location.getBlock(), data);
-    if (location.getBlock().getBlockData().equals(data))
+    boolean applied = spread(origin.getBlock(), location.getBlock(), data, clearedPlants);
+    if (applied)
       for (int dy = -4; dy <= 8; dy += 4)
         if (loaded(world, location.getBlockX(), location.getBlockY() + dy, location.getBlockZ()))
           world.setBiome(
@@ -506,6 +701,7 @@ final class Terrain {
               location.getBlockY() + dy,
               location.getBlockZ(),
               type == MythicType.SCULK ? Biome.DEEP_DARK : Biome.PALE_GARDEN);
+    return applied;
   }
 
   static boolean paleMoss(Material material) {
@@ -578,12 +774,55 @@ final class Terrain {
     spread(source, target, material.createBlockData());
   }
 
-  private void spread(Block source, Block target, org.bukkit.block.data.BlockData data) {
+  private boolean spread(Block source, Block target, org.bukkit.block.data.BlockData data) {
+    return spread(source, target, data, null);
+  }
+
+  private boolean spread(
+      Block source,
+      Block target,
+      org.bukkit.block.data.BlockData data,
+      Set<Location> clearedPlants) {
+    var original = target.getBlockData().clone();
     var state = target.getState();
     state.setBlockData(data);
     var event = new BlockSpreadEvent(target, source, state);
+    List<BlockSpreadEvent> plants = new ArrayList<>();
+    Map<Block, org.bukkit.block.data.BlockData> originals = new LinkedHashMap<>();
+    boolean tallPlantReplacement =
+        sculkPlant(target)
+            && target.getBlockData() instanceof org.bukkit.block.data.Bisected plant
+            && plant.getHalf() == org.bukkit.block.data.Bisected.Half.BOTTOM;
+    if (data.getMaterial() == Material.SCULK || tallPlantReplacement) {
+      int height = data.getMaterial() == Material.SCULK ? 2 : 1;
+      for (int dy = 1; dy <= height; dy++) {
+        if (!loaded(target.getWorld(), target.getX(), target.getY() + dy, target.getZ())) break;
+        Block plant = target.getRelative(0, dy, 0);
+        if (!sculkPlant(plant)) break;
+        originals.put(plant, plant.getBlockData().clone());
+        var clean = plant.getState();
+        clean.setType(Material.AIR);
+        plants.add(new BlockSpreadEvent(plant, source, clean));
+      }
+    }
     plugin.getServer().getPluginManager().callEvent(event);
-    if (!event.isCancelled()) event.getNewState().update(true, false);
+    if (event.isCancelled()) return false;
+    for (var plant : plants) {
+      plugin.getServer().getPluginManager().callEvent(plant);
+      if (plant.isCancelled() || !plant.getNewState().getType().isAir()) return false;
+    }
+    if (!plants.isEmpty()
+        && (!event.getNewState().getBlockData().equals(data)
+            || !target.getBlockData().equals(original)
+            || originals.entrySet().stream()
+                .anyMatch(e -> !e.getKey().getBlockData().equals(e.getValue())))) return false;
+    if (!event.getNewState().update(true, false)) return false;
+    for (var plant : plants) {
+      plant.getNewState().update(true, false);
+      if (clearedPlants != null) clearedPlants.add(plant.getBlock().getLocation());
+    }
+    if (clearedPlants != null) clearedPlants.remove(target.getLocation());
+    return target.getBlockData().equals(data);
   }
 
   void tick() {

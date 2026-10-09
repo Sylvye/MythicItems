@@ -147,6 +147,16 @@ public final class Settings {
           .5,
           false);
     }
+    n(MythicType.SCULK, "sensor-spacing", "Minimum sensor spacing (blocks)", 8, 0, 64, 1, false);
+    n(
+        MythicType.SCULK,
+        "shrieker-spacing",
+        "Minimum shrieker spacing (blocks)",
+        12,
+        0,
+        64,
+        1,
+        false);
     n(MythicType.SCULK, "wardens", "Generated shriekers can summon Wardens", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "spread", "Sculk spread enabled", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "darkness", "Darkness immunity", 1, 0, 1, 1, true);

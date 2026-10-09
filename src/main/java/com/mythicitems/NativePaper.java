@@ -846,6 +846,7 @@ final class NativePaper implements NativeBridge {
             .value();
     Map<BlockPos, BlockState> staged = new LinkedHashMap<>();
     boolean vegetation = key.equals("minecraft:pale_garden_vegetation");
+    boolean sculk = key.equals("minecraft:sculk_patch_deep_dark");
     class Stage implements InvocationHandler {
       final Map<net.minecraft.world.level.ChunkPos, net.minecraft.world.level.chunk.ProtoChunk>
           chunks = new HashMap<>();
@@ -933,6 +934,9 @@ final class NativePaper implements NativeBridge {
         if (state != null) return state;
         BlockState original = level.getBlockState(pos);
         if (original.hasBlockEntity()) return Blocks.BEDROCK.defaultBlockState();
+        if (sculk
+            && Terrain.sculkPlant(origin.getWorld().getBlockAt(pos.getX(), pos.getY(), pos.getZ())))
+          return Blocks.AIR.defaultBlockState();
         // Dark oak's initial trunk test accepts only air/leaves, even though plants are
         // replaceable.
         if (vegetation
@@ -954,7 +958,9 @@ final class NativePaper implements NativeBridge {
                 || state.is(Blocks.PALE_HANGING_MOSS))
             && current.is(net.minecraft.tags.BlockTags.LOGS)) return false;
         var block = origin.getWorld().getBlockAt(pos.getX(), pos.getY(), pos.getZ());
-        if (!Terrain.convertible(block) && !(vegetation && Terrain.treePlant(block))) return false;
+        if (!Terrain.convertible(block)
+            && !(vegetation && Terrain.treePlant(block))
+            && !(sculk && Terrain.sculkPlant(block))) return false;
         if (vegetation
             && Terrain.treePlant(block)
             && block.getBlockData() instanceof org.bukkit.block.data.Bisected plant

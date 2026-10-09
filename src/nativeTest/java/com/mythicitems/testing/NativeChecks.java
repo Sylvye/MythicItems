@@ -129,6 +129,10 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS wrath");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("sculkcoverage")) {
+                  denseSculkCoverage();
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("toggles")) {
                   toggleChecks();
                   return true;
@@ -4240,7 +4244,7 @@ public final class NativeChecks extends JavaPlugin {
             .findFirst()
             .orElseThrow();
     double previous = settings.value(MythicType.SCULK, "wardens");
-    Location at = new Location(world, 10, 99, 10), disabled = at.clone().add(1, 0, 0);
+    Location at = new Location(world, 10, 99, 10), disabled = at.clone().add(-20, 0, -20);
     try {
       world.getEntitiesByClass(Warden.class).forEach(Entity::remove);
       settings.set(MythicType.SCULK, spec, 1);
@@ -4287,7 +4291,9 @@ public final class NativeChecks extends JavaPlugin {
           "disabled generated shrieker can summon");
       var off =
           (net.minecraft.world.level.block.entity.SculkShriekerBlockEntity)
-              level.getBlockEntity(new net.minecraft.core.BlockPos(11, 99, 10));
+              level.getBlockEntity(
+                  new net.minecraft.core.BlockPos(
+                      disabled.getBlockX(), disabled.getBlockY(), disabled.getBlockZ()));
       off.tryShriek(level, handle);
       require((int) field(off, "warningLevel") == 0, "disabled shrieker added a warning");
       off.tryRespond(level);
@@ -5447,6 +5453,214 @@ public final class NativeChecks extends JavaPlugin {
       online.getEnderChest().setItem(0, null);
       chestBlock.setBlockData(previous, false);
     }
+  }
+
+  void denseSculkCoverage() throws Exception {
+    require(
+        getServer().getOnlinePlayers().isEmpty(),
+        "coverage checks require an empty isolated server");
+    World world = getServer().getWorlds().getFirst();
+    for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) world.loadChunk(x, z);
+    Object terrain = field(field(mythics, "abilities"), "terrain");
+    Location origin = new Location(world, 0, 99, 0);
+    Settings settings = (Settings) field(mythics, "settings");
+    var sensorSpec =
+        settings.specs(MythicType.SCULK).stream()
+            .filter(spec -> spec.key().equals("sensor-spacing"))
+            .findFirst()
+            .orElseThrow();
+    var shriekerSpec =
+        settings.specs(MythicType.SCULK).stream()
+            .filter(spec -> spec.key().equals("shrieker-spacing"))
+            .findFirst()
+            .orElseThrow();
+    double oldSensors = settings.value(MythicType.SCULK, "sensor-spacing"),
+        oldShriekers = settings.value(MythicType.SCULK, "shrieker-spacing");
+    int sparseSensors = 0;
+    try {
+      settings.set(MythicType.SCULK, sensorSpec, 8);
+      settings.set(MythicType.SCULK, shriekerSpec, 12);
+      for (int variant = 0; variant < 7; variant++) {
+        boolean stepped = variant >= 3 && variant < 6;
+        long seed = new long[] {42, 1337, 0x5eed}[variant % 3];
+        boolean unrestricted = variant == 6;
+        if (unrestricted) {
+          settings.set(MythicType.SCULK, sensorSpec, 0);
+          settings.set(MythicType.SCULK, shriekerSpec, 0);
+        }
+        call(terrain, "purge", new Class[] {MythicType.class}, MythicType.SCULK);
+        for (int x = -20; x <= 20; x++)
+          for (int z = -20; z <= 20; z++) {
+            int top = 98 + (stepped ? Math.floorDiv(x, 4) : 0);
+            for (int y = 70; y <= 125; y++)
+              world
+                  .getBlockAt(x, y, z)
+                  .setType(
+                      y < top ? Material.STONE : y == top ? Material.GRASS_BLOCK : Material.AIR,
+                      false);
+            if (Math.floorMod(x * 31 + z, 5) == 0) {
+              Material plant =
+                  new Material[] {
+                        Material.DANDELION,
+                        Material.SHORT_GRASS,
+                        Material.FERN,
+                        Material.TALL_GRASS,
+                        Material.ROSE_BUSH
+                      }
+                      [Math.floorMod(x + z, 5)];
+              var plantData = plant.createBlockData();
+              world.getBlockAt(x, top + 1, z).setBlockData(plantData, false);
+              if (plantData instanceof org.bukkit.block.data.Bisected tall) {
+                tall.setHalf(org.bukkit.block.data.Bisected.Half.TOP);
+                world.getBlockAt(x, top + 2, z).setBlockData(tall, false);
+              }
+            }
+          }
+        int chunks = world.getLoadedChunks().length;
+        call(
+            terrain,
+            "sculk",
+            new Class[] {Location.class, double.class, long.class},
+            origin,
+            16.0,
+            seed);
+        var jobs = (java.util.Deque<?>) field(terrain, "jobs");
+        for (int tick = 0; tick < 20000 && !jobs.isEmpty(); tick++)
+          call(terrain, "tick", new Class[] {});
+        require(jobs.isEmpty(), "dense Sculk queue failed to terminate");
+        List<Location> sensors = new ArrayList<>(), shriekers = new ArrayList<>();
+        for (var chunk : world.getLoadedChunks())
+          for (var tile : chunk.getTileEntities()) {
+            Location point = tile.getLocation();
+            if (Math.abs(point.getBlockX()) > 16
+                || Math.abs(point.getBlockZ()) > 16
+                || point.getY() < 70
+                || point.getY() > 125) continue;
+            if (tile.getType() == Material.SCULK_SENSOR) sensors.add(point);
+            if (tile.getType() == Material.SCULK_SHRIEKER) shriekers.add(point);
+          }
+        if (!unrestricted) {
+          for (int i = 0; i < sensors.size(); i++)
+            for (int j = i + 1; j < sensors.size(); j++)
+              require(
+                  sensors.get(i).distanceSquared(sensors.get(j)) >= 64, "sensor spacing violation");
+          for (int i = 0; i < shriekers.size(); i++)
+            for (int j = i + 1; j < shriekers.size(); j++)
+              require(
+                  shriekers.get(i).distanceSquared(shriekers.get(j)) >= 144,
+                  "shrieker spacing violation");
+          if (variant == 0) sparseSensors = sensors.size();
+        } else
+          require(
+              sensors.size() >= 4 && sparseSensors <= sensors.size() * .5,
+              "sensor reduction insufficient: " + sparseSensors + " vs " + sensors.size());
+        getLogger()
+            .info(
+                "SCULK DECORATIONS variant="
+                    + variant
+                    + " unrestricted="
+                    + unrestricted
+                    + " sensors="
+                    + sensors.size()
+                    + " shriekers="
+                    + shriekers.size());
+        int eligible = 0, covered = 0, inner = 0, innerCovered = 0, outer = 0, outerCovered = 0;
+        Set<Long> gaps = new HashSet<>();
+        for (int x = -16; x <= 16; x++)
+          for (int z = -16; z <= 16; z++) {
+            if (!(boolean)
+                call(
+                    terrain,
+                    "inside",
+                    new Class[] {int.class, int.class, double.class, long.class},
+                    x,
+                    z,
+                    16.0,
+                    seed)) continue;
+            int y = 98 + (stepped ? Math.floorDiv(x, 4) : 0);
+            boolean sculk = world.getBlockAt(x, y, z).getType() == Material.SCULK;
+            if (sculk && Math.floorMod(x * 31 + z, 5) == 0)
+              require(
+                  !Set.of(
+                              Material.DANDELION,
+                              Material.SHORT_GRASS,
+                              Material.FERN,
+                              Material.TALL_GRASS,
+                              Material.ROSE_BUSH)
+                          .contains(world.getBlockAt(x, y + 1, z).getType())
+                      && !Set.of(Material.TALL_GRASS, Material.ROSE_BUSH)
+                          .contains(world.getBlockAt(x, y + 2, z).getType()),
+                  "converted ground retained its plant or upper half");
+            eligible++;
+            if (sculk) covered++;
+            if (x * x + z * z <= 100) {
+              inner++;
+              if (sculk) innerCovered++;
+            } else {
+              outer++;
+              if (sculk) outerCovered++;
+            }
+            if (!sculk && x * x + z * z <= 144) gaps.add(((long) x << 32) | (z & 0xffffffffL));
+          }
+        int largestGap = 0;
+        while (!gaps.isEmpty()) {
+          var queue = new ArrayDeque<Long>();
+          long first = gaps.iterator().next();
+          gaps.remove(first);
+          queue.add(first);
+          int size = 0;
+          while (!queue.isEmpty()) {
+            long cell = queue.removeFirst();
+            size++;
+            int x = (int) (cell >> 32), z = (int) cell;
+            for (int[] neighbor : new int[][] {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+              long key = ((long) (x + neighbor[0]) << 32) | ((z + neighbor[1]) & 0xffffffffL);
+              if (gaps.remove(key)) queue.add(key);
+            }
+          }
+          largestGap = Math.max(largestGap, size);
+        }
+        String label =
+            "seed="
+                + seed
+                + " stepped="
+                + stepped
+                + " coverage="
+                + covered
+                + "/"
+                + eligible
+                + " inner="
+                + innerCovered
+                + "/"
+                + inner
+                + " outer="
+                + outerCovered
+                + "/"
+                + outer
+                + " largestGap="
+                + largestGap;
+        getLogger().info("SCULK COVERAGE " + label);
+        require(
+            covered >= eligible * .9 && innerCovered >= inner * .9 && outerCovered >= outer * .9,
+            "insufficient coverage: " + label);
+        require(largestGap <= 9, "large remaining interior gap: " + label);
+        require(world.getLoadedChunks().length == chunks, "coverage loaded distant chunks");
+        call(
+            terrain,
+            "sculk",
+            new Class[] {Location.class, double.class, long.class},
+            origin,
+            16.0,
+            seed);
+        for (int tick = 0; tick < 20000 && !jobs.isEmpty(); tick++)
+          call(terrain, "tick", new Class[] {});
+        require(jobs.isEmpty(), "repeat activation did not terminate");
+      }
+    } finally {
+      settings.set(MythicType.SCULK, sensorSpec, oldSensors);
+      settings.set(MythicType.SCULK, shriekerSpec, oldShriekers);
+    }
+    getLogger().info("NATIVE PASS dense-sculk-flat-stepped-multiple-seeds-and-repeat");
   }
 
   void features(Player p) throws Exception {

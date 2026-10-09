@@ -156,7 +156,7 @@ class RevisionTest {
         Material.STONE,
         world.getBlockAt(origin.getBlockX(), origin.getBlockY() - 1, origin.getBlockZ()).getType());
     assertEquals(Material.SCULK, target.getBlock().getType());
-    org.mockito.Mockito.verify(feature, org.mockito.Mockito.times(1))
+    org.mockito.Mockito.verify(feature, org.mockito.Mockito.atLeastOnce())
         .feature(
             org.mockito.ArgumentMatchers.eq("minecraft:sculk_patch_deep_dark"),
             org.mockito.ArgumentMatchers.any(),

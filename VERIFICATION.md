@@ -190,3 +190,27 @@ Full Java 25 Gradle build passed: 390 MythicItems, 124 ConfigurableCrafts, and 3
 Native Paper 26.2 build 129 checks `toggles`, `angels`, `hearts`, and `selftest` passed. The radius-16 terrain check requires more than 20 Sculk blocks beyond radius 12 while retaining protected blocks, supported veins, native decorations, and loaded-chunk limits. ConfigurableCrafts 0.2.3 fixes Paper rejecting a null cancelled-crafter result; a real event regression test verifies cancellation without exceptions. Final native log: `test-server/coverage-native-check.log`. Earlier diagnostic logs retain the discovered crafter error and a premature selftest invocation before asynchronous heart fixtures had cleared.
 
 Resource-pack sprite pixels, models, release hashes, bundled JAR versions, and editable source/release archives were verified. Graphical-client menu/particle appearance has not been verified; no running client was interrupted.
+
+## Dense native Sculk coverage — 1.4.5
+
+Full Java 25 Gradle build passed: 394 MythicItems, 124 ConfigurableCrafts, and 38 ItemLock tests (556 total; zero failures, errors, or skips). New regression checks cover nearest exposed ground on hills and in caves, plant/liquid/foliage exclusions, native-only output, seeded overlapping cell placement, bounded repairs, cancelled and concurrently edited columns, chunk unloading, and recovery queue cancellation.
+
+`nativechecks sculkcoverage` tested seeds 42, 1337, and 24301 on flat and stepped grass terrain at radius 16, with flowers occupying approximately one fifth of the columns. Reachable-ground coverage was 476/482, 473/479, and 469/475 on flat ground; 476/482, 468/479, and 469/475 on stepped ground (97.7–98.8%). Every case passed separate 90% inner/outer thresholds, retained blocking flowers, and left no interior gap larger than three reachable blocks. Repeated activation terminated correctly without loading distant chunks. Flowers are excluded from those coverage denominators because vanilla features cannot spread through them; no synthetic Sculk or plant-clearing writes were introduced. The initial diagnostic fixture counted blocked flowers and exposed this native limitation (`test-server/dense-sculk-initial-coverage.log`).
+
+Native `selftest`, `toggles`, `angels`, and `hearts` also passed on Paper 26.2 build 129. Final log: `test-server/dense-sculk-native-check.log`. Sprite pixels, models, resource pack, JAR versions, release hashes, and editable source archives were verified. Graphical-client appearance remains unverified; the supplied image is the before-change reference.
+
+## Sculk decoration spacing and bank progress — 1.4.6
+
+Full Java 25 Gradle build passed: 420 MythicItems, 124 ConfigurableCrafts, and 38 ItemLock tests (582 total; zero failures, errors, or skips). Regression tests verify independent sensor/shrieker spacing, calibrated sensors, exact minimum-distance boundaries, vertical separation, zero-spacing bypass, loaded-chunk limits, fractional-level bank progress, 29/100 progress, full capacity, and cap changes without mutating stored XP.
+
+Native `sculkcoverage` checks passed seven radius-16 fixtures. Sparse defaults produced 7–10 sensors and 3–4 shriekers while preserving 98.7–98.8% reachable-ground coverage. For flat seed 42, unrestricted generation produced 79 sensors and 7 shriekers; spacing produced 9 and 3 respectively, with identical ground coverage (476/482). Native pair-distance checks enforce 8-block sensor and 12-block shrieker spacing. Every fixture also exercised repeated activation. Blocking flowers remain outside eligible coverage, as documented for 1.4.5.
+
+Native `selftest`, `toggles`, `angels`, and `hearts` passed on Paper 26.2 build 129. Final log: `test-server/sculk-spacing-native-check.log`. Resource-pack pixels/models, release hashes/JAR versions, and editable source/release archives were verified. Graphical-client appearance remains unverified.
+
+## Sculk plant-covered ground — 1.4.7
+
+Full Java 25 Gradle build passed: 398 MythicItems, 124 ConfigurableCrafts, and 38 ItemLock tests (560 total; zero failures, errors, or skips). New regressions cover flower-covered ground, removal of both tall-plant halves, protected ground/plants/upper halves, and concurrent plant changes during protection events. Native feature output remains authoritative for Sculk blocks and decorations; plant removal uses the existing spread-protection events.
+
+Native Paper 26.2 build 129 `sculkcoverage` passed seeds 42, 1337, and 24301 on flat and stepped radius-16 terrain. One fifth of fixture columns contained mixed dandelions, short grass, ferns, tall grass, and rose bushes. Those columns are now included in coverage expectations. Coverage was 587–591 of 596–599 eligible columns (98.5–98.7%); inner coverage was 308–309/317 and outer coverage was 100%. Converted plant-covered ground retained neither lower nor upper plant halves. Repeated activation, loaded-chunk limits, supported veins, bounded repairs, and decoration spacing checks passed. Seed 42 flat produced 10 sensors with spacing versus 97 unrestricted, at identical coverage.
+
+Native `selftest`, `toggles`, `angels`, and `hearts` passed. Final log: `test-server/sculk-plants-native-check.log`. Resource-pack pixels/models, release hashes/JAR versions, and editable source/release archives were verified. The isolated server was stopped cleanly. Graphical-client appearance remains unverified.

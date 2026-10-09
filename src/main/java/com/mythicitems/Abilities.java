@@ -819,7 +819,7 @@ public final class Abilities implements Listener {
                   + " / "
                   + settings.integer(a.type, "cap")
                   + " levels",
-              a.xp / (double) StateStore.xpAtLevel(settings.integer(a.type, "cap")),
+              StateStore.levelAtXp(a.xp) / settings.integer(a.type, "cap"),
               BossBar.Color.BLUE);
         else hideBar(p);
       }

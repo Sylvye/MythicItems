@@ -68,6 +68,9 @@ class GardenTest {
 
   @Test
   void sculkPlanScalesAcrossBandsAndSequencesCommittedFeatures() throws Exception {
+    for (int x = -16; x <= 16; x++)
+      for (int z = -16; z <= 16; z++)
+        origin.getWorld().getBlockAt(x, 63, z).setType(Material.STONE);
     var small = Terrain.sculkPlan(origin, 5, 42);
     var large = Terrain.sculkPlan(origin, 16, 42);
     assertEquals(large, Terrain.sculkPlan(origin, 16, 42));
@@ -76,7 +79,13 @@ class GardenTest {
     for (int i = 0; i < large.size(); i++) {
       assertTrue(Terrain.inside(large.get(i).getBlockX(), large.get(i).getBlockZ(), 16, 42));
       for (int j = i + 1; j < large.size(); j++)
-        assertTrue(large.get(i).distanceSquared(large.get(j)) >= 16);
+        assertNotEquals(
+            Terrain.columnKey(
+                Math.floorDiv(large.get(i).getBlockX(), 4),
+                Math.floorDiv(large.get(i).getBlockZ(), 4)),
+            Terrain.columnKey(
+                Math.floorDiv(large.get(j).getBlockX(), 4),
+                Math.floorDiv(large.get(j).getBlockZ(), 4)));
     }
     origin.getBlock().setType(Material.STONE);
     var calls = new AtomicInteger();

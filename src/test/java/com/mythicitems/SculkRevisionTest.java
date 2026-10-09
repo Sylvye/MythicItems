@@ -184,6 +184,8 @@ class SculkRevisionTest {
     when(bridge.feature(eq("minecraft:sculk_patch_deep_dark"), any(), anyDouble(), anyLong()))
         .thenReturn(blocks);
     plugin.nativeBridge = bridge;
+    for (int x = -5; x <= 5; x++)
+      for (int z = -5; z <= 5; z++) world.getBlockAt(x, 63, z).setType(Material.STONE);
     plugin.abilities.terrain.sculk(origin, 5, 1);
     for (int i = 0; i < 100; i++) plugin.abilities.terrain.tick();
   }
