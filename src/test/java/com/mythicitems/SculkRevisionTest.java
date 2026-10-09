@@ -173,6 +173,45 @@ class SculkRevisionTest {
     assertEquals(0, artifact.xp);
   }
 
+  @Test
+  void blastScalesActualHitsByThreeDimensionalDistance() throws Exception {
+    var artifact = fixture.grant(MythicType.SCULK);
+    artifact.xp = StateStore.xpAtLevel(100);
+    Object charge = charge(artifact, 100);
+    var center = world.spawn(origin, Cow.class);
+    var halfway = world.spawn(origin.clone().add(0, 8, 0), Cow.class);
+    var edge = world.spawn(origin.clone().add(16, 0, 0), Cow.class);
+    var outside = world.spawn(origin.clone().add(16.1, 0, 0), Cow.class);
+    var hidden = world.spawn(origin.clone().add(2, 0, 0), Cow.class);
+    var hits = new HashMap<LivingEntity, Double>();
+    var bridge = mock(NativeBridge.class);
+    doAnswer(
+            i -> {
+              hits.put(i.getArgument(1), i.getArgument(2));
+              return null;
+            })
+        .when(bridge)
+        .magicPulse(any(Player.class), any(LivingEntity.class), anyDouble());
+    plugin.nativeBridge = bridge;
+    var owner = spy(fixture.player);
+    doReturn(true).when(owner).hasLineOfSight(any(Entity.class));
+    doReturn(false).when(owner).hasLineOfSight(hidden);
+    var queryWorld = spy(world);
+    doReturn(List.of(center, halfway, edge, outside, hidden))
+        .when(queryWorld)
+        .getNearbyLivingEntities(any(Location.class), anyDouble());
+    doReturn(queryWorld).when(owner).getWorld();
+    var blast = Abilities.class.getDeclaredMethod("blast", Player.class, charge.getClass());
+    blast.setAccessible(true);
+    assertEquals(true, blast.invoke(plugin.abilities, owner, charge));
+    assertEquals(200d, hits.get(center));
+    assertEquals(125d, hits.get(halfway));
+    assertEquals(50d, hits.get(edge));
+    assertFalse(hits.containsKey(outside));
+    assertFalse(hits.containsKey(hidden));
+    assertEquals(0, artifact.xp);
+  }
+
   private MultipleFacing vein(BlockFace... faces) {
     var data = new org.mockbukkit.mockbukkit.block.data.MultipleFacingDataMock(Material.SCULK_VEIN);
     for (var face : faces) data.setFace(face, true);

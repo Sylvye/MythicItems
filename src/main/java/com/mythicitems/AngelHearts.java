@@ -321,7 +321,6 @@ final class AngelHearts implements Listener {
     if (a == null || a.charges <= 0 || event.getFinalDamage() < p.getHealth()) return;
     a.charges = 0;
     plugin.store.save();
-    event.setCancelled(true);
     plugin.abilities.cancelHeartDeath(p);
     stopActions(p.getUniqueId());
     p.setHealth(Math.min(1, p.getAttribute(Attribute.MAX_HEALTH).getValue()));
@@ -849,6 +848,10 @@ final class AngelHearts implements Listener {
         .center
         .getWorld()
         .playSound(judgment.center, "minecraft:entity.firework_rocket.blast", 1.5f, .6f);
+    judgment
+        .center
+        .getWorld()
+        .playSound(judgment.center, "minecraft:item.trident.thunder", 1.5f, 1);
     for (int i = 0; i < 120; i++) {
       double angle = i * 2.399963229728653, radius = judgment.radius * Math.sqrt(i / 120.0);
       burst(judgment.center.clone().add(Math.cos(angle) * radius, .2, Math.sin(angle) * radius), 2);
@@ -857,7 +860,12 @@ final class AngelHearts implements Listener {
       double distance = horizontalDistance(target.getLocation(), judgment.center);
       if (distance >= judgment.radius || !holyTarget(owner, target)) continue;
       var before = target.getLastDamageCause();
-      damage(owner, target, v("sword-damage") * Math.max(0, 1 - distance / judgment.radius), false);
+      damage(
+          owner,
+          target,
+          v("sword-damage")
+              * judgmentFalloff(target.getLocation(), judgment.center, judgment.radius),
+          false);
       if (!judgments.contains(judgment)) return;
       var result = target.getLastDamageCause();
       if (result == null || result == before || !plugin.combat.accepted(result)) continue;
@@ -1041,6 +1049,13 @@ final class AngelHearts implements Listener {
 
   static double horizontalDistance(Location a, Location b) {
     return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
+  }
+
+  double judgmentFalloff(Location target, Location center, double radius) {
+    double height = target.getY() - center.getY();
+    double limit = v(height < 0 ? "sword-height-below" : "sword-height-above");
+    double vertical = height == 0 ? 1 : Abilities.damageFalloff(Math.abs(height), limit);
+    return Abilities.damageFalloff(horizontalDistance(target, center), radius) * vertical;
   }
 
   Collection<LivingEntity> judgmentTargets(Location center, double radius) {

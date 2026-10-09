@@ -11,6 +11,39 @@ class SettingsTest {
   @TempDir Path folder;
 
   @Test
+  void dialBuffMigratesOnceAndAimSettingsPersistAndReset() throws Exception {
+    for (double old : new double[] {.3, .7}) {
+      java.nio.file.Files.writeString(
+          folder.resolve("settings.yml"), "revision: 10\ndial:\n  speed: " + old + "\n");
+      var settings = new Settings(folder);
+      assertEquals(old == .3 ? .5 : old, settings.value(MythicType.DIAL, "speed"));
+      assertEquals(6, settings.value(MythicType.DIAL, "aim-angle"));
+      var angle =
+          settings.specs(MythicType.DIAL).stream()
+              .filter(s -> s.key().equals("aim-angle"))
+              .findFirst()
+              .orElseThrow();
+      assertThrows(IllegalArgumentException.class, () -> angle.validate(-.1));
+      assertThrows(IllegalArgumentException.class, () -> angle.validate(30.1));
+      settings.set(MythicType.DIAL, angle, 12.5);
+      var speed =
+          settings.specs(MythicType.DIAL).stream()
+              .filter(s -> s.key().equals("speed"))
+              .findFirst()
+              .orElseThrow();
+      settings.set(MythicType.DIAL, speed, .3);
+      settings.close();
+      settings = new Settings(folder);
+      assertEquals(.3, settings.value(MythicType.DIAL, "speed"));
+      assertEquals(12.5, settings.value(MythicType.DIAL, "aim-angle"));
+      settings.reset(MythicType.DIAL);
+      assertEquals(.5, settings.value(MythicType.DIAL, "speed"));
+      assertEquals(6, settings.value(MythicType.DIAL, "aim-angle"));
+      settings.close();
+    }
+  }
+
+  @Test
   void sculkCoverageDefaultsMigrateWithoutOverwritingCustomValues() throws Exception {
     java.nio.file.Files.writeString(
         folder.resolve("settings.yml"),
@@ -111,7 +144,7 @@ class SettingsTest {
     var yaml =
         org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
             folder.resolve("settings.yml").toFile());
-    assertEquals(10, yaml.getInt("revision"));
+    assertEquals(11, yaml.getInt("revision"));
     for (String key : Set.of("charge-min", "skulls", "skulls-max"))
       assertFalse(yaml.isSet("blazing." + key));
     var charge =

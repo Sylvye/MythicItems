@@ -242,8 +242,9 @@ public final class Settings {
         30,
         0.05,
         false);
-    n(MythicType.DIAL, "speed", "Speed bonus fraction", .3, 0, 2, .05, false);
+    n(MythicType.DIAL, "speed", "Turned-back speed bonus fraction", .5, 0, 2, .05, false);
     n(MythicType.DIAL, "range", "Stare range", 24, 1, 128, 1, false);
+    n(MythicType.DIAL, "aim-angle", "Stare aim half-angle degrees", 6, 0, 30, .5, false);
     n(MythicType.DIAL, "resistance", "Pale garden resistance level", 1, 0, 10, 1, true);
     n(MythicType.DIAL, "count", "Creaking count", 8, 1, 32, 1, true);
     n(MythicType.DIAL, "health-loss", "Maximum HP lost per summon hit", 1, 0, 20, .5, false);
@@ -405,6 +406,10 @@ public final class Settings {
     if (yaml.getInt("revision", 1) < 10) {
       if (yaml.getDouble("blazing.cone", 18) == 18) yaml.set("blazing.cone", 20);
       yaml.set("revision", 10);
+    }
+    if (yaml.getInt("revision", 1) < 11) {
+      if (yaml.getDouble("dial.speed", .5) == .3) yaml.set("dial.speed", .5);
+      yaml.set("revision", 11);
     }
     yaml.set("sculk.damage-min", null);
     yaml.set("sculk.damage-max", null);

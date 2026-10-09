@@ -85,7 +85,9 @@ class HeartRevivalTest {
     world.clearSpawnedParticles();
     for (int hp : new int[] {16, 12, 8, 4}) {
       var event = lethal();
-      assertTrue(event.isCancelled());
+      assertFalse(event.isCancelled());
+      assertEquals(0, event.getFinalDamage());
+      assertTrue(plugin.combat.revived(event));
       assertEquals(hp, max());
       assertEquals(hp, player.getHealth());
       assertEquals(1, player.getPotionEffect(PotionEffectType.RESISTANCE).getAmplifier());
@@ -387,7 +389,8 @@ class HeartRevivalTest {
           new EntityDamageByEntityEvent(
               killer, player, EntityDamageEvent.DamageCause.ENTITY_ATTACK, 100);
       f.server.getPluginManager().callEvent(hit);
-      assertEquals(i < 4, hit.isCancelled());
+      assertFalse(hit.isCancelled());
+      assertEquals(i < 4, plugin.combat.revived(hit));
     }
     assertSame(heart, plugin.protection.bound(player));
     var death = mock(PlayerDeathEvent.class);

@@ -137,6 +137,10 @@ public final class NativeChecks extends JavaPlugin {
                   combatChecks();
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("abilitybalance")) {
+                  abilityBalanceChecks();
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("sculkcoverage")) {
                   denseSculkCoverage();
                   return true;
@@ -795,6 +799,396 @@ public final class NativeChecks extends JavaPlugin {
     }
   }
 
+  private void abilityBalanceChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    boolean pvp = world.getPVP();
+    world.setPVP(true);
+    for (int x = -20; x <= 20; x++)
+      for (int z = -20; z <= 28; z++) {
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y <= 133; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    var caster = fake("BalanceCaster", world, .5, 99, .5);
+    var target = fake("BalanceTarget", world, .5, 99, 3.5);
+    Player owner = caster.getBukkitEntity(), victim = target.getBukkitEntity();
+    call(caster.connection, "markClientLoaded", new Class[] {});
+    call(target.connection, "markClientLoaded", new Class[] {});
+    Object abilities = field(mythics, "abilities"), protection = field(mythics, "protection");
+    var listener =
+        new org.bukkit.event.Listener() {
+          boolean cancel;
+          boolean cancelExplosion;
+          int hits;
+
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+          public void cancel(org.bukkit.event.entity.EntityDamageEvent event) {
+            if (cancel && event.getEntity().equals(victim)) event.setCancelled(true);
+          }
+
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.MONITOR)
+          public void record(org.bukkit.event.entity.EntityDamageEvent event) {
+            if (event.getEntity().equals(victim)) hits++;
+          }
+
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+          public void explosion(org.bukkit.event.entity.EntityExplodeEvent event) {
+            if (cancelExplosion && event.getEntity() instanceof WitherSkull)
+              event.setCancelled(true);
+          }
+        };
+    getServer().getPluginManager().registerEvents(listener, this);
+    var attackTicker =
+        net.minecraft.world.entity.LivingEntity.class.getDeclaredField("attackStrengthTicker");
+    attackTicker.setAccessible(true);
+    try {
+      chargeReleaseAndTelegraphs(caster, target);
+      for (MythicType type :
+          List.of(
+              MythicType.BLAZING, MythicType.WITHERED, MythicType.SERAPH, MythicType.NEPHILIM)) {
+        for (boolean mace : new boolean[] {false, true}) {
+          purge(MythicType.BLAZING);
+          purge(MythicType.SERAPH);
+          for (var effect : victim.getActivePotionEffects())
+            victim.removePotionEffect(effect.getType());
+          victim.getInventory().clear();
+          owner.getInventory().clear();
+          grant(victim, type);
+          var heart =
+              (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, victim);
+          victim.getInventory().setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));
+          target.setPos(.5, 99, 2.5);
+          caster.setPos(.5, 99, .5);
+          target.doTick();
+          victim.setHealth(1);
+          victim.setAbsorptionAmount(0);
+          victim.setNoDamageTicks(0);
+          victim.setVelocity(new org.bukkit.util.Vector());
+          var weapon = new ItemStack(mace ? Material.MACE : Material.DIAMOND_SWORD);
+          if (mace) weapon.addUnsafeEnchantment(org.bukkit.enchantments.Enchantment.WIND_BURST, 3);
+          owner.getInventory().setItemInMainHand(weapon);
+          caster.doTick();
+          caster.setPos(.5, 99, .5);
+          caster.setOnGround(!mace);
+          caster.fallDistance = mace ? 12 : 0;
+          attackTicker.setInt(caster, 100);
+          owner.setVelocity(new org.bukkit.util.Vector());
+          packets(caster);
+          packets(target);
+          listener.hits = 0;
+          caster.attack(target);
+          var event = victim.getLastDamageCause();
+          require(
+              event != null && !event.isCancelled() && event.getFinalDamage() == 0,
+              "revival must leave a successful zero-health-damage hit " + type + "/" + mace);
+          require(listener.hits == 1, "revival replayed damage " + type);
+          require(
+              !victim.isDead() && victim.getHealth() == (type.angel() ? 1 : 16),
+              "revival health changed after attack " + type);
+          require(
+              !type.angel() || victim.getAbsorptionAmount() == 40,
+              "revival absorption consumed " + type);
+          require(armorWear(victim) > 0, "revival lost armor wear " + type);
+          require(
+              ((org.bukkit.inventory.meta.Damageable)
+                          owner.getInventory().getItemInMainHand().getItemMeta())
+                      .getDamage()
+                  == 1,
+              "revival lost weapon wear " + type);
+          require(victim.getNoDamageTicks() > 0, "revival lost hurt cooldown " + type);
+          var output = packets(caster);
+          if (mace) {
+            require(caster.fallDistance == 0, "mace revival failed fall-distance reset " + type);
+            require(owner.getVelocity().getY() > 0, "Wind Burst failed on revival " + type);
+          } else
+            require(
+                output.stream()
+                    .noneMatch(
+                        packet ->
+                            packet
+                                    instanceof
+                                    net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                                && sound
+                                    .getSound()
+                                    .value()
+                                    .location()
+                                    .toString()
+                                    .equals("minecraft:entity.player.attack.nodamage")),
+                "attacker received unsuccessful-hit feedback " + type);
+          double health = victim.getHealth(),
+              absorption = victim.getAbsorptionAmount(),
+              deficit = heart.healthDeficit;
+          int charges = heart.charges;
+          attackTicker.setInt(caster, 100);
+          caster.attack(target);
+          require(
+              victim.getHealth() == health
+                  && victim.getAbsorptionAmount() == absorption
+                  && heart.healthDeficit == deficit
+                  && heart.charges == charges,
+              "immediate repeat hit bypassed cooldown " + type);
+
+          // A protected hit must neither revive nor run the mace success callbacks.
+          victim.setNoDamageTicks(0);
+          victim.setHealth(1);
+          victim.setAbsorptionAmount(0);
+          for (var effect : victim.getActivePotionEffects())
+            victim.removePotionEffect(effect.getType());
+          if (type.angel()) heart.charges = 1;
+          listener.cancel = true;
+          caster.fallDistance = mace ? 12 : 0;
+          attackTicker.setInt(caster, 100);
+          caster.attack(target);
+          listener.cancel = false;
+          require(
+              victim.getHealth() == 1
+                  && heart.healthDeficit == deficit
+                  && (!type.angel() || heart.charges == 1),
+              "cancelled hit consumed revival " + type);
+          if (mace) require(caster.fallDistance == 12, "cancelled mace hit reset fall distance");
+        }
+      }
+      purge(MythicType.BLAZING);
+      purge(MythicType.SERAPH);
+      Object angels = field(mythics, "angels");
+      Settings settings = (Settings) field(mythics, "settings");
+      victim.setGameMode(GameMode.CREATIVE);
+      var terrain =
+          settings.specs(MythicType.BLAZING).stream()
+              .filter(s -> s.key().equals("terrain"))
+              .findFirst()
+              .orElseThrow();
+      double oldTerrain = settings.value(MythicType.BLAZING, "terrain");
+      try {
+        for (int mode = 0; mode < 5; mode++) {
+          settings.set(MythicType.BLAZING, terrain, mode == 4 ? 1 : 0);
+          var skull = world.spawn(new Location(world, .5, 99, 7.5), WitherSkull.class);
+          skull.setShooter(owner);
+          skull.setCharged(mode != 1);
+          if (mode != 0)
+            skull
+                .getPersistentDataContainer()
+                .set(
+                    new NamespacedKey("mythicitems", "skull"),
+                    PersistentDataType.STRING,
+                    owner.getUniqueId().toString());
+          listener.cancelExplosion = mode == 2;
+          packets(caster);
+          packets(target);
+          var nativeSkull = ((org.bukkit.craftbukkit.entity.CraftWitherSkull) skull).getHandle();
+          var hit =
+              net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull.class
+                  .getDeclaredMethod("onHit", net.minecraft.world.phys.HitResult.class);
+          hit.setAccessible(true);
+          hit.invoke(
+              nativeSkull,
+              new net.minecraft.world.phys.BlockHitResult(
+                  new net.minecraft.world.phys.Vec3(.5, 99, 7.5),
+                  net.minecraft.core.Direction.UP,
+                  new net.minecraft.core.BlockPos(0, 98, 7),
+                  false));
+          require(
+              soundCount(packets(target), "minecraft:entity.firework_rocket.twinkle")
+                  == (mode >= 3 ? 1 : 0),
+              "native skull twinkle condition " + mode);
+          listener.cancelExplosion = false;
+          skull.remove();
+        }
+      } finally {
+        settings.set(MythicType.BLAZING, terrain, oldTerrain);
+      }
+
+      // Real blasts must use 3D distance, including targets above the caster.
+      grant(owner, MythicType.SCULK);
+      var artifact =
+          (StateStore.Artifact) call(protection, "held", new Class[] {Player.class}, owner);
+      artifact.xp = StateStore.xpAtLevel(settings.integer(MythicType.SCULK, "cap"));
+      caster.setPos(.5, 99, .5);
+      owner.setVelocity(new org.bukkit.util.Vector());
+      begin(owner, false);
+      Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
+      set(charge, "work", settings.value(MythicType.SCULK, "charge") * 20);
+      double radius = settings.value(MythicType.SCULK, "radius-max");
+      double damage =
+          settings.value(MythicType.SCULK, "base-damage")
+              + settings.value(MythicType.SCULK, "damage-per-level")
+                  * settings.integer(MythicType.SCULK, "cap");
+      var cows = new ArrayList<Cow>();
+      try {
+        for (double distance : new double[] {0, radius / 2, radius - .0001, radius + 1}) {
+          var cow =
+              world.spawn(
+                  owner
+                      .getLocation()
+                      .add(
+                          distance > radius / 2 ? distance : 0,
+                          distance <= radius / 2 ? distance : 0,
+                          0),
+                  Cow.class);
+          cow.setAI(false);
+          cow.getAttribute(Attribute.MAX_HEALTH).setBaseValue(1000);
+          cow.setHealth(1000);
+          cows.add(cow);
+        }
+        call(abilities, "blast", new Class[] {Player.class, charge.getClass()}, owner, charge);
+        double[] factors = {1, .625, .25, 0};
+        for (int i = 0; i < cows.size(); i++)
+          require(
+              Math.abs(cows.get(i).getHealth() - (1000 - damage * factors[i])) < .01,
+              "native Sonorous 3D falloff "
+                  + i
+                  + ": health="
+                  + cows.get(i).getHealth()
+                  + ", expected="
+                  + (1000 - damage * factors[i]));
+      } finally {
+        for (var cow : cows) cow.remove();
+        cows.clear();
+        call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
+        owner.clearActiveItem();
+        purge(MythicType.SCULK);
+      }
+
+      grant(owner, MythicType.SERAPH);
+      artifact = (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, owner);
+      artifact.holyPower = 100;
+      target.setPos(.5, 99, 3.5);
+      var offsets =
+          new double[][] {{0, 0}, {5, 0}, {0, 16}, {0, 31.9999}, {0, -8}, {9, 31.9999}, {0, 33}};
+      double[] factors = {1, .625, .625, .25, .25, .08125, 0};
+      try {
+        for (var offset : offsets) {
+          var cow = world.spawn(new Location(world, .5 + offset[0], 99 + offset[1], .5), Cow.class);
+          cow.setAI(false);
+          cow.getAttribute(Attribute.MAX_HEALTH).setBaseValue(1000);
+          cow.setHealth(1000);
+          cows.add(cow);
+        }
+        packets(target);
+        require(
+            (boolean)
+                call(
+                    angels,
+                    "sword",
+                    new Class[] {Player.class, StateStore.Artifact.class},
+                    owner,
+                    artifact),
+            "balance Judgment launch");
+        mythics.states().gameTick += 10;
+        call(angels, "tickJudgments", new Class[] {});
+        require(
+            soundCount(packets(target), "minecraft:item.trident.thunder") == 1,
+            "Judgment landing thunder once");
+        call(angels, "tickJudgments", new Class[] {});
+        require(
+            soundCount(packets(target), "minecraft:item.trident.thunder") == 0,
+            "Judgment thunder repeated");
+        for (int i = 0; i < offsets.length; i++)
+          require(
+              Math.abs(
+                      cows.get(i).getHealth()
+                          - (1000 - settings.value(MythicType.SERAPH, "sword-damage") * factors[i]))
+                  < .01,
+              "native Judgment falloff " + i);
+      } finally {
+        for (var cow : cows) cow.remove();
+        cows.clear();
+        purge(MythicType.SERAPH);
+      }
+
+      grant(owner, MythicType.DIAL);
+      for (var effect : victim.getActivePotionEffects())
+        victim.removePotionEffect(effect.getType());
+      victim.setGameMode(GameMode.SURVIVAL);
+      victim.setHealth(20);
+      caster.setPos(.5, 99, .5);
+      caster.setYRot(0);
+      caster.setYHeadRot(0);
+      caster.setXRot(0);
+      // Match body center to caster eye height so angular tolerance is purely horizontal.
+      for (double distance : new double[] {5, 20}) {
+        target.setPos(
+            .5 + distance * Math.tan(Math.toRadians(5)),
+            owner.getEyeLocation().getY() - .9,
+            .5 + distance);
+        target.setYRot(0);
+        target.setYHeadRot(0);
+        target.setXRot(0);
+        require(
+            call(
+                    abilities,
+                    "look",
+                    new Class[] {Player.class, double.class, boolean.class},
+                    owner,
+                    settings.value(MythicType.DIAL, "range"),
+                    false)
+                == victim,
+            "native Dial cone selection "
+                + distance
+                + ": eye="
+                + owner.getEyeLocation()
+                + ", target="
+                + victim.getBoundingBox()
+                + ", players="
+                + world.getPlayers().size());
+        call(abilities, "passives", new Class[] {Player.class}, owner);
+        var bonus =
+            owner
+                .getAttribute(Attribute.MOVEMENT_SPEED)
+                .getModifier(new NamespacedKey("mythicitems", "pale_speed"));
+        require(
+            bonus != null && bonus.getAmount() == settings.value(MythicType.DIAL, "speed"),
+            "Dial angular speed bonus "
+                + distance
+                + ": permission="
+                + owner.hasPermission("mythicitems.use")
+                + ", passive="
+                + settings.passive(MythicType.DIAL)
+                + ", inventory="
+                + call(protection, "inventory", new Class[] {Player.class}, owner));
+        target.setYRot(180);
+        target.setYHeadRot(180);
+        call(abilities, "passives", new Class[] {Player.class}, owner);
+        require(
+            owner
+                    .getAttribute(Attribute.MOVEMENT_SPEED)
+                    .getModifier(new NamespacedKey("mythicitems", "pale_speed"))
+                == null,
+            "Dial ignored facing target");
+      }
+      target.setYRot(0);
+      target.setYHeadRot(0);
+      for (int x = -1; x <= 3; x++)
+        for (int y = 99; y <= 102; y++) world.getBlockAt(x, y, 10).setType(Material.STONE, false);
+      call(abilities, "passives", new Class[] {Player.class}, owner);
+      require(
+          owner
+                  .getAttribute(Attribute.MOVEMENT_SPEED)
+                  .getModifier(new NamespacedKey("mythicitems", "pale_speed"))
+              == null,
+          "Dial speed through wall");
+      for (int x = -1; x <= 3; x++)
+        for (int y = 99; y <= 102; y++) world.getBlockAt(x, y, 10).setType(Material.AIR, false);
+      getLogger()
+          .info(
+              "NATIVE PASS abilitybalance: four-heart melee/mace hit success, Wind Burst, fall"
+                  + " reset, armor/weapon wear, hurt cooldown, health/absorption, cancellation,"
+                  + " charging stop/resume packets, skull twinkle, Sonorous/Judgment falloff,"
+                  + " landing thunder, and Dial angle/orientation/occlusion");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(listener);
+      for (var type :
+          List.of(
+              MythicType.GUARDIAN,
+              MythicType.SCULK,
+              MythicType.DIAL,
+              MythicType.BLAZING,
+              MythicType.SERAPH)) purge(type);
+      clearFakes();
+      world.setPVP(pvp);
+    }
+  }
+
   private void combatChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World world = getServer().getWorlds().getFirst();
@@ -1318,7 +1712,7 @@ public final class NativeChecks extends JavaPlugin {
       mythics.states().gameTick += 10;
       call(angels, "tickJudgments", new Class[] {});
       require(
-          center.getHealth() == 200 && halfway.getHealth() == 300 && outside.getHealth() == 400,
+          center.getHealth() == 200 && halfway.getHealth() == 275 && outside.getHealth() == 400,
           "Judgment distance falloff");
       require(
           halfway.getVelocity().getY() == 1.2 && halfway.getVelocity().getX() > .9,
@@ -4601,7 +4995,15 @@ public final class NativeChecks extends JavaPlugin {
   }
 
   void purge(MythicType type) throws Exception {
+    fixtureWriteGap();
     call(field(mythics, "protection"), "recover", new Class[] {MythicType.class}, type);
+    fixtureWriteGap();
+  }
+
+  private void fixtureWriteGap() throws InterruptedException {
+    // Rapid fixture saves can encounter briefly locked replacement files on Windows.
+    // Space setup writes only; production persistence and gameplay timing stay unchanged.
+    if (System.getProperty("os.name", "").startsWith("Windows")) Thread.sleep(25);
   }
 
   void recover(MythicType type) throws Exception {
@@ -4707,6 +5109,18 @@ public final class NativeChecks extends JavaPlugin {
     f.set(object, value);
   }
 
+  static long stopSoundCount(List<Object> output, String key) {
+    return output.stream()
+        .filter(
+            packet ->
+                packet
+                        instanceof
+                        net.minecraft.network.protocol.game.ClientboundStopSoundPacket stop
+                    && stop.getName() != null
+                    && stop.getName().toString().equals(key))
+        .count();
+  }
+
   static long soundCount(List<Object> output, String key) {
     return output.stream()
         .filter(
@@ -4798,7 +5212,13 @@ public final class NativeChecks extends JavaPlugin {
         call(abilities, "releaseCharge", new Class[] {Player.class, charge.getClass()}, p, charge);
         require((boolean) field(charge, "suspended"), "early release discarded charge " + mode);
         long pause = (long) field(charge, "pauseStart");
-        packets(observer);
+        if (sound != null) {
+          require(stopSoundCount(packets(observer), sound) == 1, "observer charge stop " + mode);
+          require(stopSoundCount(packets(handle), sound) == 1, "caster charge stop " + mode);
+        } else {
+          packets(observer);
+          packets(handle);
+        }
         for (int i = 0; i < 20; i++) call(abilities, "tick", new Class[] {});
         require((double) field(charge, "work") == work / 2, "release did not decay " + mode);
         require(
@@ -4816,6 +5236,17 @@ public final class NativeChecks extends JavaPlugin {
                 && !(boolean) field(charge, "suspended"),
             "same charge did not resume " + mode);
         require(artifact.xp == 2000 && artifact.cooldowns.isEmpty(), "suspension spent resources");
+        if (sound != null) {
+          call(
+              abilities,
+              "chargeFeedback",
+              new Class[] {Player.class, charge.getClass(), StateStore.Artifact.class},
+              p,
+              charge,
+              artifact);
+          require(soundCount(packets(observer), sound) == 1, "resumed charge sound " + mode);
+          packets(handle);
+        }
         call(
             abilities,
             "damaged",
@@ -4831,6 +5262,10 @@ public final class NativeChecks extends JavaPlugin {
         if (type == MythicType.GUARDIAN) begin(p, true);
         p.clearActiveItem();
         purge(type);
+        if (sound != null) {
+          require(stopSoundCount(packets(observer), sound) == 1, "cancelled charge sound " + mode);
+          require(stopSoundCount(packets(handle), sound) == 1, "cancelled caster sound " + mode);
+        }
       }
     } finally {
       p.getWorld().setFullTime(time);
@@ -5921,11 +6356,13 @@ public final class NativeChecks extends JavaPlugin {
   }
 
   void grant(Player p, MythicType type) throws Exception {
+    fixtureWriteGap();
     require(type != null, "valid type");
     require(
         call(field(mythics, "protection"), "held", new Class[] {Player.class}, p) == null,
         "recipient empty");
     var artifact = mythics.states().create(type);
+    fixtureWriteGap();
     artifact.holder = p.getUniqueId();
     if (type.heart())
       call(
@@ -5935,7 +6372,9 @@ public final class NativeChecks extends JavaPlugin {
           p,
           artifact);
     else p.getInventory().setItemInMainHand(stack(artifact));
+    fixtureWriteGap();
     mythics.states().save();
+    fixtureWriteGap();
   }
 
   void offlineRemoval() throws Exception {

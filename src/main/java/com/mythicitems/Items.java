@@ -246,7 +246,9 @@ public final class Items {
             "Passive",
             "Creakings ignore you.",
             "Gain resistance in pale gardens.",
-            "Stare at players' backs to move faster towards them.");
+            "Stare at players' backs for +"
+                + format(settings.value(t, "speed") * 100)
+                + "% speed.");
         ability(
             lore,
             "Bleaching Barrage",

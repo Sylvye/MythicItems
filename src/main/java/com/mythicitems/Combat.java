@@ -7,7 +7,7 @@ import org.bukkit.event.entity.EntityDamageEvent;
 /** Shared faction eligibility and accepted impacts, including intercepted heart revivals. */
 final class Combat {
   private final MythicItemsPlugin plugin;
-  private final Set<EntityDamageEvent> revived = Collections.newSetFromMap(new WeakHashMap<>());
+  private final Map<EntityDamageEvent, Double> revived = new WeakHashMap<>();
 
   private record Ability(Player owner, LivingEntity target) {}
 
@@ -48,13 +48,28 @@ final class Combat {
 
   boolean accepted(EntityDamageEvent event) {
     return event != null
-        && event.getFinalDamage() > 0
-        && (!event.isCancelled() || revived.contains(event));
+        && !event.isCancelled()
+        && (event.getFinalDamage() > 0 || revived.getOrDefault(event, 0d) > 0);
   }
 
+  boolean revived(EntityDamageEvent event) {
+    return revived.containsKey(event);
+  }
+
+  @SuppressWarnings("deprecation")
   void revive(EntityDamageEvent event) {
-    if (!revived.add(event)) return;
+    if (event.isCancelled() || revived(event) || event.getFinalDamage() <= 0) return;
+    revived.put(event, event.getFinalDamage());
+    // Leave the native hit successful: its base amount drives hurt cooldown, armor wear,
+    // knockback and the attacker's weapon/enchantment callbacks. Only health loss is intercepted.
+    var absorption = EntityDamageEvent.DamageModifier.ABSORPTION;
+    var magic = EntityDamageEvent.DamageModifier.MAGIC;
+    if (event.isApplicable(absorption)) event.setDamage(absorption, 0);
+    if (event.isApplicable(magic))
+      event.setDamage(magic, event.getDamage(magic) - event.getFinalDamage());
+    else
+      // Synthetic API events can omit all native modifiers; they have no equipment consequences.
+      event.setDamage(0);
     event.getEntity().setLastDamageCause(event);
-    plugin.nativeBridge.revivalHit(event);
   }
 }

@@ -116,7 +116,7 @@ class GameplayRevisionTest {
     doReturn(world).when(player).getWorld();
     call(plugin.abilities, "blast", new Class<?>[] {Player.class, c.getClass()}, player, c);
     assertEquals(StateStore.xpAtLevel(10), a.xp);
-    verify(target).damage(180.0, player);
+    verify(target).damage(180.0 * (1 - .75 * 2 / 14.9), player);
     assertTrue(a.cooldowns.containsKey("active"));
     assertEquals(a.xp, new StateStore(plugin.getDataFolder().toPath()).artifacts.get(a.id).xp);
   }
@@ -133,7 +133,7 @@ class GameplayRevisionTest {
     doReturn(true).when(owner).hasLineOfSight(any(Entity.class));
     var target = owner.getWorld().spawn(owner.getLocation().add(2, 0, 0), Cow.class);
     call(plugin.abilities, "blast", new Class<?>[] {Player.class, c.getClass()}, owner, c);
-    assertEquals(5, target.getHealth(), .00001);
+    assertEquals(20 - 15 * (1 - .75 * 2 / 7.2), target.getHealth(), .00001);
     assertEquals(0, a.xp);
   }
 

@@ -148,7 +148,8 @@ class AngelHeartsTest {
     plugin.nativeBridge = bridge;
     var event = new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 100);
     f.server.getPluginManager().callEvent(event);
-    assertTrue(event.isCancelled());
+    assertFalse(event.isCancelled());
+    assertEquals(0, event.getFinalDamage());
     assertEquals(0, a.charges);
     assertEquals(1, player.getHealth());
     assertEquals(40, player.getAbsorptionAmount());
@@ -193,7 +194,8 @@ class AngelHeartsTest {
     player.setAbsorptionAmount(12);
     var event = new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 100);
     f.server.getPluginManager().callEvent(event);
-    assertTrue(event.isCancelled());
+    assertFalse(event.isCancelled());
+    assertEquals(0, event.getFinalDamage());
     assertEquals(40, player.getAbsorptionAmount());
     assertTrue(player.getPotionEffect(PotionEffectType.ABSORPTION).isInfinite());
     assertEquals(14, player.getPotionEffect(PotionEffectType.ABSORPTION).getAmplifier());
@@ -458,7 +460,8 @@ class AngelHeartsTest {
     human.getInventory().setItemInMainHand(new ItemStack(Material.IRON_AXE));
     var lethal = melee(human, child, true);
     f.server.getPluginManager().callEvent(lethal);
-    assertTrue(lethal.isCancelled());
+    assertFalse(lethal.isCancelled());
+    assertEquals(0, lethal.getFinalDamage());
     assertEquals(0, heart.charges);
     assertEquals(heart, plugin.protection.bound(child));
     plugin.abilities.attacked(melee(child, human, false));

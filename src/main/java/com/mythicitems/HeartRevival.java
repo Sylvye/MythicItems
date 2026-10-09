@@ -97,7 +97,6 @@ final class HeartRevival implements Listener {
     if (attribute.getValue() <= 4) return;
     heart.healthDeficit += 4;
     plugin.store.save();
-    event.setCancelled(true);
     plugin.abilities.cancelHeartDeath(player);
     apply(player, heart);
     player.setHealth(attribute.getValue());

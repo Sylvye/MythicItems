@@ -119,51 +119,6 @@ final class NativePaper implements NativeBridge {
   }
 
   @Override
-  public void revivalHit(org.bukkit.event.entity.EntityDamageEvent event) {
-    if (!(event.getEntity() instanceof Player player)) return;
-    var target = ((CraftPlayer) player).getHandle();
-    var source =
-        ((org.bukkit.craftbukkit.damage.CraftDamageSource) event.getDamageSource()).getHandle();
-    try {
-      if (!source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_ARMOR)) {
-        double amount = event.getDamage();
-        for (var modifier :
-            new org.bukkit.event.entity.EntityDamageEvent.DamageModifier[] {
-              org.bukkit.event.entity.EntityDamageEvent.DamageModifier.INVULNERABILITY_REDUCTION,
-              org.bukkit.event.entity.EntityDamageEvent.DamageModifier.BLOCKING,
-              org.bukkit.event.entity.EntityDamageEvent.DamageModifier.FREEZING,
-              org.bukkit.event.entity.EntityDamageEvent.DamageModifier.HARD_HAT
-            }) if (event.isApplicable(modifier)) amount += event.getDamage(modifier);
-        var wear =
-            net.minecraft.world.entity.player.Player.class.getDeclaredMethod(
-                "hurtArmor", net.minecraft.world.damagesource.DamageSource.class, float.class);
-        wear.setAccessible(true);
-        wear.invoke(target, source, (float) Math.max(0, amount));
-      }
-    } catch (ReflectiveOperationException ex) {
-      throw new IllegalStateException("Revival armor feedback failed", ex);
-    }
-    target.lastHurt = (float) event.getDamage();
-    target.handleDamageEvent(source);
-    ((ServerLevel) target.level()).broadcastDamageEvent(target, source);
-    var attacker = source.getEntity();
-    if (attacker != null && !source.is(net.minecraft.tags.DamageTypeTags.NO_KNOCKBACK)) {
-      double dx = attacker.getX() - target.getX(), dz = attacker.getZ() - target.getZ();
-      if (dx * dx + dz * dz < 1e-8) dx = .01;
-      var before = player.getVelocity();
-      target.knockback(
-          .4,
-          dx,
-          dz,
-          source,
-          (float) event.getFinalDamage(),
-          attacker,
-          io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.DAMAGE);
-      if (!before.equals(player.getVelocity())) player.setVelocity(player.getVelocity());
-    }
-  }
-
-  @Override
   public void preparePortalLaunch(Player player) {
     if (!channels.containsKey(player.getUniqueId())) installSounds(player);
   }

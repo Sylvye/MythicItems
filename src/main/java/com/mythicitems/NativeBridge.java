@@ -29,11 +29,6 @@ interface NativeBridge {
     guardianDamage(owner, target, damage);
   }
 
-  /**
-   * Accepted fatal-hit presentation/equipment consequences without applying health damage again.
-   */
-  default void revivalHit(org.bukkit.event.entity.EntityDamageEvent event) {}
-
   default boolean gameTicking() {
     return true;
   }
@@ -78,11 +73,12 @@ interface NativeBridge {
             org.bukkit.event.entity.EntityDamageEvent.DamageCause.ENTITY_ATTACK,
             damage);
     org.bukkit.Bukkit.getPluginManager().callEvent(event);
-    if (event.isCancelled()) return victim.getLastDamageCause() == event;
+    if (event.isCancelled()) return false;
+    boolean revived = victim.getLastDamageCause() == event;
     double amount = Math.max(0, event.getFinalDamage());
     victim.setLastDamageCause(event);
     victim.setHealth(Math.max(0, victim.getHealth() - amount));
-    return amount > 0;
+    return amount > 0 || revived;
   }
 
   default void adoptSkull(org.bukkit.entity.WitherSkull skull) {}

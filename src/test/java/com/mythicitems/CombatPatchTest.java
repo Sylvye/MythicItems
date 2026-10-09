@@ -108,11 +108,15 @@ class CombatPatchTest {
     p.nativeBridge = bridge;
     var event = new EntityDamageEvent(f.player, EntityDamageEvent.DamageCause.CUSTOM, 100);
     p.angels.revival(event);
-    assertTrue(event.isCancelled());
+    assertFalse(event.isCancelled());
+    assertEquals(0, event.getFinalDamage());
     assertTrue(p.combat.accepted(event));
     p.combat.revive(event);
-    verify(bridge, times(1)).revivalHit(event);
+    assertTrue(p.combat.revived(event));
+    verify(bridge, times(1)).revivalAnimation(eq(f.player), any());
     assertEquals(0, a.charges);
+    event.setCancelled(true);
+    assertFalse(p.combat.accepted(event));
     a.holyPower = 37.5;
     a.cooldowns.put("sword", 900L);
     var death =

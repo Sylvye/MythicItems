@@ -64,6 +64,7 @@ public final class Abilities implements Listener {
     final int bank;
     boolean firing, activated;
     long lastChargeSound = -20;
+    final Map<String, Set<UUID>> soundListeners = new HashMap<>();
     long fired;
     long pulseIndex = -1;
     long released = -1;
@@ -186,7 +187,10 @@ public final class Abilities implements Listener {
                   || existing.rend.closing() != null
                       && !existing.rend.closing().equals(plugin.pockets.action(p).closing())))
         return;
-      if (existing.suspended || existing.released >= 0) existing.inputStart = tick;
+      if (existing.suspended || existing.released >= 0) {
+        existing.inputStart = tick;
+        existing.lastChargeSound = tick - 20;
+      }
       existing.suspended = false;
       existing.released = -1;
       e.setUseItemInHand(Event.Result.ALLOW);
@@ -236,14 +240,14 @@ public final class Abilities implements Listener {
     if (a.type == MythicType.REND) c.rend = rend;
     charges.put(p.getUniqueId(), c);
     if (a.type == MythicType.GUARDIAN) {
-      p.getWorld()
-          .playSound(
-              p.getLocation(),
-              c.geyser
-                  ? "minecraft:block.potent_sulfur.geyser_eruption_active"
-                  : "minecraft:block.beacon.activate",
-              1,
-              1);
+      playChargeSound(
+          c,
+          p.getLocation(),
+          c.geyser
+              ? "minecraft:block.potent_sulfur.geyser_eruption_active"
+              : "minecraft:block.beacon.activate",
+          1,
+          1);
       c.lastChargeSound = tick;
     }
     e.setUseItemInHand(Event.Result.ALLOW);
@@ -293,6 +297,7 @@ public final class Abilities implements Listener {
   public void stop(PlayerStopUsingItemEvent e) {
     Charge c = charges.get(e.getPlayer().getUniqueId());
     if (c == null || c.suspended || c.released >= 0) return;
+    stopChargeSounds(c);
     c.released = tick;
     plugin
         .getServer()
@@ -369,6 +374,7 @@ public final class Abilities implements Listener {
       return;
     }
     if (!c.suspended) {
+      stopChargeSounds(c);
       c.suspended = true;
       c.pauseStart = tick;
       c.pauseWork = c.work;
@@ -542,7 +548,12 @@ public final class Abilities implements Listener {
     for (var target : p.getWorld().getNearbyLivingEntities(origin, radius))
       if (target.getLocation().distanceSquared(origin) <= radius * radius
           && eligibleWild(p, target)
-          && p.hasLineOfSight(target)) hit(p, target, damage, scale(c.type, "knockback", power));
+          && p.hasLineOfSight(target))
+        hit(
+            p,
+            target,
+            damage * damageFalloff(target.getLocation().distance(origin), radius),
+            scale(c.type, "knockback", power));
     sculkParticles.explosion(origin, radius);
     p.getWorld().playSound(origin, Sound.ENTITY_WARDEN_SONIC_BOOM, 1, 1);
     if (settings.on(c.type, "spread")) terrain.sculk(origin, radius, power);
@@ -554,14 +565,12 @@ public final class Abilities implements Listener {
       plugin.angels.chargeFeedback(p, c.summoning, tick % 5 == 0);
       if (tick - c.lastChargeSound >= 20) {
         c.lastChargeSound = tick;
-        p.getWorld()
-            .playSound(
-                p.getLocation(),
-                c.summoning
-                    ? "minecraft:block.beacon.power_select"
-                    : "minecraft:item.firecharge.use",
-                .5f,
-                1.5f);
+        playChargeSound(
+            c,
+            p.getLocation(),
+            c.summoning ? "minecraft:block.beacon.power_select" : "minecraft:item.firecharge.use",
+            .5f,
+            1.5f);
       }
       return;
     }
@@ -616,7 +625,8 @@ public final class Abilities implements Listener {
         };
     if (sound != null && tick - c.lastChargeSound >= 20) {
       c.lastChargeSound = tick;
-      world.playSound(
+      playChargeSound(
+          c,
           at,
           sound,
           .5f,
@@ -624,6 +634,26 @@ public final class Abilities implements Listener {
               ? (float) (.6 + Math.min(1, c.work / (chargeSeconds(c) * 20)) * .8)
               : .8f);
     }
+  }
+
+  private void playChargeSound(Charge c, Location at, String sound, float volume, float pitch) {
+    at.getWorld().playSound(at, sound, SoundCategory.MASTER, volume, pitch);
+    var listeners = c.soundListeners.computeIfAbsent(sound, ignored -> new HashSet<>());
+    double range = 16 * Math.max(1, volume);
+    for (Player listener : at.getWorld().getPlayers())
+      if (listener.getLocation().distanceSquared(at) <= range * range)
+        listeners.add(listener.getUniqueId());
+  }
+
+  private void stopChargeSounds(Charge c) {
+    c.soundListeners.forEach(
+        (sound, listeners) -> {
+          for (UUID id : listeners) {
+            Player listener = plugin.getServer().getPlayer(id);
+            if (listener != null) listener.stopSound(sound, SoundCategory.MASTER);
+          }
+        });
+    c.soundListeners.clear();
   }
 
   private void activationFeedback(Player p, MythicType type, boolean summoning) {
@@ -666,6 +696,11 @@ public final class Abilities implements Listener {
 
   private double scale(MythicType t, String key, double fraction) {
     return v(t, key + "-min") + (v(t, key + "-max") - v(t, key + "-min")) * fraction;
+  }
+
+  static double damageFalloff(double distance, double radius) {
+    if (radius <= 0) return distance == 0 ? 1 : 0;
+    return distance > radius ? 0 : 1 - .75 * Math.max(0, distance) / radius;
   }
 
   private void hit(Player p, LivingEntity target, double damage, double knockback) {
@@ -958,7 +993,7 @@ public final class Abilities implements Listener {
     var previous = target.getLastDamageCause();
     guardianHit(owner, target, damage, v(MythicType.GUARDIAN, "knockback"));
     var event = target.getLastDamageCause();
-    if (event != null && event != previous && !event.isCancelled() && event.getFinalDamage() > 0)
+    if (event != null && event != previous && plugin.combat.accepted(event))
       target.getWorld().playSound(target.getLocation(), "minecraft:enchant.thorns.hit", 1, 1);
   }
 
@@ -998,7 +1033,10 @@ public final class Abilities implements Listener {
 
   private void cancelCharge(Player p) {
     var c = charges.remove(p.getUniqueId());
-    if (c != null) clearCrack(c);
+    if (c != null) {
+      stopChargeSounds(c);
+      clearCrack(c);
+    }
     if (c != null && c.geyser) {
       p.clearActiveItem();
       hideBar(p);
@@ -1142,7 +1180,32 @@ public final class Abilities implements Listener {
                             : !other.equals(p)
                                 && !other.isDead()
                                 && other.getGameMode() != GameMode.SPECTATOR));
-    return hit != null && hit.getHitEntity() instanceof Player other ? other : null;
+    if (hit != null && hit.getHitEntity() instanceof Player other) return other;
+    if (offensive || v(MythicType.DIAL, "aim-angle") <= 0) return null;
+    Location eye = p.getEyeLocation();
+    Vector forward = eye.getDirection();
+    double minimumDot = Math.cos(Math.toRadians(v(MythicType.DIAL, "aim-angle")));
+    return p.getWorld().getPlayers().stream()
+        .filter(
+            other ->
+                !other.equals(p) && !other.isDead() && other.getGameMode() != GameMode.SPECTATOR)
+        .filter(
+            other ->
+                other.getBoundingBox().getCenter().distanceSquared(eye.toVector()) <= range * range)
+        .filter(other -> aimDot(eye, forward, other) >= minimumDot)
+        .filter(other -> guardianVisible(eye, other))
+        .sorted(
+            java.util.Comparator.<Player>comparingDouble(other -> -aimDot(eye, forward, other))
+                .thenComparingDouble(
+                    other -> other.getBoundingBox().getCenter().distanceSquared(eye.toVector()))
+                .thenComparing(Player::getUniqueId))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private static double aimDot(Location eye, Vector forward, Player other) {
+    Vector delta = other.getBoundingBox().getCenter().subtract(eye.toVector());
+    return delta.lengthSquared() < 1e-8 ? 1 : forward.dot(delta.normalize());
   }
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -1282,7 +1345,7 @@ public final class Abilities implements Listener {
   public void attacked(EntityDamageByEntityEvent e) {
     if (!plugin.combat.accepted(e)) return;
     Player source = attacker(e);
-    if (source != null && e.getEntity() instanceof LivingEntity target && e.getFinalDamage() > 0) {
+    if (source != null && e.getEntity() instanceof LivingEntity target) {
       wrath.slow(e, target);
       credit.put(target.getUniqueId(), source.getUniqueId());
       creditTime.put(target.getUniqueId(), tick);
@@ -1304,7 +1367,7 @@ public final class Abilities implements Listener {
       if (target instanceof Player victim) {
         cureHits.remove(victim.getUniqueId());
         var victimHeart = plugin.protection.bound(victim);
-        if (!e.isCancelled()
+        if (!plugin.combat.revived(e)
             && victimHeart != null
             && victimHeart.type.undead()
             && !(plugin.angels.abilityHit(e) || plugin.combat.abilityHit(e))
@@ -1312,7 +1375,7 @@ public final class Abilities implements Listener {
             && source.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.SMITE) > 0
             && victim.hasPotionEffect(PotionEffectType.WEAKNESS)
             && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
-        if (!e.isCancelled()
+        if (!plugin.combat.revived(e)
             && victimHeart != null
             && victimHeart.type.angel()
             && plugin.protection.bound(source) == null
@@ -1329,7 +1392,7 @@ public final class Abilities implements Listener {
     if (Summons.owner(e.getDamager()) != null
         && e.getDamager() instanceof Creaking
         && e.getEntity() instanceof LivingEntity target
-        && e.getFinalDamage() > 0) creakingDrain.hit(target);
+        && plugin.combat.accepted(e)) creakingDrain.hit(target);
   }
 
   static boolean isNight(World world) {
@@ -1366,7 +1429,7 @@ public final class Abilities implements Listener {
   public void damaged(EntityDamageEvent e) {
     if (e.getEntity() instanceof Player p) {
       Charge c = charges.get(p.getUniqueId());
-      if (e.getFinalDamage() > 0 && c != null && c.type == MythicType.GUARDIAN) suspend(p);
+      if (plugin.combat.accepted(e) && c != null && c.type == MythicType.GUARDIAN) suspend(p);
       if (!(e instanceof EntityDamageByEntityEvent)
           && e.getCause() != EntityDamageEvent.DamageCause.WITHER) cureHits.remove(p.getUniqueId());
     }
@@ -1540,6 +1603,16 @@ public final class Abilities implements Listener {
     if (e.getEntity() instanceof WitherSkull skull
         && skull.getPersistentDataContainer().has(SKULL)
         && !settings.on(MythicType.BLAZING, "terrain")) e.blockList().clear();
+  }
+
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void skullExplosionSound(EntityExplodeEvent e) {
+    if (e.getEntity() instanceof WitherSkull skull
+        && skull.isCharged()
+        && skull.getPersistentDataContainer().has(SKULL))
+      e.getLocation()
+          .getWorld()
+          .playSound(e.getLocation(), "minecraft:entity.firework_rocket.twinkle", 1, 1);
   }
 
   @EventHandler
