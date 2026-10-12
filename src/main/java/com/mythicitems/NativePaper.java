@@ -44,6 +44,63 @@ import org.bukkit.entity.Player;
 /** Native presentation and bounded world generation for the pinned Paper baseline. */
 @SuppressWarnings({"unchecked", "rawtypes"})
 final class NativePaper implements NativeBridge {
+  private static final Map<Class<?>, Boolean> USE_ITEMS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+  private static final Map<Class<?>, Boolean> USE_BLOCK_ITEMS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  @Override
+  public boolean usableItem(org.bukkit.inventory.ItemStack stack) {
+    if (Items.empty(stack)) return false;
+    var nativeStack = org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(stack);
+    var equippable = nativeStack.get(net.minecraft.core.component.DataComponents.EQUIPPABLE);
+    if (nativeStack.has(net.minecraft.core.component.DataComponents.CONSUMABLE)
+        || nativeStack.has(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS)
+        || nativeStack.has(net.minecraft.core.component.DataComponents.KINETIC_WEAPON)
+        || equippable != null && equippable.swappable()) return true;
+    return USE_ITEMS.computeIfAbsent(
+        nativeStack.getItem().getClass(),
+        type -> {
+          try {
+            return type.getMethod(
+                            "use",
+                            net.minecraft.world.level.Level.class,
+                            net.minecraft.world.entity.player.Player.class,
+                            net.minecraft.world.InteractionHand.class)
+                        .getDeclaringClass()
+                    != net.minecraft.world.item.Item.class
+                || type.getMethod(
+                            "interactLivingEntity",
+                            net.minecraft.world.item.ItemStack.class,
+                            net.minecraft.world.entity.player.Player.class,
+                            net.minecraft.world.entity.LivingEntity.class,
+                            net.minecraft.world.InteractionHand.class)
+                        .getDeclaringClass()
+                    != net.minecraft.world.item.Item.class;
+          } catch (NoSuchMethodException ex) {
+            throw new IllegalStateException("Cannot classify native item use", ex);
+          }
+        });
+  }
+
+  @Override
+  public boolean usableOnBlock(org.bukkit.inventory.ItemStack stack) {
+    if (usableItem(stack)) return true;
+    if (Items.empty(stack)) return false;
+    var item = org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(stack).getItem();
+    return USE_BLOCK_ITEMS.computeIfAbsent(
+        item.getClass(),
+        type -> {
+          try {
+            return type.getMethod("useOn", net.minecraft.world.item.context.UseOnContext.class)
+                    .getDeclaringClass()
+                != net.minecraft.world.item.Item.class;
+          } catch (NoSuchMethodException ex) {
+            throw new IllegalStateException("Cannot classify native block item use", ex);
+          }
+        });
+  }
+
   @Override
   public boolean gameTicking() {
     return ((org.bukkit.craftbukkit.CraftServer) plugin.getServer())
@@ -484,7 +541,10 @@ final class NativePaper implements NativeBridge {
           && p.hasPermission("mythicitems.use")
           && plugin.settings.passive(held.type)) holders.add(p.getUniqueId());
       var bound = plugin.protection.bound(p);
-      if (bound != null && bound.type.undead() && plugin.settings.passive(bound.type)) {
+      if (bound != null
+          && bound.type.undead()
+          && plugin.protection.eligible(p, bound)
+          && plugin.settings.passive(bound.type)) {
         Location l = p.getLocation();
         snapshot.put(
             p.getEntityId(),
@@ -1135,7 +1195,9 @@ final class NativePaper implements NativeBridge {
           ((org.bukkit.craftbukkit.scoreboard.CraftScoreboard) viewer.getScoreboard()).getHandle();
       for (Player subject : plugin.getServer().getOnlinePlayers()) {
         var heart = plugin.protection.bound(subject);
-        if (heart == null || !plugin.settings.passive(heart.type)) continue;
+        if (heart == null
+            || !plugin.protection.eligible(subject, heart)
+            || !plugin.settings.passive(heart.type)) continue;
         var source = scoreboard.getPlayersTeam(subject.getName());
         var team =
             new PlayerTeam(

@@ -261,6 +261,7 @@ class HeartRevivalTest {
     heart.healthRecoveryTicks = elapsed;
     plugin.store.save();
     plugin.store = new StateStore(plugin.getDataFolder().toPath());
+    plugin.items = new Items(plugin.store, plugin.settings);
     var loaded = plugin.protection.bound(player);
     assertEquals(elapsed, loaded.healthRecoveryTicks);
     plugin.hearts.tick();

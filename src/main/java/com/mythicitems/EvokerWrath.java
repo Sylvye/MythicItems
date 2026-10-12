@@ -47,7 +47,7 @@ final class EvokerWrath {
         && player.isOnline()
         && !player.isDead()
         && player.getWorld().getUID().equals(cast.world)
-        && plugin.settings.active(MythicType.TOTEM);
+        && plugin.abilities.active(player, MythicType.TOTEM);
   }
 
   void tick() {

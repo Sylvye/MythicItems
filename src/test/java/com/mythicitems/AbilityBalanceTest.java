@@ -150,7 +150,9 @@ class AbilityBalanceTest {
 
   @Test
   void skullTwinkleRequiresSuccessfulMarkedChargedExplosion() {
+    f.plugin.protection.bind(f.player, f.grant(MythicType.BLAZING));
     var skull = f.player.getWorld().spawn(f.player.getLocation(), WitherSkull.class);
+    skull.setShooter(f.player);
     var marker = new NamespacedKey("mythicitems", "skull");
     var block = f.player.getLocation().getBlock();
     for (int mode = 0; mode < 5; mode++) {

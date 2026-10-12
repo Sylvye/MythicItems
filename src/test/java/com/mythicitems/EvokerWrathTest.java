@@ -126,7 +126,7 @@ class EvokerWrathTest {
   void activeEffectSurvivesItemSwitchAndStopsWhenDisabled() throws Exception {
     f.grant(MythicType.TOTEM);
     f.plugin.abilities.wrath.start(f.player);
-    f.player.getInventory().clear();
+    f.player.getInventory().setHeldItemSlot(1);
     f.plugin.abilities.wrath.tick();
     assertEquals(1, ((Map<?, ?>) field(f.plugin.abilities.wrath, "casts")).size());
     f.plugin.settings.set(

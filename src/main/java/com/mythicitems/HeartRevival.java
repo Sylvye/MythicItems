@@ -22,7 +22,10 @@ final class HeartRevival implements Listener {
 
   private StateStore.Artifact active(Player player) {
     var heart = plugin.protection.bound(player);
-    return heart != null && heart.type.undead() && plugin.settings.passive(heart.type)
+    return heart != null
+            && heart.type.undead()
+            && plugin.protection.eligible(player, heart)
+            && plugin.settings.passive(heart.type)
         ? heart
         : null;
   }

@@ -84,16 +84,18 @@ class GrantTest {
   }
 
   @Test
-  void recipientWithBoundOrStoredCustodyCannotReceiveAnother() {
+  void recipientWithBoundOrStoredCustodyCanReceiveAnotherOrdinaryMythic() {
     var bound = fixture.grant(MythicType.BLAZING);
     plugin.protection.bind(fixture.player, bound);
     give(MythicType.TOTEM);
-    assertEquals(1, plugin.store.artifacts.size());
+    assertEquals(2, plugin.store.artifacts.size());
+    assertSame(bound, plugin.protection.inventory(fixture.player));
     plugin.protection.recover(MythicType.BLAZING);
+    plugin.protection.recover(MythicType.TOTEM);
     var missing = plugin.store.create(MythicType.SCULK);
     missing.holder = fixture.player.getUniqueId();
     give(MythicType.TOTEM);
-    assertEquals(1, plugin.store.artifacts.size());
+    assertEquals(2, plugin.store.artifacts.size());
   }
 
   @Test

@@ -281,13 +281,14 @@ class GameplayTest {
   }
 
   @Test
-  void childCurseDropsExistingMythic() {
+  void childCurseKeepsExistingMythic() {
     var old = grant(MythicType.TOTEM);
     plugin.protection.curse(player);
     assertEquals(MythicType.WITHERED, plugin.protection.bound(player).type);
-    assertNull(old.holder);
+    assertEquals(player.getUniqueId(), old.holder);
     plugin.protection.tick();
     assertEquals(MythicType.WITHERED, Items.type(player.getInventory().getItemInOffHand()));
+    assertSame(old, plugin.protection.inventory(player));
   }
 
   @Test
@@ -548,24 +549,24 @@ class GameplayTest {
   }
 
   @Test
-  void additionalMythicCraftConsumesNothing() {
+  void additionalMythicCraftSucceeds() {
     grant(MythicType.SCULK);
     var event = craftEvent(true);
     craftListener().onOwnedCraft(event);
-    assertEquals(1, plugin.store.artifacts.size());
-    assertFalse(plugin.store.crafted.contains(MythicType.TOTEM));
-    for (var s : event.getInventory().getMatrix()) assertEquals(4, s.getAmount());
+    assertEquals(2, plugin.store.artifacts.size());
+    assertTrue(plugin.store.crafted.contains(MythicType.TOTEM));
+    for (var s : event.getInventory().getMatrix()) assertEquals(3, s.getAmount());
   }
 
   @Test
-  void clearedMythicStillPreventsAnotherCraftBeforeReconciliation() {
+  void clearedMythicDoesNotPreventAnotherCraftBeforeReconciliation() {
     grant(MythicType.SCULK);
     player.getInventory().clear();
     var event = craftEvent(true);
     craftListener().onOwnedCraft(event);
-    assertEquals(1, plugin.store.artifacts.size());
-    assertFalse(plugin.store.crafted.contains(MythicType.TOTEM));
-    for (var s : event.getInventory().getMatrix()) assertEquals(4, s.getAmount());
+    assertEquals(2, plugin.store.artifacts.size());
+    assertTrue(plugin.store.crafted.contains(MythicType.TOTEM));
+    for (var s : event.getInventory().getMatrix()) assertEquals(3, s.getAmount());
   }
 
   @Test

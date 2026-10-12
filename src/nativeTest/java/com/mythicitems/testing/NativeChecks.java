@@ -162,6 +162,11 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS angels");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("custodypatch")) {
+                  custodyPatchChecks();
+                  sender.sendMessage("NATIVE PASS custodypatch");
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("blazingtargets")) {
                   blazingTargetChecks();
                   sender.sendMessage("NATIVE PASS blazingtargets");
@@ -1446,6 +1451,230 @@ public final class NativeChecks extends JavaPlugin {
       org.bukkit.event.HandlerList.unregisterAll(cancel);
       purge(MythicType.BLAZING);
       purge(MythicType.SERAPH);
+      clearFakes();
+    }
+  }
+
+  private void custodyPatchChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    for (int x = -2; x <= 2; x++)
+      for (int z = -2; z <= 2; z++) {
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y < 130; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    for (var type : MythicType.values()) if (!type.child()) purge(type);
+    Object protection = field(mythics, "protection"),
+        abilities = field(mythics, "abilities"),
+        angels = field(mythics, "angels"),
+        bridge = field(mythics, "nativeBridge");
+    try {
+      var handle = fake("CustodyPatch", world, .5, 99, .5);
+      var followerHandle = fake("CustodyFollower", world, 3.5, 99, .5);
+      call(handle.connection, "markClientLoaded", new Class[] {});
+      call(followerHandle.connection, "markClientLoaded", new Class[] {});
+      Player owner = handle.getBukkitEntity(), follower = followerHandle.getBukkitEntity();
+      var first = mythics.states().create(MythicType.GUARDIAN);
+      call(
+          protection, "claim", new Class[] {Player.class, StateStore.Artifact.class}, owner, first);
+      owner.getInventory().setItem(12, stack(first));
+      var second = mythics.states().create(MythicType.SCULK);
+      call(
+          protection,
+          "claim",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          owner,
+          second);
+      owner.getInventory().setItem(0, stack(second));
+      second.xp = 2000;
+      call(protection, "tick", new Class[] {});
+      require(
+          call(protection, "inventory", new Class[] {Player.class}, owner) == first,
+          "inventory slot order replaced acquisition priority");
+      require(
+          Arrays.stream(owner.getInventory().getContents()).filter(i -> Items.id(i) != null).count()
+              == 2,
+          "additional mythic ejected");
+      var use =
+          new org.bukkit.event.player.PlayerInteractEvent(
+              owner,
+              org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
+              owner.getInventory().getItemInMainHand(),
+              null,
+              org.bukkit.block.BlockFace.SELF,
+              EquipmentSlot.HAND);
+      call(abilities, "use", new Class[] {use.getClass()}, use);
+      require(((Map<?, ?>) field(abilities, "charges")).isEmpty(), "dormant Sculk started charge");
+      var xp = new org.bukkit.event.player.PlayerExpChangeEvent(owner, 25);
+      call(abilities, "xp", new Class[] {xp.getClass()}, xp);
+      require(xp.getAmount() == 25 && second.xp == 2000, "dormant Sculk banked XP");
+      mythics.states().save();
+      var saved = new StateStore(mythics.getDataFolder().toPath());
+      require(
+          saved.artifacts.get(first.id).acquisitionOrder
+              < saved.artifacts.get(second.id).acquisitionOrder,
+          "acquisition priority not persisted");
+      owner.getInventory().setItem(0, stack(first));
+      owner.getInventory().setItem(12, stack(second));
+      var parent = mythics.states().create(MythicType.SERAPH);
+      call(
+          protection,
+          "curse",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          owner,
+          parent);
+      call(protection, "tick", new Class[] {});
+      require(
+          call(protection, "held", new Class[] {Player.class}, owner) == first,
+          "Legendary child suppressed the main-hand mythic");
+      require(
+          Items.type(owner.getInventory().getItemInOffHand()) == MythicType.NEPHILIM,
+          "Legendary child not bound");
+      call(protection, "cure", new Class[] {Player.class}, owner);
+      call(
+          protection, "bind", new Class[] {Player.class, StateStore.Artifact.class}, owner, parent);
+      call(
+          protection,
+          "curse",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          follower,
+          parent);
+      var onlineChild =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, follower);
+      var offlineChild = mythics.states().create(MythicType.WITHERED);
+      offlineChild.parent = parent.id;
+      offlineChild.holder = UUID.randomUUID();
+      mythics.states().bindings.put(offlineChild.holder, offlineChild.id);
+      call(protection, "cure", new Class[] {Player.class}, owner);
+      require(
+          !mythics.states().artifacts.containsKey(onlineChild.id)
+              && !mythics.states().artifacts.containsKey(offlineChild.id)
+              && !mythics.states().bindings.containsKey(offlineChild.holder),
+          "parent cure retained linked children");
+      require(
+          call(
+                  protection,
+                  "mayAcquire",
+                  new Class[] {Player.class, MythicType.class},
+                  follower,
+                  MythicType.SERAPH)
+              .equals(true),
+          "freed child cannot acquire primary heart");
+      for (var type : List.of(MythicType.GUARDIAN, MythicType.SCULK, MythicType.SERAPH))
+        purge(type);
+      owner.getInventory().clear();
+      grant(owner, MythicType.SERAPH);
+      var heart =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, owner);
+      for (var material :
+          List.of(
+              Material.ENDER_PEARL,
+              Material.WIND_CHARGE,
+              Material.BOW,
+              Material.CROSSBOW,
+              Material.SHIELD,
+              Material.COOKED_BEEF,
+              Material.POTION,
+              Material.FISHING_ROD,
+              Material.GOAT_HORN,
+              Material.FLINT_AND_STEEL,
+              Material.STONE)) {
+        owner.getInventory().setItemInMainHand(new ItemStack(material));
+        require(
+            call(bridge, "usableOnBlock", new Class[] {ItemStack.class}, new ItemStack(material))
+                .equals(true),
+            "native use classification missed " + material);
+        var offhand =
+            new org.bukkit.event.player.PlayerInteractEvent(
+                owner,
+                org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
+                owner.getInventory().getItemInOffHand(),
+                null,
+                org.bukkit.block.BlockFace.SELF,
+                EquipmentSlot.OFF_HAND);
+        call(abilities, "use", new Class[] {offhand.getClass()}, offhand);
+        require(
+            ((Map<?, ?>) field(abilities, "charges")).isEmpty(),
+            "offhand charged behind " + material);
+      }
+      owner.getInventory().setItemInMainHand(new ItemStack(Material.DIAMOND_SWORD));
+      begin(owner, false);
+      require(
+          ((Map<?, ?>) field(abilities, "charges")).containsKey(owner.getUniqueId()),
+          "sword suppressed offhand charge");
+      call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
+      owner.clearActiveItem();
+      packets(handle);
+      var crafts =
+          (com.bountysmp.configurablecrafts.ConfigurableCraftsPlugin)
+              getServer().getPluginManager().getPlugin("ConfigurableCrafts");
+      crafts.registry().owner("mythic_seraph").completed(owner, stack(heart));
+      require(
+          packets(handle).stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                          && sound
+                              .getSound()
+                              .value()
+                              .location()
+                              .toString()
+                              .equals("minecraft:ui.toast.challenge_complete")
+                          && sound.getPitch() == 1.5f),
+          "Seraph craft sound/pitch");
+      handle.setOnGround(false);
+      owner.setFallDistance(18);
+      require(
+          call(
+                  angels,
+                  "dash",
+                  new Class[] {Player.class, StateStore.Artifact.class, double.class},
+                  owner,
+                  heart,
+                  20d)
+              .equals(true),
+          "flight refused");
+      require(owner.getFallDistance() == 0, "flight did not reset fall distance");
+      mythics.states().gameTick += 15;
+      call(angels, "tick", new Class[] {});
+      double health = owner.getHealth();
+      handle.hurtServer(
+          (net.minecraft.server.level.ServerLevel) handle.level(),
+          handle.damageSources().fall(),
+          7);
+      require(owner.getHealth() == health, "flight landing hurt player after dash tracking");
+      owner.setNoDamageTicks(0);
+      handle.hurtServer(
+          (net.minecraft.server.level.ServerLevel) handle.level(),
+          handle.damageSources().fall(),
+          7);
+      require(owner.getHealth() < health, "flight protected a subsequent fall");
+      packets(handle);
+      ((Set<UUID>) field(abilities, "cureHits")).add(owner.getUniqueId());
+      owner.setHealth(0);
+      var sounds =
+          packets(handle).stream()
+              .filter(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSoundPacket sound
+                          && sound
+                              .getSound()
+                              .value()
+                              .location()
+                              .toString()
+                              .equals("minecraft:item.trident.thunder")
+                          && sound.getPitch() == 0)
+              .count();
+      require(sounds == 1, "actual curing death thunder must play once at pitch zero: " + sounds);
+      require(
+          call(protection, "bound", new Class[] {Player.class}, owner) == null,
+          "terminal fixture death did not cure heart");
+    } finally {
+      for (var type : MythicType.values()) if (!type.child()) purge(type);
       clearFakes();
     }
   }

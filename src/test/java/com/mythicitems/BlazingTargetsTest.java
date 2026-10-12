@@ -21,6 +21,7 @@ class BlazingTargetsTest {
     f = new GameplayTest();
     f.setup();
     plugin = f.plugin;
+    plugin.protection.bind(f.player, f.grant(MythicType.BLAZING));
     f.player.teleport(new Location(f.player.getWorld(), 0, 64, 0));
     legion = f.player.getWorld().spawn(f.player.getLocation(), Skeleton.class);
     legion

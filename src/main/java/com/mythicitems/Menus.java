@@ -98,11 +98,15 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       return true;
     }
     if (args.length > 0 && args[0].equalsIgnoreCase("status")) {
-      var a = plugin.protection.carried(p);
-      p.sendMessage(
-          a == null
-              ? Items.text("You carry no mythic.", NamedTextColor.GRAY)
-              : Items.name(a.type).append(Items.text(" · " + a.id, NamedTextColor.GRAY)));
+      var all = plugin.protection.carriedAll(p);
+      if (all.isEmpty()) p.sendMessage(Items.text("You carry no mythic.", NamedTextColor.GRAY));
+      for (var a : all) {
+        String state =
+            a.type.child() ? "Legendary" : plugin.protection.eligible(p, a) ? "Enabled" : "Dormant";
+        p.sendMessage(
+            Items.name(a.type)
+                .append(Items.text(" · " + state + " · " + a.id, NamedTextColor.GRAY)));
+      }
       return true;
     }
     boolean admin = args.length > 0 && args[0].equalsIgnoreCase("settings");
@@ -151,8 +155,8 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       sender.sendMessage("This mythic is disabled.");
       return;
     }
-    if (plugin.protection.hasMythic(target)) {
-      sender.sendMessage("The recipient already owns a mythic.");
+    if (!plugin.protection.mayAcquire(target, type)) {
+      sender.sendMessage("The recipient is already bound to a heart.");
       return;
     }
     if (plugin.store.crafted.contains(type)
@@ -205,7 +209,7 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
       }
       consumed = true;
       plugin.store.crafted.add(type);
-      artifact.holder = target.getUniqueId();
+      plugin.protection.claim(target, artifact);
       plugin.store.save();
       if (type.heart()) plugin.protection.bind(target, artifact);
       else target.getInventory().setItem(slot, item);

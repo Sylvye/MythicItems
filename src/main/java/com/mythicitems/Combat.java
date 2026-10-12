@@ -36,7 +36,11 @@ final class Combat {
     Player player =
         owner == null ? entity instanceof Player p ? p : null : plugin.getServer().getPlayer(owner);
     var heart = player == null ? null : plugin.protection.bound(player);
-    return heart != null && plugin.settings.on(heart.type, "enabled") ? heart.type : null;
+    return heart != null
+            && plugin.protection.eligible(player, heart)
+            && plugin.settings.on(heart.type, "enabled")
+        ? heart.type
+        : null;
   }
 
   boolean allies(LivingEntity owner, LivingEntity target) {

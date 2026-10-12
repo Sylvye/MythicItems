@@ -18,6 +18,7 @@ public final class StateStore {
     public int holyRecoveryTicks;
     public final Map<String, Long> nights = new HashMap<>();
     public UUID holder;
+    public long acquisitionOrder;
     public UUID parent;
     public long rechargeDay = Long.MIN_VALUE;
     public String world;
@@ -57,6 +58,7 @@ public final class StateStore {
   public final Set<MythicType> pendingAllowanceResets = EnumSet.noneOf(MythicType.class);
   public volatile long gameTick;
   private long entitySequence;
+  private long acquisitionSequence;
   private final long migrationMillis, migrationTick;
   public String clockWorld;
   public long clockDay = Long.MIN_VALUE;
@@ -74,6 +76,7 @@ public final class StateStore {
     }
     gameTick = yaml.getLong("game-tick", 0);
     entitySequence = yaml.getLong("entity-sequence", 0);
+    acquisitionSequence = yaml.getLong("acquisition-sequence", 0);
     boolean legacyTimers = yaml.getInt("schema-version", 0) < 4;
     migrationMillis =
         !legacyTimers && yaml.contains("timer-migration-millis")
@@ -110,6 +113,8 @@ public final class StateStore {
                 : s.getLong("recharge", gameTick);
         a.night = s.getLong("night", Long.MIN_VALUE);
         a.revision = s.getLong("revision");
+        a.acquisitionOrder = s.getLong("acquisition-order", 0);
+        acquisitionSequence = Math.max(acquisitionSequence, a.acquisitionOrder);
         a.healthDeficit = Math.max(0, s.getDouble("health-deficit"));
         a.healthRecoveryTicks = Math.max(0, s.getInt("health-recovery-ticks"));
         a.rechargeDay = s.getLong("recharge-day", Long.MIN_VALUE);
@@ -163,6 +168,7 @@ public final class StateStore {
     y.set("schema-version", 4);
     y.set("game-tick", gameTick);
     y.set("entity-sequence", entitySequence);
+    y.set("acquisition-sequence", acquisitionSequence);
     y.set("timer-migration-millis", migrationMillis);
     y.set("timer-migration-tick", migrationTick);
     y.set("clock-world", clockWorld);
@@ -178,6 +184,7 @@ public final class StateStore {
       y.set(p + "recharge", a.recharge);
       y.set(p + "night", a.night);
       y.set(p + "revision", a.revision);
+      y.set(p + "acquisition-order", a.acquisitionOrder);
       y.set(p + "health-deficit", a.healthDeficit);
       y.set(p + "health-recovery-ticks", a.healthRecoveryTicks);
       y.set(p + "holy-power", a.holyPower);
@@ -208,6 +215,10 @@ public final class StateStore {
 
   long nextEntitySequence() {
     return ++entitySequence;
+  }
+
+  long nextAcquisitionSequence() {
+    return ++acquisitionSequence;
   }
 
   public long infected(UUID parent) {

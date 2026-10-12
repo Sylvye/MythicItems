@@ -143,6 +143,13 @@ final class Summons {
         continue;
       }
       Player player = plugin.getServer().getPlayer(owner(mob));
+      if (player != null
+          && !plugin.abilities.active(
+              player, mob instanceof Creaking ? MythicType.DIAL : MythicType.BLAZING)) {
+        mob.remove();
+        iterator.remove();
+        continue;
+      }
       if (player == null || player.isDead() || player.getWorld() != mob.getWorld()) {
         plugin.nativeBridge.summonTarget(mob, null);
         continue;
@@ -288,8 +295,10 @@ final class Summons {
   }
 
   boolean canAttack(Mob mob, Player owner, LivingEntity target) {
-    return (mob instanceof Creaking
-        ? plugin.abilities.eligible(owner, target)
-        : plugin.abilities.eligibleWild(owner, target));
+    return plugin.abilities.active(
+            owner, mob instanceof Creaking ? MythicType.DIAL : MythicType.BLAZING)
+        && (mob instanceof Creaking
+            ? plugin.abilities.eligible(owner, target)
+            : plugin.abilities.eligibleWild(owner, target));
   }
 }

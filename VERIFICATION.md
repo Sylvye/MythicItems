@@ -1,6 +1,14 @@
-# Verification record — MythicItems 1.3.7
+# Verification record — MythicItems 1.4.10
 
-Checked on 2026-10-06 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
+Latest verification: 2026-10-11 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
+
+## Mythic custody and gameplay patches — 2026-10-11
+
+Clean three-project build passed: 483 MythicItems, 128 ConfigurableCrafts, and 38 ItemLock tests (649 total; zero failures, errors, or skips). The 33 new custody-patch scenarios cover multiple carried identities without ejection, acquisition order across inventory changes/cursor/restart and simultaneous pickups, promotion/reacquisition, ordinary crafting/grants, dormant resources/passives/revival, Legendary coexistence, second-heart acquisition rejection, parent-cure cleanup including offline/opposing children and stale login copies, main-hand use priority and charge continuation, rage cleanup with foreign potion preservation, first-landing immunity and lifecycle cleanup, and Seraph craft/curing-death sound pitches.
+
+`nativechecks custodypatch`, `nativechecks angels`, and `nativechecks hearts` passed on the isolated Paper server. Native item-use classification covered pearls, wind charges, bows, crossbows, shields, food, potions, fishing rods, horns, flint and steel, and blocks; a sword still allowed offhand charging. Real fall damage was cancelled after dash tracking ended, while the next fall dealt damage. Craft sound packets carried challenge-complete at pitch 1.5; an actual curing death emitted exactly one trident-thunder packet at pitch 0. Existing angel combat, health, sharing, Judgment, revival, curse exhaustion, respawn, and cleanup checks passed. Server shutdown completed normally. Log: `test-server/custody-patch-native-check.log`.
+
+Release version is 1.4.10. Existing identities, resources, cooldowns, and craft allowances remain intact; additive acquisition-order fields initialize old custody without a timer migration. Sculk abilities and editable resource-pack assets are unchanged. Sound verification uses native packets; no graphical-client or listening inspection was performed.
 
 ## Gameplay timers use server ticks — 2026-10-07
 

@@ -45,6 +45,18 @@ final class AngelHearts implements Listener {
   private final Map<EntityDamageByEntityEvent, StateStore.Artifact> criticals =
       new IdentityHashMap<>();
   private final Map<UUID, Flight> flights = new HashMap<>();
+  private final Map<UUID, LandingProtection> safeLandings = new HashMap<>();
+
+  private static final class LandingProtection {
+    final long start;
+    boolean airborne;
+
+    LandingProtection(long start, boolean airborne) {
+      this.start = start;
+      this.airborne = airborne;
+    }
+  }
+
   private final List<Flame> flames = new ArrayList<>();
   private final List<Judgment> judgments = new ArrayList<>();
   private final List<Pool> pools = new ArrayList<>();
@@ -134,7 +146,12 @@ final class AngelHearts implements Listener {
 
   private StateStore.Artifact angel(Player p) {
     var a = plugin.protection.bound(p);
-    return a != null && a.type.angel() && plugin.settings.passive(a.type) ? a : null;
+    return a != null
+            && a.type.angel()
+            && plugin.protection.eligible(p, a)
+            && plugin.settings.passive(a.type)
+        ? a
+        : null;
   }
 
   private boolean active(Player p, StateStore.Artifact a) {
@@ -145,6 +162,7 @@ final class AngelHearts implements Listener {
         && a.type == MythicType.SERAPH
         && p.getUniqueId().equals(a.holder)
         && plugin.protection.bound(p) == a
+        && plugin.protection.eligible(p, a)
         && plugin.settings.active(a.type)
         && p.hasPermission("mythicitems.use");
   }
@@ -172,6 +190,7 @@ final class AngelHearts implements Listener {
   }
 
   void tick() {
+    tickLandings();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
       loadAbsorption(p);
       var a = angel(p);
@@ -505,9 +524,49 @@ final class AngelHearts implements Listener {
             .getDirection()
             .normalize()
             .multiply(v("speed-min") + (v("speed-max") - v("speed-min")) * fraction));
+    p.setFallDistance(0);
+    safeLandings.put(p.getUniqueId(), new LandingProtection(now(), !p.isOnGround()));
     burst(p.getLocation().add(0, 1, 0), 24);
     p.getWorld().playSound(p.getLocation(), "minecraft:entity.firework_rocket.blast", 1, 2);
     return true;
+  }
+
+  private void tickLandings() {
+    safeLandings
+        .entrySet()
+        .removeIf(
+            entry -> {
+              Player p = plugin.getServer().getPlayer(entry.getKey());
+              if (p == null || !p.isOnline() || p.isDead()) return true;
+              var landing = entry.getValue();
+              if (!p.isOnGround()) landing.airborne = true;
+              // Give the launch a tick to leave the floor; a blocked launch cannot grant lasting
+              // immunity.
+              return p.isOnGround() && (landing.airborne || now() - landing.start >= 20);
+            });
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void flightLanding(EntityDamageEvent event) {
+    if (event.getEntity() instanceof Player p
+        && event.getCause() == EntityDamageEvent.DamageCause.FALL
+        && safeLandings.remove(p.getUniqueId()) != null) {
+      event.setCancelled(true);
+      p.setFallDistance(0);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.LOWEST)
+  public void deathSound(PlayerDeathEvent event) {
+    Player p = event.getEntity();
+    safeLandings.remove(p.getUniqueId());
+    var heart = plugin.protection.bound(p);
+    if (heart != null
+        && heart.type == MythicType.SERAPH
+        && plugin.settings.on(heart.type, "enabled")) {
+      plugin.nativeBridge.heartDeath(p);
+      p.getWorld().playSound(p.getLocation(), "minecraft:item.trident.thunder", 1, 0);
+    }
   }
 
   void chargeFeedback(Player p, boolean sword, boolean particles) {
@@ -1219,6 +1278,7 @@ final class AngelHearts implements Listener {
   }
 
   void depart(Player p) {
+    safeLandings.remove(p.getUniqueId());
     sneakInput.remove(p.getUniqueId());
     sneakReleased.remove(p.getUniqueId());
     // Infinite absorption is an earned, saved buff and must survive logout/restart.
@@ -1247,6 +1307,7 @@ final class AngelHearts implements Listener {
   }
 
   void purge() {
+    safeLandings.clear();
     sneakInput.clear();
     sneakReleased.clear();
     flights.clear();
@@ -1269,6 +1330,7 @@ final class AngelHearts implements Listener {
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void teleport(PlayerTeleportEvent event) {
+    safeLandings.remove(event.getPlayer().getUniqueId());
     stopActions(event.getPlayer().getUniqueId());
   }
 

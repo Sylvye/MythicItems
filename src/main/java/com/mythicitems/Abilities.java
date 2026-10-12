@@ -80,7 +80,14 @@ public final class Abilities implements Listener {
     }
   }
 
-  private record Rage(long healUntil, long end, double perTick, double oldAbsorption) {}
+  private record Rage(
+      long healUntil,
+      long end,
+      double perTick,
+      double oldAbsorption,
+      long started,
+      Map<PotionEffectType, PotionEffect> previous,
+      Map<PotionEffectType, PotionEffect> applied) {}
 
   Abilities(MythicItemsPlugin p) {
     plugin = p;
@@ -105,16 +112,28 @@ public final class Abilities implements Listener {
   }
 
   private boolean passive(Player p, MythicType t) {
-    var a = plugin.protection.inventory(p);
+    var a = t.heart() ? plugin.protection.bound(p) : plugin.protection.inventory(p);
     return a != null
         && a.type == t
+        && plugin.protection.eligible(p, a)
         && settings.passive(t)
         && (t.heart() || p.hasPermission("mythicitems.use"));
   }
 
   private boolean undead(Player p) {
     var a = plugin.protection.bound(p);
-    return a != null && a.type.undead() && settings.passive(a.type);
+    return a != null
+        && a.type.undead()
+        && plugin.protection.eligible(p, a)
+        && settings.passive(a.type);
+  }
+
+  boolean active(Player p, MythicType type) {
+    var a = p == null ? null : plugin.protection.inventory(p);
+    return a != null
+        && a.type == type
+        && settings.active(type)
+        && p.hasPermission("mythicitems.use");
   }
 
   boolean eligible(Player owner, LivingEntity target) {
@@ -161,6 +180,11 @@ public final class Abilities implements Listener {
     var a = plugin.items.state(e.getItem());
     // Passive hearts must never suppress the player's ordinary interaction.
     if (a == null || a.type.child()) return;
+    if (!plugin.protection.eligible(p, a)) {
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
+    if (e.getHand() == EquipmentSlot.OFF_HAND && plugin.protection.offhandBlocked(p)) return;
     if (!settings.active(a.type) || !p.hasPermission("mythicitems.use")) return;
     e.setUseInteractedBlock(Event.Result.DENY);
     Charge existing = charges.get(p.getUniqueId());
@@ -313,9 +337,11 @@ public final class Abilities implements Listener {
 
   private boolean validCharge(Player p, Charge c) {
     var artifact = plugin.store.artifacts.get(c.id);
+    var first = plugin.protection.first(p);
     return p.isOnline()
         && !p.isDead()
         && artifact != null
+        && (first == null || first == artifact)
         && (c.type == MythicType.REND || p.getUniqueId().equals(artifact.holder))
         && settings.active(c.type)
         && p.hasPermission("mythicitems.use");
@@ -853,6 +879,10 @@ public final class Abilities implements Listener {
       if (tick % 10 == 0) passives(p);
 
       Rage rage = rages.get(p.getUniqueId());
+      if (rage != null && !passive(p, MythicType.TOTEM)) {
+        clearRage(p);
+        rage = null;
+      }
       if (rage != null) {
         if (tick < rage.healUntil) {
           swapped.add(p.getUniqueId());
@@ -1310,6 +1340,15 @@ public final class Abilities implements Listener {
     Entity origin = damageOrigin(e.getDamager());
     UUID owner = Summons.owner(origin);
     if (owner != null
+        && !active(
+            source,
+            origin instanceof Creaking
+                ? MythicType.DIAL
+                : origin instanceof EvokerFangs ? MythicType.TOTEM : MythicType.BLAZING)) {
+      e.setCancelled(true);
+      return;
+    }
+    if (owner != null
         && e.getEntity() instanceof LivingEntity target
         && (source == null
             || !(origin instanceof Mob m
@@ -1320,6 +1359,10 @@ public final class Abilities implements Listener {
     }
     if (e.getDamager() instanceof WitherSkull skull
         && skull.getPersistentDataContainer().has(SKULL)) {
+      if (!active(source, MythicType.BLAZING)) {
+        e.setCancelled(true);
+        return;
+      }
       if (e.getEntity() instanceof LivingEntity living
           && source != null
           && !eligibleWild(source, living)) {
@@ -1482,7 +1525,10 @@ public final class Abilities implements Listener {
   public void resurrect(EntityResurrectEvent e) {
     if (!(e.getEntity() instanceof Player p)) return;
     var bound = plugin.protection.bound(p);
-    if (bound != null && bound.type.angel() && settings.passive(bound.type)) {
+    if (bound != null
+        && bound.type.angel()
+        && plugin.protection.eligible(p, bound)
+        && settings.passive(bound.type)) {
       e.setCancelled(true);
       return;
     }
@@ -1508,11 +1554,15 @@ public final class Abilities implements Listener {
             () -> {
               if (p.isDead() || !p.isOnline()) return;
               for (var stack : p.getInventory().getContents()) plugin.items.refresh(stack);
-              if (!settings.active(a.type)) return;
+              if (!settings.active(a.type) || !plugin.protection.eligible(p, a)) return;
               double old = previousAbsorption;
               p.removePotionEffect(PotionEffectType.ABSORPTION);
               if (previousAbsorptionEffect != null) p.addPotionEffect(previousAbsorptionEffect);
               p.setAbsorptionAmount(previousAbsorption);
+              clearRage(p);
+              Map<PotionEffectType, PotionEffect> previous = new HashMap<>();
+              for (var type : List.of(PotionEffectType.STRENGTH, PotionEffectType.SPEED))
+                previous.put(type, p.getPotionEffect(type));
               rageHearts(p, v(a.type, "rage"));
               effect(
                   p,
@@ -1521,13 +1571,22 @@ public final class Abilities implements Listener {
                   v(a.type, "rage"));
               effect(
                   p, PotionEffectType.SPEED, settings.integer(a.type, "speed"), v(a.type, "rage"));
+              Map<PotionEffectType, PotionEffect> applied = new HashMap<>();
+              previous.forEach(
+                  (type, before) -> {
+                    var after = p.getPotionEffect(type);
+                    if (after != null && !after.equals(before)) applied.put(type, after);
+                  });
               rages.put(
                   p.getUniqueId(),
                   new Rage(
                       tick + (long) (v(a.type, "healing") * 20),
                       tick + (long) (v(a.type, "rage") * 20),
                       maxHealth(p) / (v(a.type, "healing") * 20),
-                      old));
+                      old,
+                      tick,
+                      previous,
+                      applied));
               activationFeedback(p, MythicType.TOTEM, false);
               for (var stack : p.getInventory().getContents()) plugin.items.refresh(stack);
             });
@@ -1570,7 +1629,9 @@ public final class Abilities implements Listener {
     if (killer == null && owner != null && tick - last <= 200)
       killer = plugin.getServer().getPlayer(owner);
     var killerHeart = killer == null ? null : plugin.protection.bound(killer);
-    if (killerHeart != null && settings.passive(killerHeart.type)) {
+    if (killerHeart != null
+        && plugin.protection.eligible(killer, killerHeart)
+        && settings.passive(killerHeart.type)) {
       var parent =
           killerHeart.type.child() ? plugin.store.artifacts.get(killerHeart.parent) : killerHeart;
       if (parent == null || !settings.passive(parent.type) || !settings.on(parent.type, "cursing"))
@@ -1581,8 +1642,6 @@ public final class Abilities implements Listener {
         return;
       }
       if (heart != null) return;
-      var old = plugin.protection.carried(victim);
-      if (old != null) e.getDrops().removeIf(s -> old.id.equals(Items.id(s)));
       plugin.protection.curse(victim, parent);
     }
   }
@@ -1602,7 +1661,23 @@ public final class Abilities implements Listener {
   public void explode(EntityExplodeEvent e) {
     if (e.getEntity() instanceof WitherSkull skull
         && skull.getPersistentDataContainer().has(SKULL)
+        && !active(skullOwner(skull), MythicType.BLAZING)) {
+      e.setCancelled(true);
+      return;
+    }
+    if (e.getEntity() instanceof WitherSkull skull
+        && skull.getPersistentDataContainer().has(SKULL)
         && !settings.on(MythicType.BLAZING, "terrain")) e.blockList().clear();
+  }
+
+  private Player skullOwner(WitherSkull skull) {
+    if (skull.getShooter() instanceof Player shooter) return shooter;
+    String id = skull.getPersistentDataContainer().get(SKULL, PersistentDataType.STRING);
+    try {
+      return id == null ? null : plugin.getServer().getPlayer(UUID.fromString(id));
+    } catch (IllegalArgumentException ex) {
+      return null;
+    }
   }
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -1732,7 +1807,10 @@ public final class Abilities implements Listener {
   private void infectionHealth(Player p) {
     var parent = plugin.protection.bound(p);
     double hearts =
-        parent != null && parent.type == MythicType.BLAZING && settings.passive(parent.type)
+        parent != null
+                && parent.type == MythicType.BLAZING
+                && plugin.protection.eligible(p, parent)
+                && settings.passive(parent.type)
             ? Math.min(
                 v(parent.type, "infection-cap"),
                 plugin.store.infected(parent.id) * v(parent.type, "infection-hearts"))
@@ -1788,7 +1866,10 @@ public final class Abilities implements Listener {
     Map<String, Double> remaining = new LinkedHashMap<>();
     Map<String, Double> total = new HashMap<>();
     var heart = plugin.protection.bound(p);
-    if (heart != null && settings.passive(heart.type) && heart.healthDeficit > 0) {
+    if (heart != null
+        && plugin.protection.eligible(p, heart)
+        && settings.passive(heart.type)
+        && heart.healthDeficit > 0) {
       remaining.put(
           "Next maximum heart",
           Math.max(0, HeartRevival.RECOVERY_TICKS - heart.healthRecoveryTicks) / 20.0);
@@ -1932,7 +2013,34 @@ public final class Abilities implements Listener {
   }
 
   private void clearRage(Player p) {
-    if (rages.remove(p.getUniqueId()) == null) return;
+    var rage = rages.remove(p.getUniqueId());
+    if (rage == null) return;
+    rage.applied.forEach(
+        (type, granted) -> {
+          var current = p.getPotionEffect(type);
+          long elapsed = tick - rage.started;
+          if (current == null
+              || current.getAmplifier() != granted.getAmplifier()
+              || current.isAmbient() != granted.isAmbient()
+              || current.hasParticles() != granted.hasParticles()
+              || current.hasIcon() != granted.hasIcon()
+              || current.getDuration() != granted.getDuration()
+                  && Math.abs(current.getDuration() - Math.max(0, granted.getDuration() - elapsed))
+                      > 1) return;
+          p.removePotionEffect(type);
+          var before = rage.previous.get(type);
+          if (before != null && (before.isInfinite() || before.getDuration() > elapsed))
+            p.addPotionEffect(
+                new PotionEffect(
+                    type,
+                    before.isInfinite()
+                        ? PotionEffect.INFINITE_DURATION
+                        : (int) (before.getDuration() - elapsed),
+                    before.getAmplifier(),
+                    before.isAmbient(),
+                    before.hasParticles(),
+                    before.hasIcon()));
+        });
     p.removePotionEffect(PotionEffectType.HEALTH_BOOST);
     modifier(p, Attribute.MAX_HEALTH, RAGE_HEALTH, 0, AttributeModifier.Operation.ADD_NUMBER);
     if (!p.isDead() && p.getHealth() > maxHealth(p)) p.setHealth(maxHealth(p));

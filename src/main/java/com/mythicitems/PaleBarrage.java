@@ -128,6 +128,7 @@ final class PaleBarrage {
         && owner.getWorld().equals(world)
         && a != null
         && a.type == MythicType.DIAL
+        && plugin.protection.eligible(owner, a)
         && owner.getUniqueId().equals(a.holder)
         && plugin.settings.active(MythicType.DIAL)
         && owner.hasPermission("mythicitems.use")

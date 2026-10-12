@@ -106,8 +106,8 @@ public class MythicItemsPlugin extends JavaPlugin {
                         ? "This mythic is disabled."
                         : store.crafted.contains(t)
                             ? "This mythic has already been crafted."
-                            : protection.hasMythic(player)
-                                ? "You may carry only one mythic."
+                            : !protection.mayAcquire(player, t)
+                                ? "You may be bound to only one heart."
                                 : null;
                   }
 
@@ -129,7 +129,7 @@ public class MythicItemsPlugin extends JavaPlugin {
                   }
 
                   public void completed(Player player, ItemStack result) {
-                    items.state(result).holder = player.getUniqueId();
+                    protection.claim(player, items.state(result));
                     store.crafted.add(t);
                     store.save();
                     if (t.heart()) protection.bind(player, items.state(result));
@@ -147,7 +147,7 @@ public class MythicItemsPlugin extends JavaPlugin {
                               : "minecraft:ui.toast.challenge_complete",
                           SoundCategory.MASTER,
                           1,
-                          1);
+                          t == MythicType.SERAPH ? 1.5f : 1);
                     crafts.registry().refreshAvailability();
                   }
                 });

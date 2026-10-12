@@ -319,6 +319,7 @@ class AbilityFixTest {
 
   @Test
   void skullTerrainToggleRespectsCancellation() {
+    plugin.protection.bind(fixture.player, fixture.grant(MythicType.BLAZING));
     var skull = mock(WitherSkull.class);
     var data = new org.mockbukkit.mockbukkit.persistence.PersistentDataContainerMock();
     data.set(

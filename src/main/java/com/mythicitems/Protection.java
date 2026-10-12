@@ -14,6 +14,7 @@ public final class Protection implements Listener {
   private final MythicItemsPlugin plugin;
   private final Map<UUID, Item> dropped = new HashMap<>();
   private final Map<UUID, Item> pendingDrops = new HashMap<>();
+  private final Map<UUID, Long> pendingAcquisitions = new HashMap<>();
   private long ticks;
 
   Protection(MythicItemsPlugin plugin) {
@@ -28,36 +29,126 @@ public final class Protection implements Listener {
     return plugin.items.state(p.getItemOnCursor());
   }
 
-  /** Physical player inventory only; cursor and containers do not grant passives. */
-  public StateStore.Artifact inventory(Player p) {
+  /** Cursor custody retains priority, but cannot grant abilities. */
+  List<StateStore.Artifact> carriedAll(Player p) {
+    Map<UUID, StateStore.Artifact> all = new LinkedHashMap<>();
     for (var stack : p.getInventory().getContents()) {
       var a = plugin.items.state(stack);
-      if (a != null && (a.holder == null || p.getUniqueId().equals(a.holder))) return a;
+      if (a != null
+          && (a.holder == null || p.getUniqueId().equals(a.holder))
+          && !pendingDrops.containsKey(a.id)) all.put(a.id, a);
     }
-    return null;
+    var cursor = plugin.items.state(p.getItemOnCursor());
+    if (cursor != null && (cursor.holder == null || p.getUniqueId().equals(cursor.holder)))
+      all.put(cursor.id, cursor);
+    var heart = bound(p);
+    if (heart != null) all.putIfAbsent(heart.id, heart);
+    return new ArrayList<>(all.values());
+  }
+
+  private void initializeOrder(Player p) {
+    var all = carriedAll(p);
+    // Old saves could enable only one primary; a bound primary was authoritative.
+    var heart = bound(p);
+    boolean changed = false;
+    if (heart != null && !heart.type.child() && heart.acquisitionOrder == 0) {
+      heart.acquisitionOrder = plugin.store.nextAcquisitionSequence();
+      changed = true;
+    }
+    if (heart == null) {
+      var owned =
+          plugin.store.artifacts.values().stream()
+              .filter(a -> !a.type.child() && p.getUniqueId().equals(a.holder))
+              .toList();
+      if (owned.size() == 1 && owned.getFirst().acquisitionOrder == 0) {
+        owned.getFirst().acquisitionOrder = plugin.store.nextAcquisitionSequence();
+        changed = true;
+      }
+    }
+    for (var a : all)
+      if (a.acquisitionOrder == 0) {
+        Long reserved = pendingAcquisitions.get(a.id);
+        a.acquisitionOrder = reserved == null ? plugin.store.nextAcquisitionSequence() : reserved;
+        changed = true;
+      }
+    if (changed) plugin.store.save();
+  }
+
+  void claim(Player p, StateStore.Artifact a) {
+    initializeOrder(p);
+    if (a.acquisitionOrder == 0 || a.holder != null && !p.getUniqueId().equals(a.holder))
+      a.acquisitionOrder = plugin.store.nextAcquisitionSequence();
+    a.holder = p.getUniqueId();
+  }
+
+  StateStore.Artifact first(Player p) {
+    initializeOrder(p);
+    return carriedAll(p).stream()
+        .filter(a -> !a.type.child())
+        .min(Comparator.comparingLong(a -> a.acquisitionOrder))
+        .orElse(null);
+  }
+
+  boolean eligible(Player p, StateStore.Artifact a) {
+    if (p == null
+        || a == null
+        || plugin.store.artifacts.get(a.id) != a
+        || a.holder != null && !p.getUniqueId().equals(a.holder)) return false;
+    if (a.type.child()) return bound(p) == a;
+    return first(p) == a
+        && (bound(p) == a
+            || Arrays.stream(p.getInventory().getContents())
+                .anyMatch(stack -> plugin.items.state(stack) == a));
+  }
+
+  /** Prefer the enabled primary; an otherwise solitary physical Legend remains discoverable. */
+  public StateStore.Artifact inventory(Player p) {
+    var a = first(p);
+    if (a != null) return eligible(p, a) ? a : null;
+    return Arrays.stream(p.getInventory().getContents())
+        .map(plugin.items::state)
+        .filter(
+            child ->
+                child != null
+                    && child.type.child()
+                    && (child.holder == null || p.getUniqueId().equals(child.holder)))
+        .findFirst()
+        .orElse(null);
   }
 
   public StateStore.Artifact held(Player p) {
     var a = plugin.items.state(p.getInventory().getItemInMainHand());
-    if (a == null) a = plugin.items.state(p.getInventory().getItemInOffHand());
-    return a;
+    if (eligible(p, a) && !a.type.child()) return a;
+    a = plugin.items.state(p.getInventory().getItemInOffHand());
+    if (a == null || a.type.child() || offhandBlocked(p)) return null;
+    return eligible(p, a) && !a.type.child() ? a : null;
+  }
+
+  boolean offhandBlocked(Player p) {
+    var main = p.getInventory().getItemInMainHand();
+    return !Items.empty(main)
+        && Items.type(main) == null
+        && plugin.nativeBridge.usableOnBlock(main);
+  }
+
+  boolean mayAcquire(Player p, MythicType type) {
+    return !type.heart()
+        || bound(p) == null
+            && carriedAll(p).stream().noneMatch(a -> a.type.heart())
+            && plugin.store.artifacts.values().stream()
+                .noneMatch(a -> a.type.heart() && p.getUniqueId().equals(a.holder));
   }
 
   public StateStore.Artifact bound(Player p) {
     return plugin.store.artifacts.get(plugin.store.bindings.get(p.getUniqueId()));
   }
 
-  boolean hasMythic(Player p) {
-    return bound(p) != null
-        || carried(p) != null
-        || plugin.store.artifacts.values().stream().anyMatch(a -> p.getUniqueId().equals(a.holder));
-  }
-
   public void bind(Player p, StateStore.Artifact a) {
     if (a == null || !a.type.heart()) return;
+    if (bound(p) != null && bound(p) != a) return;
+    claim(p, a);
     boolean newlyBound = !a.id.equals(plugin.store.bindings.get(p.getUniqueId()));
     plugin.store.bindings.put(p.getUniqueId(), a.id);
-    a.holder = p.getUniqueId();
     plugin.store.save();
     reconcile(p);
     if (newlyBound && a.type == MythicType.BLAZING)
@@ -82,14 +173,9 @@ public final class Protection implements Listener {
     if (!plugin.settings.on(parent == null ? MythicType.BLAZING : parent.type, "enabled")) return;
     if (!plugin.settings.on(
         parent == null ? MythicType.WITHERED : parent.type.childType(), "enabled")) return;
-    StateStore.Artifact old = carried(p);
-    if (old != null) {
-      remove(p, old.id);
-      drop(p.getLocation(), old);
-    }
     var child = plugin.store.create(parent == null ? MythicType.WITHERED : parent.type.childType());
     child.parent = parent == null ? null : parent.id;
-    child.holder = p.getUniqueId();
+    claim(p, child);
     plugin.store.bindings.put(p.getUniqueId(), child.id);
     plugin.store.save();
     p.getWorld()
@@ -155,6 +241,7 @@ public final class Protection implements Listener {
   public void cure(Player p) {
     var a = bound(p);
     if (a == null) return;
+    if (!a.type.child()) freeChildren(a);
     HeartRevival.reset(a);
     plugin.store.bindings.remove(p.getUniqueId());
     remove(p, a.id);
@@ -178,6 +265,39 @@ public final class Protection implements Listener {
     plugin.abilities.refreshInfections();
   }
 
+  private void freeChildren(StateStore.Artifact parent) {
+    Map<UUID, StateStore.Artifact> children = new LinkedHashMap<>();
+    for (var a : plugin.store.artifacts.values())
+      if (a.type.child() && parent.id.equals(a.parent)) children.put(a.id, a);
+    Map<UUID, UUID> removedBindings = new HashMap<>();
+    plugin.store.bindings.forEach(
+        (player, id) -> {
+          if (children.containsKey(id)) removedBindings.put(player, id);
+        });
+    plugin.store.artifacts.keySet().removeAll(children.keySet());
+    plugin.store.bindings.keySet().removeAll(removedBindings.keySet());
+    try {
+      plugin.store.save();
+    } catch (RuntimeException ex) {
+      plugin.store.artifacts.putAll(children);
+      plugin.store.bindings.putAll(removedBindings);
+      throw ex;
+    }
+    for (Player player : plugin.getServer().getOnlinePlayers()) {
+      for (UUID id : children.keySet()) remove(player, id);
+      cleanInventory(player.getInventory());
+      cleanInventory(player.getEnderChest());
+      if (removedBindings.containsKey(player.getUniqueId())) {
+        plugin.abilities.clearUndead(player);
+        plugin.angels.clear(player);
+        player.sendMessage(Items.text("Your curse has been removed.", parent.type.color));
+      }
+    }
+    // Invalidated offline/unloaded copies are scrubbed by the normal join/load paths.
+    for (World world : plugin.getServer().getWorlds())
+      for (Entity entity : world.getEntities()) cleanEntity(entity);
+  }
+
   void remove(Player p, UUID id) {
     for (int slot = 0; slot < p.getInventory().getSize(); slot++)
       if (id.equals(Items.id(p.getInventory().getItem(slot)))) p.getInventory().setItem(slot, null);
@@ -186,6 +306,7 @@ public final class Protection implements Listener {
 
   void drop(Location location, StateStore.Artifact a) {
     a.holder = null;
+    a.acquisitionOrder = 0;
     remember(a, location);
     plugin.store.save();
     var item = location.getWorld().dropItemNaturally(location, plugin.items.make(a));
@@ -477,8 +598,8 @@ public final class Protection implements Listener {
 
   private void reconcile(Player p) {
     var bound = bound(p);
+    initializeOrder(p);
     Set<UUID> seen = new HashSet<>();
-    boolean ordinary = false;
     for (int slot = 0; slot < p.getInventory().getSize(); slot++) {
       ItemStack stack = p.getInventory().getItem(slot);
       var retired = Items.retireEdibleShard(stack);
@@ -492,19 +613,13 @@ public final class Protection implements Listener {
         p.getInventory().setItem(slot, null);
         continue;
       }
-      if (bound != null && !a.id.equals(bound.id)) {
+      if (bound != null && a.type.heart() && !a.id.equals(bound.id)) {
         p.getInventory().setItem(slot, null);
         drop(p.getLocation(), a);
         continue;
       }
-      if (ordinary) {
-        p.getInventory().setItem(slot, null);
-        drop(p.getLocation(), a);
-        continue;
-      }
-      ordinary = true;
       stack.setAmount(1);
-      a.holder = p.getUniqueId();
+      claim(p, a);
       remember(a, p.getLocation());
       if (a.type.heart() && bound == null) {
         plugin.store.bindings.put(p.getUniqueId(), a.id);
@@ -519,11 +634,11 @@ public final class Protection implements Listener {
       if (cur == null
           || seen.contains(cur.id)
           || (cur.holder != null && !cur.holder.equals(p.getUniqueId()))) p.setItemOnCursor(null);
-      else if (bound != null && !cur.id.equals(bound.id) || ordinary) {
+      else if (bound != null && cur.type.heart() && !cur.id.equals(bound.id)) {
         p.setItemOnCursor(null);
         drop(p.getLocation(), cur);
       } else {
-        cur.holder = p.getUniqueId();
+        claim(p, cur);
         if (cur.type.heart()) {
           bound = cur;
           plugin.store.bindings.put(p.getUniqueId(), cur.id);
@@ -535,7 +650,7 @@ public final class Protection implements Listener {
       UUID id = bound.id;
       ItemStack off = p.getInventory().getItemInOffHand().clone();
       if (!id.equals(Items.id(off))) {
-        if (!Items.empty(off) && Items.type(off) == null) {
+        if (!Items.empty(off)) {
           p.getInventory().setItemInOffHand(null);
           storeOrDrop(p, off);
         }
@@ -551,10 +666,8 @@ public final class Protection implements Listener {
           && !seen.contains(a.id)
           && (cur == null || !cur.id.equals(a.id))
           && (bound == null || !bound.id.equals(a.id))) {
-        if (carried(p) == null) {
-          var leftovers = p.getInventory().addItem(plugin.items.make(a));
-          if (!leftovers.isEmpty()) drop(p.getLocation(), a);
-        }
+        var leftovers = p.getInventory().addItem(plugin.items.make(a));
+        if (!leftovers.isEmpty()) drop(p.getLocation(), a);
       }
   }
 
@@ -567,7 +680,7 @@ public final class Protection implements Listener {
       return;
     }
     var a = plugin.items.state(stack);
-    if (a == null || a.holder != null || hasMythic(p)) {
+    if (a == null || a.holder != null || !mayAcquire(p, a.type)) {
       e.setCancelled(true);
       return;
     }
@@ -577,18 +690,24 @@ public final class Protection implements Listener {
   public void pickedUp(EntityPickupItemEvent e) {
     var a = plugin.items.state(e.getItem().getItemStack());
     if (a == null || !(e.getEntity() instanceof Player p)) return;
+    initializeOrder(p);
+    long order =
+        pendingAcquisitions.computeIfAbsent(
+            a.id, ignored -> plugin.store.nextAcquisitionSequence());
     plugin
         .getServer()
         .getScheduler()
         .runTask(
             plugin,
             () -> {
+              pendingAcquisitions.remove(a.id, order);
               if (e.isCancelled() || plugin.store.artifacts.get(a.id) != a || !p.isOnline()) return;
               boolean delivered =
                   Arrays.stream(p.getInventory().getContents())
                       .anyMatch(stack -> plugin.items.state(stack) == a);
               if (!delivered) return;
-              a.holder = p.getUniqueId();
+              a.acquisitionOrder = order;
+              claim(p, a);
               dropped.remove(a.id);
               plugin.store.save();
               if (a.type.heart()) bind(p, a);
@@ -618,7 +737,7 @@ public final class Protection implements Listener {
       Player p = plugin.getServer().getPlayer(a.holder);
       if (plugin.store.bindings.containsValue(a.id)
           || p == null
-          || !p.isDead() && carried(p) != null) {
+          || !p.isDead() && carriedAll(p).stream().anyMatch(owned -> owned == a)) {
         e.setCancelled(true);
         discard(e.getEntity());
         return;
@@ -678,6 +797,7 @@ public final class Protection implements Listener {
         return;
       }
     a.holder = null;
+    a.acquisitionOrder = 0;
     remember(a, item.getLocation());
     dropped.put(a.id, item);
     plugin.nativeBridge.glow(item, a.type);
@@ -716,8 +836,8 @@ public final class Protection implements Listener {
   public void drag(InventoryDragEvent e) {
     if (e.getWhoClicked() instanceof Player p
         && bound(p) != null
-        && (Items.type(e.getOldCursor()) != null || e.getInventorySlots().contains(40)))
-      e.setCancelled(true);
+        && (Items.type(e.getOldCursor()) != null && Items.type(e.getOldCursor()).heart()
+            || e.getInventorySlots().contains(40))) e.setCancelled(true);
   }
 
   @EventHandler(priority = EventPriority.HIGHEST)
@@ -765,6 +885,7 @@ public final class Protection implements Listener {
         var a = plugin.items.state(s);
         if (a != null) {
           a.holder = null;
+          a.acquisitionOrder = 0;
           remember(a, p.getLocation());
         }
       }

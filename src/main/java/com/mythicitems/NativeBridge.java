@@ -8,6 +8,70 @@ import org.bukkit.entity.Player;
 
 /** The version-specific adapter is never loaded by API-only test servers. */
 interface NativeBridge {
+  /** Read-only classification: never call vanilla use to probe an item's behavior. */
+  @SuppressWarnings("UnstableApiUsage")
+  default boolean usableItem(org.bukkit.inventory.ItemStack stack) {
+    if (Items.empty(stack)) return false;
+    var type = stack.getType();
+    return type.isEdible()
+        || stack.hasData(io.papermc.paper.datacomponent.DataComponentTypes.CONSUMABLE)
+        || stack.hasData(io.papermc.paper.datacomponent.DataComponentTypes.BLOCKS_ATTACKS)
+        || stack.hasData(io.papermc.paper.datacomponent.DataComponentTypes.KINETIC_WEAPON)
+        || stack.hasData(io.papermc.paper.datacomponent.DataComponentTypes.EQUIPPABLE)
+        || switch (type) {
+          case ENDER_PEARL,
+              WIND_CHARGE,
+              BOW,
+              CROSSBOW,
+              TRIDENT,
+              SHIELD,
+              FISHING_ROD,
+              POTION,
+              SPLASH_POTION,
+              LINGERING_POTION,
+              EXPERIENCE_BOTTLE,
+              SNOWBALL,
+              EGG,
+              ENDER_EYE,
+              FIREWORK_ROCKET,
+              GOAT_HORN,
+              SPYGLASS,
+              BRUSH,
+              WRITTEN_BOOK,
+              WRITABLE_BOOK,
+              BUCKET,
+              WATER_BUCKET,
+              LAVA_BUCKET,
+              MILK_BUCKET,
+              POWDER_SNOW_BUCKET,
+              COD_BUCKET,
+              SALMON_BUCKET,
+              TROPICAL_FISH_BUCKET,
+              PUFFERFISH_BUCKET,
+              AXOLOTL_BUCKET,
+              TADPOLE_BUCKET,
+              NAME_TAG,
+              LEAD,
+              SHEARS ->
+              true;
+          default -> false;
+        };
+  }
+
+  default boolean usableOnBlock(org.bukkit.inventory.ItemStack stack) {
+    if (Items.empty(stack)) return false;
+    String name = stack.getType().name();
+    return usableItem(stack)
+        || stack.getType().isBlock()
+        || name.endsWith("_AXE")
+        || name.endsWith("_HOE")
+        || name.endsWith("_SHOVEL")
+        || name.endsWith("_SPAWN_EGG")
+        || stack.getType() == org.bukkit.Material.FLINT_AND_STEEL
+        || stack.getType() == org.bukkit.Material.FIRE_CHARGE
+        || stack.getType() == org.bukkit.Material.BONE_MEAL;
+  }
+
   /** Bypass only the hurt cooldown; all normal damage protections still apply. */
   default void guardianDamage(Player owner, org.bukkit.entity.LivingEntity target, double damage) {
     int previous = target.getNoDamageTicks();

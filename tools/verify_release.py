@@ -14,18 +14,18 @@ assert hashlib.sha1(pack.read_bytes()).hexdigest() == (dist / 'MythicItems-Resou
 assert all(result['tests'] > 0 and result['failures'] == 0 and result['skipped'] == 0 for result in manifest['tests'].values())
 with zipfile.ZipFile(dist / 'MythicItems-release.zip') as release:
     jars = sorted(name for name in release.namelist() if name.endswith('.jar'))
-    assert jars == ['ConfigurableCrafts-0.2.3.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.4.9.jar'], jars
+    assert jars == ['ConfigurableCrafts-0.2.3.jar', 'ItemLock-0.2.0.jar', 'MythicItems-1.4.10.jar'], jars
     for name in manifest['files']:
         assert release.read(name) == (dist / name).read_bytes(), name
     for sprite in (root / 'sprites').glob('*.png'):
         assert release.read('sprites/' + sprite.name) == sprite.read_bytes(), sprite
-with zipfile.ZipFile(dist / 'MythicItems-1.4.9.jar') as plugin:
+with zipfile.ZipFile(dist / 'MythicItems-1.4.10.jar') as plugin:
     names = plugin.namelist()
     assert 'com/mythicitems/NativePaper.class' in names
     assert 'com/mythicitems/AngelHearts.class' in names
     assert 'com/mythicitems/PaleBarrage.class' in names
     assert 'com/mythicitems/MythicBars.class' in names
-    assert "version: '1.4.9'" in plugin.read('plugin.yml').decode('utf-8')
+    assert "version: '1.4.10'" in plugin.read('plugin.yml').decode('utf-8')
     assert "resetdimension" in plugin.read('plugin.yml').decode('utf-8')
     assert not any('/testing/' in name or name.startswith('net/minecraft/') for name in names)
 with zipfile.ZipFile(dist / 'ConfigurableCrafts-0.2.3.jar') as plugin:
