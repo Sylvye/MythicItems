@@ -10,6 +10,7 @@ import org.bukkit.entity.*;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.*;
+import org.bukkit.event.world.EntitiesUnloadEvent;
 import org.bukkit.inventory.*;
 import org.bukkit.potion.PotionEffectType;
 import org.junit.jupiter.api.*;
@@ -30,6 +31,33 @@ class CustodyPatchTest {
   @AfterEach
   void cleanup() {
     f.cleanup();
+  }
+
+  @Test
+  void ordinaryChunkUnloadDoesNotWriteArtifactHistory() {
+    var original = p.store;
+    p.store = spy(original);
+    var item = f.player.getWorld().dropItem(f.player.getLocation(), new ItemStack(Material.DIAMOND));
+    p.protection.unload(new EntitiesUnloadEvent(item.getLocation().getChunk(), List.of(item)));
+    verify(p.store, never()).save();
+    verify(p.store, never()).queueSave();
+  }
+
+  @Test
+  void mythicChunkUnloadQueuesAndPersistsGroundLocation() {
+    var artifact = p.store.create(MythicType.GUARDIAN);
+    var location = f.player.getLocation().clone().add(12, 0, 9);
+    var item = f.player.getWorld().dropItem(location, p.items.make(artifact));
+    p.store = spy(p.store);
+    p.protection.unload(new EntitiesUnloadEvent(location.getChunk(), List.of(item)));
+    verify(p.store, never()).save();
+    verify(p.store).queueSave();
+    p.store.save();
+    var restored = new StateStore(p.getDataFolder().toPath()).artifacts.get(artifact.id);
+    assertEquals(location.getWorld().getName(), restored.world);
+    assertEquals(location.getX(), restored.x);
+    assertEquals(location.getY(), restored.y);
+    assertEquals(location.getZ(), restored.z);
   }
 
   StateStore.Artifact acquire(MythicType type, int slot) {

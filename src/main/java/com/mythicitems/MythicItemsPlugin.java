@@ -37,6 +37,11 @@ public class MythicItemsPlugin extends JavaPlugin {
       settings.onError(
           ex -> getLogger().log(java.util.logging.Level.SEVERE, "Settings could not be saved", ex));
       store = new StateStore(getDataFolder().toPath());
+      store.onError(ex -> {
+        getLogger().log(java.util.logging.Level.SEVERE, "Artifact history could not be saved", ex);
+        if (isEnabled()) getServer().getScheduler().runTask(this,
+            () -> getServer().getPluginManager().disablePlugin(this));
+      });
       items = new Items(store, settings);
       crafts =
           (ConfigurableCraftsPlugin) getServer().getPluginManager().getPlugin("ConfigurableCrafts");
@@ -202,7 +207,7 @@ public class MythicItemsPlugin extends JavaPlugin {
               },
               1,
               1);
-      getServer().getScheduler().runTaskTimer(this, store::save, 200, 200);
+      getServer().getScheduler().runTaskTimer(this, store::queueSave, 200, 200);
     } catch (RuntimeException e) {
       getLogger().log(java.util.logging.Level.SEVERE, "Cannot initialize MythicItems safely", e);
       getServer().getPluginManager().disablePlugin(this);
@@ -211,11 +216,17 @@ public class MythicItemsPlugin extends JavaPlugin {
 
   @Override
   public void onDisable() {
-    if (pockets != null) pockets.save();
-    if (abilities != null) abilities.shutdown();
-    if (nativeBridge != null) nativeBridge.close();
-    if (store != null) store.save();
-    if (settings != null) settings.close();
+    try {
+      if (pockets != null) pockets.save();
+      if (abilities != null) abilities.shutdown();
+      if (nativeBridge != null) nativeBridge.close();
+    } finally {
+      try {
+        if (store != null) store.close();
+      } finally {
+        if (settings != null) settings.close();
+      }
+    }
   }
 
   private Settings.Spec enabledSpec(MythicType type) {

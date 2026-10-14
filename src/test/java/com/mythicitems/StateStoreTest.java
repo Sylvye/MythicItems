@@ -11,6 +11,36 @@ class StateStoreTest {
   @TempDir Path folder;
 
   @Test
+  void queuedSnapshotsAreIndependentAndShutdownPersistsLatestCompleteState() throws Exception {
+    UUID id;
+    UUID holder = UUID.randomUUID();
+    try (var store = new StateStore(folder)) {
+      var artifact = store.create(MythicType.BLAZING);
+      id = artifact.id;
+      artifact.holder = holder;
+      artifact.cooldowns.put("active", 123L);
+      artifact.nights.put("world", 7L);
+      store.bindings.put(holder, id);
+      store.queueSave();
+      artifact.cooldowns.put("active", 456L);
+      artifact.nights.put("world", 8L);
+      artifact.xp = 900;
+      store.gameTick = 500;
+      store.pendingAllowanceResets.add(MythicType.BLAZING);
+      store.queueSave();
+    }
+    var loaded = new StateStore(folder);
+    assertEquals(holder, loaded.artifacts.get(id).holder);
+    assertEquals(id, loaded.bindings.get(holder));
+    assertEquals(456L, loaded.artifacts.get(id).cooldowns.get("active"));
+    assertEquals(8L, loaded.artifacts.get(id).nights.get("world"));
+    assertEquals(900, loaded.artifacts.get(id).xp);
+    assertEquals(500, loaded.gameTick);
+    assertTrue(loaded.pendingAllowanceResets.contains(MythicType.BLAZING));
+    assertFalse(java.nio.file.Files.exists(folder.resolve("state.yml.tmp")));
+  }
+
+  @Test
   void legacyHeartStartsWithoutDeficitOrRecoveryProgress() throws Exception {
     UUID id = UUID.randomUUID();
     java.nio.file.Files.writeString(

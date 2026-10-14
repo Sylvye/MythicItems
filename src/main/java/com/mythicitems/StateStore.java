@@ -5,7 +5,7 @@ import java.util.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 /** Authoritative identities and bindings; presentation data is never authoritative. */
-public final class StateStore {
+public final class StateStore implements AutoCloseable {
   public static final class Artifact {
     public final UUID id;
     public final MythicType type;
@@ -52,6 +52,9 @@ public final class StateStore {
   }
 
   private final Path file;
+  private StateWriter writer;
+  private java.util.function.Consumer<RuntimeException> errors =
+      e -> System.err.println(e.getMessage());
   public final Map<UUID, Artifact> artifacts = new LinkedHashMap<>();
   public final Map<UUID, UUID> bindings = new HashMap<>();
   public final Set<MythicType> crafted = EnumSet.noneOf(MythicType.class);
@@ -164,6 +167,35 @@ public final class StateStore {
   }
 
   public void save() {
+    String snapshot = snapshot();
+    if (writer == null) StateWriter.atomic(snapshot, file);
+    else writer.save(snapshot);
+  }
+
+  /** Capture on the game thread; only immutable YAML text reaches the worker. */
+  public void queueSave() {
+    if (writer == null) {
+      writer = new StateWriter(file);
+      writer.onError(errors);
+    }
+    writer.queue(snapshot());
+  }
+
+  public void onError(java.util.function.Consumer<RuntimeException> handler) {
+    errors = handler;
+    if (writer != null) writer.onError(handler);
+  }
+
+  @Override
+  public void close() {
+    try {
+      save();
+    } finally {
+      if (writer != null) writer.close();
+    }
+  }
+
+  private String snapshot() {
     var y = new YamlConfiguration();
     y.set("schema-version", 4);
     y.set("game-tick", gameTick);
@@ -200,7 +232,7 @@ public final class StateStore {
       y.set(p + "cooldowns", a.cooldowns);
     }
     bindings.forEach((p, id) -> y.set("bindings." + p, id.toString()));
-    Settings.atomic(y, file);
+    return y.saveToString();
   }
 
   static long ticks(double seconds) {

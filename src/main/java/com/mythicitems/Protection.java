@@ -945,14 +945,16 @@ public final class Protection implements Listener {
 
   @EventHandler
   public void unload(EntitiesUnloadEvent e) {
+    boolean changed = false;
     for (Entity entity : e.getEntities())
       if (entity instanceof Item item) {
         var a = plugin.items.state(item.getItemStack());
         if (a != null) {
           remember(a, item.getLocation());
           dropped.remove(a.id, item);
+          changed = true;
         }
       }
-    plugin.store.save();
+    if (changed) plugin.store.queueSave();
   }
 }
