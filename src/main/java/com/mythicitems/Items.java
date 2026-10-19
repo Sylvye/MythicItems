@@ -207,7 +207,7 @@ public final class Items {
             "Breathing and Strength " + f(t, "strength") + ".");
         ability(
             lore,
-            "Guardian's Beam",
+            MythicAbility.BEAM.title,
             "Sneak + Hold Right Click",
             "Charge " + f(t, "charge") + "s. Break blocks and",
             "damage enemies caught in your path.",
@@ -215,7 +215,7 @@ public final class Items {
         detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
         ability(
             lore,
-            "Geyser",
+            MythicAbility.GEYSER.title,
             "Charge Right Click",
             "Gain pressure while charging.",
             "Pressure increases geyser effectiveness.",
@@ -232,7 +232,7 @@ public final class Items {
         detail(lore, "XP capacity: " + f(t, "cap") + " levels");
         ability(
             lore,
-            "Sonorous Detonation",
+            MythicAbility.DETONATION.title,
             "Charge Right Click",
             "Spend more XP for a stronger blast.",
             "Knock back enemies and spread sculk.");
@@ -251,7 +251,7 @@ public final class Items {
                 + "% speed.");
         ability(
             lore,
-            "Bleaching Barrage",
+            MythicAbility.BARRAGE.title,
             "Hold Right Click",
             f(t, "barrage-charge") + "s charge · " + f(t, "barrage-cooldown") + "s cooldown",
             f(t, "barrage-count")
@@ -263,7 +263,7 @@ public final class Items {
             "Blindness; max HP returns after " + f(t, "barrage-health-recovery") + "s.");
         ability(
             lore,
-            "Bleak Reckoning",
+            MythicAbility.RECKONING.title,
             "Shift + Hold Use",
             "Charge " + f(t, "charge") + "s · Once per night",
             "Garden & Creakings that drain max HP.");
@@ -277,20 +277,20 @@ public final class Items {
             "in your pocket dimension.");
         ability(
             lore,
-            "Tear Rift",
+            MythicAbility.OPEN.title,
             "Sneak + Hold Right Click",
             "Aim at a clear 3×3 floor.",
             "Charge " + f(t, "portal-charge") + "s to open a portal pair.");
         detail(lore, "Cooldown: " + f(t, "portal-create-cooldown") + "s");
         ability(
             lore,
-            "Mend Rift",
+            MythicAbility.CLOSE.title,
             "Sneak + Hold Right Click",
             "Aim at portal; charge " + f(t, "close-charge") + "s to close.",
             "The pocket must have no players inside.");
         ability(
             lore,
-            "Blink",
+            MythicAbility.BLINK.title,
             "Hold Right Click",
             "Charge " + f(t, "charge") + "s to dash forward.",
             "Deal true damage and blind players hit.");
@@ -312,7 +312,7 @@ public final class Items {
                 + " each dawn.");
         ability(
             lore,
-            "Evoker's Wrath",
+            MythicAbility.WRATH.title,
             "Hold Right Click",
             "Charge " + f(t, "charge") + "s; summon fangs for " + f(t, "duration") + "s.",
             "Slowness " + f(t, "slow-level") + " for " + f(t, "slow-time") + "s on hit.");
@@ -352,7 +352,7 @@ public final class Items {
               "Each power adds " + f(t, "health-per-power") + " maximum HP.");
           ability(
               lore,
-              "Holy Flight",
+              MythicAbility.FLIGHT.title,
               "Charge Right Click",
               "Charge "
                   + f(t, "charge-min")
@@ -374,7 +374,7 @@ public final class Items {
                   + "s.");
           ability(
               lore,
-              "Judgment",
+              MythicAbility.JUDGMENT.title,
               "Sneak + Hold Right Click",
               "Charge " + f(t, "sword-charge") + "s; spend " + f(t, "sword-cost") + " holy power.",
               "Up to "
@@ -431,7 +431,7 @@ public final class Items {
         if (t == MythicType.BLAZING) {
           ability(
               lore,
-              "Spectral Salvo",
+              MythicAbility.SALVO.title,
               "Hold Right Click",
               "Charge "
                   + f(t, "charge")
@@ -441,7 +441,7 @@ public final class Items {
           detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
           ability(
               lore,
-              "Haunting Legion",
+              MythicAbility.LEGION.title,
               "Sneak + Hold Right Click",
               "Charge " + f(t, "summon-charge") + "s to call undead allies.",
               "Summons copy your armor.");

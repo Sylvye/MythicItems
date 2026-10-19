@@ -1,12 +1,12 @@
 from pathlib import Path
-import shutil,zipfile,hashlib,json,xml.etree.ElementTree as ET
+import shutil,zipfile,hashlib,json,re,xml.etree.ElementTree as ET
 root=Path(__file__).resolve().parents[1];dist=root/'dist';dist.mkdir(exist_ok=True)
 projects=[root]+[next(path for path in (root.parent/'BountySMP'/name,root.parent/name) if path.is_dir()) for name in ('ConfigurableCrafts','ItemLock')]
-versions=['1.4.10','0.2.3','0.2.0']
+versions=[re.search(r'version = "([^"]+)"', (root/'build.gradle.kts').read_text()).group(1),'0.2.3','0.2.0']
 jar_names=[]
 for project,version in zip(projects,versions):
  jar=project/'build'/'libs'/f'{project.name}-{version}.jar';assert jar.is_file(),jar;shutil.copy2(jar,dist/jar.name);jar_names.append(jar.name)
-for name in ['README.md','VERIFICATION.md']:shutil.copy2(root/name,dist/name)
+for name in ['README.md','VERIFICATION.md','CONSISTENCY_REVIEW.md']:shutil.copy2(root/name,dist/name)
 totals={}
 for project in projects:
  count=failures=skipped=0
@@ -18,7 +18,7 @@ pack_name='MythicItems-ResourcePack-26.2.zip'
 manifest={'paper':'26.2.build.129-stable','java':25,'versions':dict(zip([p.name for p in projects],versions)),'tests':totals,'files':{name:hashlib.sha256((dist/name).read_bytes()).hexdigest() for name in jar_names+[pack_name]}}
 (dist/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 with zipfile.ZipFile(dist/'MythicItems-release.zip','w',zipfile.ZIP_DEFLATED) as z:
- for name in jar_names+[pack_name,'MythicItems-ResourcePack-26.2.sha1','README.md','VERIFICATION.md','manifest.json']:
+ for name in jar_names+[pack_name,'MythicItems-ResourcePack-26.2.sha1','README.md','VERIFICATION.md','CONSISTENCY_REVIEW.md','manifest.json']:
   z.write(dist/name,name)
  for folder in ['resource-pack','sprites']:
   for p in sorted((root/folder).rglob('*')):

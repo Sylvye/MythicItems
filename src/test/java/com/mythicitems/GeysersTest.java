@@ -181,7 +181,11 @@ class GeysersTest {
     Location base = new Location(world, .5, 64.01, .5);
     geysers.erupt(
         owner, List.of(new Geysers.Column(base, 1, 68.01), new Geysers.Column(base, 5, 88.01)));
-    verify(victim, times(1)).damage(55, owner);
+    verify(victim, times(1))
+        .damage(
+            settings.value(MythicType.GUARDIAN, "geyser-damage")
+                + 5 * settings.value(MythicType.GUARDIAN, "geyser-pressure-damage"),
+            owner);
     verify(pet, never()).damage(anyDouble(), any(Entity.class));
     verify(owner, never()).damage(anyDouble(), any(Entity.class));
     for (Entity entity : List.of(victim, pet, owner, item)) {
@@ -213,7 +217,11 @@ class GeysersTest {
     when(victim.getLastDamageCause()).thenReturn(event);
     when(world.getNearbyEntities(any(BoundingBox.class))).thenReturn(List.of(victim, outside));
     geysers.erupt(owner, List.of(new Geysers.Column(new Location(world, .5, 64.01, .5), 2, 73.01)));
-    verify(victim).damage(40, owner);
+    verify(victim)
+        .damage(
+            settings.value(MythicType.GUARDIAN, "geyser-damage")
+                + 2 * settings.value(MythicType.GUARDIAN, "geyser-pressure-damage"),
+            owner);
     verify(outside, never()).damage(anyDouble(), any(Entity.class));
     verifyNoInteractions(bridge);
   }

@@ -504,17 +504,17 @@ final class AngelHearts implements Listener {
   }
 
   boolean dash(Player p, StateStore.Artifact a, double work) {
-    if (!active(p, a) || a.cooldowns.getOrDefault("dash", 0L) > now()) return false;
+    if (!active(p, a) || MythicAbility.remaining(a, "dash", now()) > 0) return false;
     double seconds = Math.min(v("charge"), Math.min(work / 20, a.holyPower / v("dash-cost")));
     if (seconds + 1e-8 < v("charge-min")) return false;
     double cost = seconds * v("dash-cost");
     double fraction = fraction(seconds, v("charge-min"), v("charge"));
     if (!spend(p, a, cost)) return false;
-    a.cooldowns.put(
+    MythicAbility.start(
+        a,
         "dash",
-        now()
-            + StateStore.ticks(v("cooldown-min") + (v("cooldown") - v("cooldown-min")) * fraction));
-    plugin.store.save();
+        v("cooldown-min") + (v("cooldown") - v("cooldown-min")) * fraction,
+        plugin.store);
     flights.put(
         p.getUniqueId(),
         new Flight(a, p.getLocation(), cost, now() + StateStore.ticks(v("dash-time"))));
@@ -821,15 +821,14 @@ final class AngelHearts implements Listener {
   }
 
   boolean sword(Player p, StateStore.Artifact a) {
-    if (!active(p, a) || a.cooldowns.getOrDefault("sword", 0L) > now()) return false;
+    if (!active(p, a) || MythicAbility.remaining(a, "sword", now()) > 0) return false;
     Location center = ground(p.getLocation(), 16);
     if (center == null) {
       p.sendActionBar(Items.text("Judgment needs solid ground below you", a.type.color));
       return false;
     }
     if (!spend(p, a, v("sword-cost"))) return false;
-    a.cooldowns.put("sword", now() + StateStore.ticks(v("sword-cooldown")));
-    plugin.store.save();
+    MythicAbility.start(a, "sword", v("sword-cooldown"), plugin.store);
     // The vanilla icon's blade points diagonally up-right: rotate it tip-down in its fixed plane.
     var sword =
         center

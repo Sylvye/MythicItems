@@ -44,7 +44,7 @@ class PaleBarrageTest {
 
   @Test
   void settingsDefaultsAndLoreStayCompact() {
-    assertEquals(6, p.settings.integer(MythicType.DIAL, "barrage-count"));
+    assertEquals(5, p.settings.integer(MythicType.DIAL, "barrage-count"));
     assertEquals(.2, p.settings.value(MythicType.DIAL, "barrage-interval"));
     assertEquals(10, p.settings.value(MythicType.DIAL, "barrage-damage"));
     assertEquals(60, p.settings.value(MythicType.DIAL, "health-recovery"));
@@ -89,7 +89,7 @@ class PaleBarrageTest {
     barrage.drain(target, 100, 600);
     assertEquals(1, target.getAttribute(Attribute.MAX_HEALTH).getValue());
     barrage.restore(target);
-    assertEquals(19, target.getAttribute(Attribute.MAX_HEALTH).getValue());
+    assertEquals(18, target.getAttribute(Attribute.MAX_HEALTH).getValue());
     assertNotNull(target.getAttribute(Attribute.MAX_HEALTH).getModifier(CreakingDrain.LOSS));
   }
 

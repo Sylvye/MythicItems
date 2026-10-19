@@ -61,7 +61,8 @@ class BlazingTargetsTest {
                 source, target, EntityDamageEvent.DamageCause.ENTITY_ATTACK, 1);
         plugin.abilities.attack(hit);
         assertFalse(hit.isCancelled());
-        if (source instanceof WitherSkull) assertEquals(25, hit.getDamage());
+        if (source instanceof WitherSkull)
+          assertEquals(plugin.settings.value(MythicType.BLAZING, "damage"), hit.getDamage());
       }
       var targeting =
           new EntityTargetLivingEntityEvent(legion, target, EntityTargetEvent.TargetReason.CUSTOM);

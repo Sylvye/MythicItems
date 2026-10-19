@@ -23,7 +23,7 @@ final class PaleBarrage {
   private final BiPredicate<Player, LivingEntity> eligible;
   private final Map<UUID, Sequence> sequences = new HashMap<>();
   private final List<Shot> shots = new ArrayList<>();
-  private final Map<UUID, LivingEntity> affected = new HashMap<>();
+  private final TimedHealthLoss loss;
   private final Map<UUID, EntityDamageEvent> attempts = new HashMap<>();
   private static final Particle.DustOptions DUST =
       new Particle.DustOptions(Color.fromRGB(190, 200, 177), 1);
@@ -78,6 +78,14 @@ final class PaleBarrage {
   PaleBarrage(MythicItemsPlugin plugin, BiPredicate<Player, LivingEntity> eligible) {
     this.plugin = plugin;
     this.eligible = eligible;
+    loss =
+        new TimedHealthLoss(
+            LOSS,
+            UNTIL,
+            EPOCH,
+            this::now,
+            () -> plugin.getConfig().getLong("barrage-purge-epoch", 0),
+            () -> plugin.settings.on(MythicType.DIAL, "enabled"));
   }
 
   private double v(String key) {
@@ -315,64 +323,21 @@ final class PaleBarrage {
   }
 
   void drain(LivingEntity target, double amount, long recovery) {
-    adopt(target);
-    var health = target.getAttribute(Attribute.MAX_HEALTH);
-    if (health == null || target.isDead() || amount <= 0) return;
-    var previous = health.getModifier(LOSS);
-    double lost = previous == null ? 0 : -previous.getAmount();
-    if (previous != null) health.removeModifier(LOSS);
-    lost = Math.min(lost + amount, Math.max(0, health.getValue() - 1));
-    if (lost > 0)
-      health.addModifier(
-          new AttributeModifier(LOSS, -lost, AttributeModifier.Operation.ADD_NUMBER));
-    clamp(target);
-    var data = target.getPersistentDataContainer();
-    data.set(UNTIL, PersistentDataType.LONG, now() + recovery);
-    data.set(EPOCH, PersistentDataType.LONG, plugin.getConfig().getLong("barrage-purge-epoch", 0));
-    affected.put(target.getUniqueId(), target);
+    loss.hit(target, amount, recovery);
   }
 
   void adopt(Entity entity) {
-    if (entity instanceof BlockDisplay && entity.getPersistentDataContainer().has(DISPLAY)) {
+    if (entity instanceof BlockDisplay && entity.getPersistentDataContainer().has(DISPLAY))
       entity.remove();
-      return;
-    }
-    if (!(entity instanceof LivingEntity target)) return;
-    var data = target.getPersistentDataContainer();
-    var health = target.getAttribute(Attribute.MAX_HEALTH);
-    if (!data.has(UNTIL) && (health == null || health.getModifier(LOSS) == null)) return;
-    if (target.isDead()
-        || !plugin.settings.on(MythicType.DIAL, "enabled")
-        || data.getOrDefault(UNTIL, PersistentDataType.LONG, 0L) <= now()
-        || data.getOrDefault(EPOCH, PersistentDataType.LONG, -1L)
-            != plugin.getConfig().getLong("barrage-purge-epoch", 0)) restore(target);
-    else {
-      affected.put(target.getUniqueId(), target);
-      clamp(target);
-    }
+    else if (entity instanceof LivingEntity target) loss.adopt(target);
   }
 
   private void tickLoss() {
-    for (LivingEntity target : List.copyOf(affected.values())) {
-      if (!target.isValid() || target instanceof Player p && !p.isOnline()) {
-        affected.remove(target.getUniqueId());
-        continue;
-      }
-      adopt(target);
-    }
+    loss.tick();
   }
 
   void restore(LivingEntity target) {
-    var health = target.getAttribute(Attribute.MAX_HEALTH);
-    if (health != null && health.getModifier(LOSS) != null) health.removeModifier(LOSS);
-    for (NamespacedKey key : List.of(UNTIL, EPOCH)) target.getPersistentDataContainer().remove(key);
-    affected.remove(target.getUniqueId());
-  }
-
-  private static void clamp(LivingEntity target) {
-    var health = target.getAttribute(Attribute.MAX_HEALTH);
-    if (!target.isDead() && health != null && target.getHealth() > health.getValue())
-      target.setHealth(health.getValue());
+    loss.restore(target);
   }
 
   void stop(UUID owner) {

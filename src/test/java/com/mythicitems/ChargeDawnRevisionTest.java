@@ -206,7 +206,10 @@ class ChargeDawnRevisionTest {
   BossBar timerBar(String title) throws Exception {
     call(f.plugin.abilities, "updateCooldowns", new Class<?>[] {Player.class}, f.player);
     var bars = (Map<UUID, Map<String, BossBar>>) field(f.plugin.abilities, "cooldownBars");
-    return bars.getOrDefault(f.player.getUniqueId(), Map.of()).get(title);
+    return bars.getOrDefault(f.player.getUniqueId(), Map.of()).values().stream()
+        .filter(bar -> bar.name().toString().contains(title))
+        .findFirst()
+        .orElse(null);
   }
 
   @Test
@@ -282,14 +285,14 @@ class ChargeDawnRevisionTest {
     f.player.getInventory().clear();
     var bar = timerBar("Next maximum heart");
     assertNotNull(bar);
-    assertTrue(bar.name().toString().contains("2:00"));
+    assertTrue(bar.name().toString().contains("120s"));
     assertEquals(1f, bar.progress());
     heart.healthRecoveryTicks = 1200;
     assertSame(bar, timerBar("Next maximum heart"));
-    assertTrue(bar.name().toString().contains("1:00"));
+    assertTrue(bar.name().toString().contains("60s"));
     assertEquals(.5f, bar.progress());
     heart.healthRecoveryTicks = 2399;
-    assertTrue(timerBar("Next maximum heart").name().toString().contains("0:01"));
+    assertTrue(timerBar("Next maximum heart").name().toString().contains("1s"));
     f.plugin.hearts.tick();
     assertEquals(0, heart.healthDeficit);
     assertNull(timerBar("Next maximum heart"));

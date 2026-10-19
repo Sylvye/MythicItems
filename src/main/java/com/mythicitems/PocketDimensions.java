@@ -25,6 +25,7 @@ final class PocketDimensions implements Listener {
   private Portal portal;
   private Location exit;
   private long portalReadyAt;
+  private long portalCooldownDuration;
   private String sharedWorld;
   private final Map<UUID, Long> linger = new HashMap<>();
   private final Map<UUID, Set<PotionEffectType>> owned = new HashMap<>();
@@ -96,10 +97,16 @@ final class PocketDimensions implements Listener {
     return Math.max(0, portalReadyAt - plugin.store.gameTick);
   }
 
+  long creationDuration() {
+    return portalCooldownDuration > 0
+        ? portalCooldownDuration
+        : StateStore.ticks(v("portal-create-cooldown"));
+  }
+
   boolean readyToOpen(Player p) {
     long remaining = creationRemaining();
     if (remaining == 0) return true;
-    tell(p, "Portal creation ready in " + (remaining + 19) / 20 + "s.");
+    tell(p, MythicAbility.OPEN.title + " ready in " + (remaining + 19) / 20 + "s.");
     return false;
   }
 
@@ -162,6 +169,7 @@ final class PocketDimensions implements Listener {
           break;
         }
       }
+    portalCooldownDuration = y.getLong("portal-cooldown-duration", 0);
     portalReadyAt =
         y.getBoolean("tick-timers")
             ? y.getLong("portal-ready-at")
@@ -341,6 +349,7 @@ final class PocketDimensions implements Listener {
     y.set("shared-world", sharedWorld);
     y.set("tick-timers", true);
     y.set("portal-ready-at", portalReadyAt);
+    y.set("portal-cooldown-duration", portalCooldownDuration);
     if (exit != null) writeLocation(y, "exit", exit);
     if (portal != null) {
       String root = "portals." + portal.id + ".";
@@ -865,7 +874,8 @@ final class PocketDimensions implements Listener {
     Portal previous = portal;
     portal = new Portal(UUID.randomUUID(), artifact, outside, inside);
     exit = inside;
-    portalReadyAt = plugin.store.gameTick + StateStore.ticks(v("portal-create-cooldown"));
+    portalCooldownDuration = StateStore.ticks(v("portal-create-cooldown"));
+    portalReadyAt = plugin.store.gameTick + portalCooldownDuration;
     save();
     if (previous != null) closingSounds(previous);
     sound(outside, "block.amethyst_block.resonate", 1);

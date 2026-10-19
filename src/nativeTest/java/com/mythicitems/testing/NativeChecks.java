@@ -40,6 +40,14 @@ public final class NativeChecks extends JavaPlugin {
                   Object pockets = field(mythics, "pockets");
                   Object portal = field(pockets, "portal");
                   require(portal != null, "saved portal restored");
+                  var saved =
+                      org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+                          new java.io.File(mythics.getDataFolder(), "pockets.yml"));
+                  require(
+                      saved.getLong("portal-cooldown-duration") > 0
+                          && saved.getLong("portal-cooldown-duration")
+                              == (long) call(pockets, "creationDuration", new Class[] {}),
+                      "portal cooldown display duration survives restart");
                   Location inside = (Location) call(portal, "inside", new Class[] {});
                   World w = inside.getWorld();
                   w.loadChunk(0, 0);
@@ -99,6 +107,11 @@ public final class NativeChecks extends JavaPlugin {
                 }
                 if (args.length == 1 && args[0].equals("totemclock")) {
                   totemClockChecks(sender);
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("consistency")) {
+                  consistencyChecks();
+                  sender.sendMessage("NATIVE PASS consistency");
                   return true;
                 }
                 if (args.length == 1 && args[0].equals("wrath")) {
@@ -456,6 +469,9 @@ public final class NativeChecks extends JavaPlugin {
   private void barrageChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World world = getServer().getWorlds().getFirst();
+    Settings tuning = (Settings) field(mythics, "settings");
+    int shotCount = tuning.integer(MythicType.DIAL, "barrage-count");
+    double expectedMaximum = 120 - shotCount * tuning.value(MythicType.DIAL, "barrage-health-loss");
     world.setPVP(true);
     world.setTime(1000);
     for (int x = -3; x <= 3; x++)
@@ -545,18 +561,18 @@ public final class NativeChecks extends JavaPlugin {
         call(barrage, "tick", new Class[] {});
       }
       require(
-          events.ticks.size() == 6,
-          "expected six consecutive projectile impacts, got " + events.ticks);
+          events.ticks.size() == shotCount,
+          "expected " + shotCount + " consecutive projectile impacts, got " + events.ticks);
       for (int i = 1; i < events.ticks.size(); i++)
         require(
             events.ticks.get(i) - events.ticks.get(i - 1) == 4,
             "shot interval/i-frame bypass mismatch");
       require(
-          armorWear(victim) > 0 && victim.getHealth() < 108 && victim.getHealth() > 60,
+          armorWear(victim) > 0 && victim.getHealth() < expectedMaximum && victim.getHealth() > 60,
           "normal damage mitigation/wear missing: " + victim.getHealth());
       require(
-          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 108,
-          "six stacking health losses missing");
+          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == expectedMaximum,
+          "configured stacking health losses missing");
       require(
           victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.BLINDNESS),
           "blindness missing");
@@ -603,7 +619,7 @@ public final class NativeChecks extends JavaPlugin {
           "cancelled damage accepted");
       require(
           victim.getHealth() == before
-              && victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 108,
+              && victim.getAttribute(Attribute.MAX_HEALTH).getValue() == expectedMaximum,
           "cancelled hit drained health");
       events.cancel = false;
       call(barrage, "restore", new Class[] {LivingEntity.class}, victim);
@@ -768,7 +784,7 @@ public final class NativeChecks extends JavaPlugin {
           "purge left projectile displays");
       getLogger()
           .info(
-              "NATIVE PASS barrage: daytime charge/cooldown, six four-tick impacts, armor"
+              "NATIVE PASS barrage: daytime charge/cooldown, configured four-tick impacts, armor"
                   + " wear/mitigation, i-frame bypass, hand switching, cancellation, health"
                   + " stacking/recovery, walls, four-heart revival, and cleanup");
     } finally {
@@ -2829,9 +2845,13 @@ public final class NativeChecks extends JavaPlugin {
           owner,
           charge,
           artifact);
-      require(targets.get(0).getHealth() == 6, "wider ray missed off-center cow");
-      require(targets.get(1).getHealth() == 6, "direct/splash overlap took duplicate damage");
-      require(targets.get(2).getHealth() == 6, "ground impact splash missed nearby cow");
+      Settings tuning = (Settings) field(mythics, "settings");
+      double beamHealth = Math.max(0, 10 - tuning.value(MythicType.GUARDIAN, "damage"));
+      double splashHealth = Math.max(0, 10 - tuning.value(MythicType.GUARDIAN, "impact-damage"));
+      require(targets.get(0).getHealth() == beamHealth, "wider ray missed off-center cow");
+      require(
+          targets.get(1).getHealth() == beamHealth, "direct/splash overlap took duplicate damage");
+      require(targets.get(2).getHealth() == splashHealth, "ground impact splash missed nearby cow");
       for (int i = 3; i < targets.size(); i++)
         require(targets.get(i).getHealth() == 10, "outside/diagonal/walled cow damaged: " + i);
       var particles =
@@ -3959,7 +3979,7 @@ public final class NativeChecks extends JavaPlugin {
           ((Map<?, ?>)
                   ((Map<?, ?>) field(field(mythics, "abilities"), "cooldownBars"))
                       .get(p.getUniqueId()))
-              .containsKey("Portal creation"),
+              .containsKey("cooldown:rend:portal"),
           "portal cooldown bossbar");
       Location in = (Location) call(portal, "inside", new Class[] {}),
           out = (Location) call(portal, "outside", new Class[] {});
@@ -4324,7 +4344,7 @@ public final class NativeChecks extends JavaPlugin {
       require(
           net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
               .serialize(bar.name())
-              .equals("Rend blink charge"),
+              .equals("Blink"),
           "blink charging bossbar name");
       var chargingPackets = packets(first);
       for (var type :
@@ -4485,6 +4505,11 @@ public final class NativeChecks extends JavaPlugin {
     acknowledgeWorldLoad(casterHandle);
     Player player = casterHandle.getBukkitEntity();
     grant(player, MythicType.TOTEM);
+    // A Totem holder cannot sustain Blazing summons under the shared custody rules.
+    var summonerHandle = fake("TickSummoner", world, .5, 99, -4.5);
+    acknowledgeWorldLoad(summonerHandle);
+    Player summoner = summonerHandle.getBukkitEntity();
+    grant(summoner, MythicType.BLAZING);
     var artifact =
         (StateStore.Artifact)
             call(field(mythics, "protection"), "held", new Class[] {Player.class}, player);
@@ -4535,12 +4560,12 @@ public final class NativeChecks extends JavaPlugin {
                 summons,
                 "spawn",
                 new Class[] {Player.class, boolean.class, int.class, double.class},
-                player,
+                summoner,
                 false,
                 1,
                 2d);
             for (var mob : world.getLivingEntities())
-              if (player
+              if (summoner
                   .getUniqueId()
                   .toString()
                   .equals(
@@ -4695,14 +4720,14 @@ public final class NativeChecks extends JavaPlugin {
               (Map<UUID, Map<String, net.kyori.adventure.bossbar.BossBar>>)
                   field(abilities, "cooldownBars");
           var bars = allBars.getOrDefault(player.getUniqueId(), Map.of());
-          var dawn = bars.get("Next charge at dawn");
+          var dawn = bars.get("world:totem-dawn");
           if (checks++ > 2 && day == seenDay) {
             require(dawn != null, "missing depleted-totem countdown");
             require(
                 dawn.name().toString().contains("s") && !dawn.name().toString().contains("ticks"),
                 "dawn units");
             if (dawns == 0 && mythics.states().gameTick < a.cooldowns.get("active")) {
-              var cooldown = bars.get(MythicType.TOTEM.title);
+              var cooldown = bars.get("cooldown:totem:active");
               require(
                   cooldown != null && !cooldown.name().toString().contains("ticks"),
                   "ability cooldown seconds");
@@ -4772,6 +4797,191 @@ public final class NativeChecks extends JavaPlugin {
     sender.sendMessage("NATIVE RUNNING totemclock at tick rate 10000");
   }
 
+  @SuppressWarnings("unchecked")
+  private void consistencyChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "requires empty isolated server");
+    World world = getServer().getWorlds().getFirst();
+    Object abilities = field(mythics, "abilities"), protection = field(mythics, "protection");
+    Settings settings = (Settings) field(mythics, "settings");
+    for (int x = -4; x <= 4; x++)
+      for (int z = -4; z <= 4; z++) {
+        world.loadChunk(x >> 4, z >> 4);
+        world.getBlockAt(x, 98, z).setType(Material.STONE, false);
+        for (int y = 99; y <= 104; y++) world.getBlockAt(x, y, z).setType(Material.AIR, false);
+      }
+    long oldTime = world.getFullTime();
+    world.setTime(14000);
+    var handle = fake("Consistency", world, .5, 99, .5);
+    acknowledgeWorldLoad(handle);
+    Player player = handle.getBukkitEntity();
+    Cow target = world.spawn(player.getLocation().add(2, 0, 0), Cow.class);
+    try {
+      for (var type : MythicType.values()) {
+        if (type.child()) continue;
+        purge(type);
+        player.getInventory().clear();
+        grant(player, type);
+        var a =
+            (StateStore.Artifact) call(protection, "inventory", new Class[] {Player.class}, player);
+        a.xp = StateStore.xpAtLevel(100);
+        for (boolean sneak :
+            type == MythicType.TOTEM || type == MythicType.SCULK
+                ? new boolean[] {false}
+                : new boolean[] {false, true}) {
+          player.clearActiveItem();
+          call(abilities, "cancelCharge", new Class[] {Player.class}, player);
+          player.setSneaking(sneak);
+          player.setRotation(0, 90);
+          EquipmentSlot hand = type.heart() ? EquipmentSlot.OFF_HAND : EquipmentSlot.HAND;
+          var denied = new org.bukkit.event.player.PlayerInteractEntityEvent(player, target, hand);
+          denied.setCancelled(true);
+          getServer().getPluginManager().callEvent(denied);
+          require(
+              ((Map<?, ?>) field(abilities, "charges")).isEmpty(),
+              "cancelled entity input " + type);
+          var event =
+              new org.bukkit.event.player.PlayerInteractAtEntityEvent(
+                  player, target, new org.bukkit.util.Vector(), hand);
+          getServer().getPluginManager().callEvent(event);
+          Object charge = ((Map<?, ?>) field(abilities, "charges")).get(player.getUniqueId());
+          require(
+              event.isCancelled() && charge != null && player.hasActiveItem(),
+              "native entity use " + type + "/" + sneak);
+          getServer()
+              .getPluginManager()
+              .callEvent(
+                  new org.bukkit.event.player.PlayerInteractEntityEvent(player, target, hand));
+          require(
+              ((Map<?, ?>) field(abilities, "charges")).get(player.getUniqueId()) == charge,
+              "duplicate entity activation " + type);
+          require(a.cooldowns.isEmpty(), "entity input spent a cooldown " + type);
+        }
+        call(abilities, "cancelCharge", new Class[] {Player.class}, player);
+        player.clearActiveItem();
+        purge(type);
+      }
+      player.getInventory().clear();
+      grant(player, MythicType.TOTEM);
+      var totem =
+          (StateStore.Artifact) call(protection, "inventory", new Class[] {Player.class}, player);
+      totem.charges = 1;
+      totem.cooldowns.put("active", mythics.states().gameTick + 1200);
+      call(abilities, "updateCooldowns", new Class[] {Player.class}, player);
+      var all =
+          (Map<UUID, Map<String, net.kyori.adventure.bossbar.BossBar>>)
+              field(abilities, "cooldownBars");
+      var cooldown = all.get(player.getUniqueId()).get("cooldown:totem:active");
+      require(cooldown != null, "native Totem cooldown missing");
+      player.getInventory().setItem(20, player.getInventory().getItemInMainHand());
+      player.getInventory().setItemInMainHand(null);
+      call(abilities, "updateCooldowns", new Class[] {Player.class}, player);
+      require(
+          all.get(player.getUniqueId()).get("cooldown:totem:active") == cooldown,
+          "putting Totem away recreated/hid cooldown");
+      packets(handle);
+      call(abilities, "updateCooldowns", new Class[] {Player.class}, player);
+      int[] churn = {0};
+      for (Object packet : packets(handle)) {
+        if (packet
+            instanceof net.minecraft.network.protocol.game.ClientboundBossEventPacket barPacket)
+          barPacket.dispatch(
+              new net.minecraft.network.protocol.game.ClientboundBossEventPacket.Handler() {
+                @Override
+                public void remove(UUID id) {
+                  churn[0]++;
+                }
+
+                @Override
+                public void add(
+                    UUID id,
+                    net.minecraft.network.chat.Component name,
+                    float progress,
+                    net.minecraft.world.BossEvent.BossBarColor color,
+                    net.minecraft.world.BossEvent.BossBarOverlay overlay,
+                    boolean darken,
+                    boolean music,
+                    boolean fog) {
+                  churn[0]++;
+                }
+              });
+      }
+      require(churn[0] == 0, "unchanged bar set was hidden/recreated");
+      var extra = mythics.states().create(MythicType.SCULK);
+      extra.holder = player.getUniqueId();
+      call(
+          protection,
+          "claim",
+          new Class[] {Player.class, StateStore.Artifact.class},
+          player,
+          extra);
+      player.getInventory().setItemInMainHand(stack(extra));
+      call(abilities, "tick", new Class[] {});
+      var warnings = (Map<?, ?>) field(field(abilities, "dormant"), "bars");
+      var warning = (net.kyori.adventure.bossbar.BossBar) warnings.get(player.getUniqueId());
+      require(
+          warning != null && warning.name().toString().contains("Dormant: Sculk-Encrusted Jewel"),
+          "native extra mythic warning missing");
+      require(
+          all.get(player.getUniqueId()).get("resource:sculk-bank") == null,
+          "dormant bank displayed");
+      player.getInventory().setItemInMainHand(null);
+      mythics.states().artifacts.remove(extra.id);
+      call(abilities, "tick", new Class[] {});
+      require(!warnings.containsKey(player.getUniqueId()), "removed mythic warning remained");
+      player.getInventory().setItemInOffHand(stack(totem));
+      player.getInventory().setItem(20, null);
+      player.getInventory().setItemInMainHand(new ItemStack(Material.APPLE));
+      player.setNoDamageTicks(0);
+      player.damage(1000);
+      require(!player.isDead() && totem.charges == 0, "food prevented offhand Totem revival");
+      require(
+          player.getInventory().getItemInMainHand().getType() == Material.APPLE,
+          "revival changed food");
+      purge(MythicType.TOTEM);
+      player.getInventory().clear();
+      grant(player, MythicType.SERAPH);
+      var seraph =
+          (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, player);
+      require(
+          (boolean)
+              call(
+                  field(mythics, "angels"),
+                  "dash",
+                  new Class[] {Player.class, StateStore.Artifact.class, double.class},
+                  player,
+                  seraph,
+                  10d),
+          "native minimum flight failed");
+      require(seraph.cooldownDurations.get("dash") == 60, "minimum flight duration metadata");
+      call(field(mythics, "angels"), "tick", new Class[] {});
+      call(abilities, "updateCooldowns", new Class[] {Player.class}, player);
+      require(
+          all.get(player.getUniqueId()).get("cooldown:seraph:dash").progress() == 1,
+          "minimum flight bar did not start full");
+      var entries =
+          (List<?>)
+              ((Map<?, ?>) field(field(mythics, "bossBars"), "visible")).get(player.getUniqueId());
+      require(
+          field(entries.getFirst(), "id").equals("resource:holy-power"), "holy power is not first");
+      int previous = -1;
+      for (Object entry : entries) {
+        int priority = (int) field(entry, "priority");
+        require(priority >= previous, "native bossbar order");
+        previous = priority;
+      }
+      getLogger()
+          .info(
+              "NATIVE PASS consistency: twelve entity-input modes, cancellation, duplicate input,"
+                  + " inventory Totem bars, stable packets, offhand food revival, minimum-flight"
+                  + " cooldown and bar order");
+    } finally {
+      target.remove();
+      for (var type : MythicType.values()) if (!type.child()) purge(type);
+      clearFakes();
+      world.setFullTime(oldTime);
+    }
+  }
+
   private void wrathChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "requires empty isolated server");
     World world = getServer().getWorlds().getFirst();
@@ -4804,8 +5014,15 @@ public final class NativeChecks extends JavaPlugin {
                   f ->
                       f.getPersistentDataContainer()
                           .has(new NamespacedKey("mythicitems", "wrath_fang")))
+              .filter(
+                  f ->
+                      f.getOwner() != null
+                          && f.getOwner().getUniqueId().equals(player.getUniqueId()))
               .toList();
-      require(fangs.size() == 40, "fang rate/duration: " + fangs.size());
+      Settings tuning = (Settings) field(mythics, "settings");
+      require(
+          fangs.size() == Math.round(tuning.value(MythicType.TOTEM, "fang-rate") * 10),
+          "fang rate/duration: " + fangs.size());
       for (var fang : fangs) {
         require(fang.getLocation().distanceSquared(player.getLocation()) <= 64.001, "fang radius");
         require(fang.getLocation().getY() == 99, "fang ground");
@@ -6190,7 +6407,11 @@ public final class NativeChecks extends JavaPlugin {
           new Class[] {org.bukkit.event.entity.EntityDamageByEntityEvent.class},
           hit);
       require(
-          victim.getAttribute(Attribute.MAX_HEALTH).getValue() == 18,
+          victim.getAttribute(Attribute.MAX_HEALTH).getValue()
+              == 20
+                  - 2
+                      * ((Settings) field(mythics, "settings"))
+                          .value(MythicType.DIAL, "health-loss"),
           "summon hits did not stack HP loss");
       require(
           !victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.POISON),

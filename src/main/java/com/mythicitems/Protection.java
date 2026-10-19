@@ -116,6 +116,16 @@ public final class Protection implements Listener {
         .orElse(null);
   }
 
+  /** Physical hand presence for revival; ordinary vanilla use cannot suppress it. */
+  StateStore.Artifact physicallyHeld(Player p) {
+    for (var stack :
+        List.of(p.getInventory().getItemInMainHand(), p.getInventory().getItemInOffHand())) {
+      var a = plugin.items.state(stack);
+      if (eligible(p, a) && !a.type.child()) return a;
+    }
+    return null;
+  }
+
   public StateStore.Artifact held(Player p) {
     var a = plugin.items.state(p.getInventory().getItemInMainHand());
     if (eligible(p, a) && !a.type.child()) return a;

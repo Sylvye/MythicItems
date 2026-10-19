@@ -1,4 +1,5 @@
 name: MythicItems
+author: Sylvye
 version: '${version}'
 main: com.mythicitems.MythicItemsPlugin
 api-version: '26.2'

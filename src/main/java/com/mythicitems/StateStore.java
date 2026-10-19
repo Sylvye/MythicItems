@@ -24,6 +24,7 @@ public final class StateStore implements AutoCloseable {
     public String world;
     public double x, y, z;
     public final Map<String, Long> cooldowns = new HashMap<>();
+    public final Map<String, Long> cooldownDurations = new HashMap<>();
 
     Artifact(UUID id, MythicType type) {
       this.id = id;
@@ -140,6 +141,10 @@ public final class StateStore implements AutoCloseable {
                 legacyTimers
                     ? gameTick + Math.max(0, (cds.getLong(key) - migrationTime + 49) / 50)
                     : cds.getLong(key));
+        var durations = s.getConfigurationSection("cooldown-durations");
+        if (durations != null)
+          for (String key : durations.getKeys(false))
+            if (durations.getLong(key) > 0) a.cooldownDurations.put(key, durations.getLong(key));
         artifacts.put(a.id, a);
       }
     var b = yaml.getConfigurationSection("bindings");
@@ -230,6 +235,7 @@ public final class StateStore implements AutoCloseable {
       y.set(p + "y", a.y);
       y.set(p + "z", a.z);
       y.set(p + "cooldowns", a.cooldowns);
+      y.set(p + "cooldown-durations", a.cooldownDurations);
     }
     bindings.forEach((p, id) -> y.set("bindings." + p, id.toString()));
     return y.saveToString();

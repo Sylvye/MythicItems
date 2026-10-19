@@ -114,10 +114,10 @@ public final class Settings {
     n(MythicType.GUARDIAN, "charge", "Charge seconds", 3, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "duration", "Beam seconds", 5, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "range", "Beam range", 32, 1, 128, 1, false);
-    n(MythicType.GUARDIAN, "damage", "Damage per pulse", 10, 0, 100, 1, false);
+    n(MythicType.GUARDIAN, "damage", "Damage per pulse", 5, 0, 100, 1, false);
     n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", .25, .1, 5, .1, false);
     n(MythicType.GUARDIAN, "knockback", "Knockback", .15, 0, 4, .05, false);
-    n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 5, 0, 600, 5, false);
+    n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 15, 0, 600, 5, false);
     n(MythicType.GUARDIAN, "mining", "Block mining enabled", 1, 0, 1, 1, true);
     n(MythicType.GUARDIAN, "hardness", "Mining hardness multiplier", .1, .05, 10, .05, false);
     n(MythicType.GUARDIAN, "mine-min", "Minimum mining seconds", .1, .1, 60, .1, false);
@@ -129,7 +129,7 @@ public final class Settings {
     n(MythicType.GUARDIAN, "impact-particles", "Splash particles per burst", 48, 0, 200, 8, true);
     n(MythicType.GUARDIAN, "geyser-range", "Geyser range", 64, 1, 128, 1, false);
     n(MythicType.GUARDIAN, "geyser-cooldown", "Geyser cooldown seconds", 30, 0, 600, 5, false);
-    n(MythicType.GUARDIAN, "geyser-damage", "Geyser base damage", 30, 0, 100, 1, false);
+    n(MythicType.GUARDIAN, "geyser-damage", "Geyser base damage", 35, 0, 100, 1, false);
     n(
         MythicType.GUARDIAN,
         "geyser-pressure-damage",
@@ -141,12 +141,12 @@ public final class Settings {
         false);
     n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
     n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
-    n(MythicType.SCULK, "charge", "Full charge seconds", 5, .1, 60, .5, false);
-    n(MythicType.SCULK, "cooldown", "Cooldown seconds", 5, 0, 600, 5, false);
+    n(MythicType.SCULK, "charge", "Full charge seconds", 6, .1, 60, .5, false);
+    n(MythicType.SCULK, "cooldown", "Cooldown seconds", 60, 0, 600, 5, false);
     n(MythicType.SCULK, "base-damage", "Blast base damage (HP)", 0, 0, 1000, 1, false);
     n(MythicType.SCULK, "damage-per-level", "Blast damage per level (HP)", 2, 0, 100, .5, false);
     for (String k : List.of("radius", "knockback")) {
-      double low = k.equals("radius") ? 5 : 1, high = k.equals("radius") ? 16 : 3;
+      double low = k.equals("radius") ? 5 : 1, high = k.equals("radius") ? 24 : 3;
       n(
           MythicType.SCULK,
           k + "-min",
@@ -193,7 +193,7 @@ public final class Settings {
     n(MythicType.SCULK, "blast-pops", "Explosion sculk pop particles", 240, 0, 1200, 20, true);
     n(MythicType.DIAL, "barrage-charge", "Barrage charge seconds", 2, 0.1, 30, 0.1, false);
     n(MythicType.DIAL, "barrage-cooldown", "Barrage cooldown seconds", 30, 0, 600, 1, false);
-    n(MythicType.DIAL, "barrage-count", "Barrage projectile count", 6, 1, 64, 1, true);
+    n(MythicType.DIAL, "barrage-count", "Barrage projectile count", 5, 1, 64, 1, true);
     n(
         MythicType.DIAL,
         "barrage-interval",
@@ -246,8 +246,8 @@ public final class Settings {
     n(MythicType.DIAL, "range", "Stare range", 24, 1, 128, 1, false);
     n(MythicType.DIAL, "aim-angle", "Stare aim half-angle degrees", 6, 0, 30, .5, false);
     n(MythicType.DIAL, "resistance", "Pale garden resistance level", 1, 0, 10, 1, true);
-    n(MythicType.DIAL, "count", "Creaking count", 8, 1, 32, 1, true);
-    n(MythicType.DIAL, "health-loss", "Maximum HP lost per summon hit", 1, 0, 20, .5, false);
+    n(MythicType.DIAL, "count", "Creaking count", 16, 1, 32, 1, true);
+    n(MythicType.DIAL, "health-loss", "Maximum HP lost per summon hit", 2, 0, 20, .5, false);
     n(
         MythicType.DIAL,
         "health-recovery",
@@ -302,7 +302,7 @@ public final class Settings {
     n(MythicType.TOTEM, "charge", "Fang charge seconds", 3, 0.1, 30, 0.1, false);
     n(MythicType.TOTEM, "duration", "Fang casting seconds", 10, 1, 60, 1, false);
     n(MythicType.TOTEM, "radius", "Fang radius", 8, 1, 32, 1, false);
-    n(MythicType.TOTEM, "fang-rate", "Fangs per second", 4, 1, 40, 1, true);
+    n(MythicType.TOTEM, "fang-rate", "Fangs per second", 12, 1, 40, 1, true);
     n(MythicType.TOTEM, "cooldown", "Fang cooldown seconds", 60, 0, 600, 5, false);
     n(MythicType.TOTEM, "slow-level", "Fang slowness level", 4, 1, 10, 1, true);
     n(MythicType.TOTEM, "slow-time", "Fang slowness seconds", 3, 0.1, 30, 0.1, false);
@@ -313,7 +313,7 @@ public final class Settings {
     n(MythicType.TOTEM, "absorption", "Health Boost bonus hearts", 10, 0, 40, 2, true);
     n(MythicType.TOTEM, "strength", "Rage strength level", 2, 0, 10, 1, true);
     n(MythicType.TOTEM, "speed", "Rage speed level", 2, 0, 10, 1, true);
-    n(MythicType.BLAZING, "charge", "Full skull charge seconds", 1, .1, 30, .1, false);
+    n(MythicType.BLAZING, "charge", "Full skull charge seconds", 2, .1, 30, .1, false);
     n(
         MythicType.BLAZING,
         "blue-skull-speed",
@@ -325,10 +325,10 @@ public final class Settings {
         false);
     n(MythicType.BLAZING, "blue-skull-count", "Blue skull count", 30, 1, 128, 1, true);
     n(MythicType.BLAZING, "cone", "Skull cone half-angle degrees", 20, 0, 60, 1, false);
-    n(MythicType.BLAZING, "summon-charge", "Undead charge seconds", 2, .1, 30, .1, false);
+    n(MythicType.BLAZING, "summon-charge", "Undead charge seconds", 1.5, .1, 30, .1, false);
     n(MythicType.BLAZING, "infection-cap", "Maximum infection bonus hearts", 10, 0, 40, 1, true);
     n(MythicType.BLAZING, "infection-hearts", "Hearts per infected player", 1, 0, 10, .5, false);
-    n(MythicType.BLAZING, "damage", "Skull direct damage", 25, 0, 100, 1, false);
+    n(MythicType.BLAZING, "damage", "Skull direct damage", 50, 0, 100, 1, false);
     n(MythicType.BLAZING, "cooldown", "Skull cooldown seconds", 15, 0, 600, 5, false);
     n(MythicType.BLAZING, "summon-cooldown", "Summon cooldown seconds", 300, 0, 3600, 30, false);
     n(MythicType.BLAZING, "count", "Undead summon count", 8, 1, 32, 1, true);
@@ -354,6 +354,8 @@ public final class Settings {
       n(t, "ambient", "Zombie ambience interval seconds", 15, 2, 120, 1, false);
     }
     yaml = YamlConfiguration.loadConfiguration(file.toFile());
+    // Historical migrations apply only to existing saves, never to a fresh install.
+    if (!Files.exists(file)) yaml.set("revision", 11);
     yaml.set("spyglass", null);
     yaml.set("dial.poison-level", null);
     yaml.set("dial.poison-time", null);

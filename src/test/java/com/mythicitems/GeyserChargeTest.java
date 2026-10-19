@@ -224,7 +224,7 @@ class GeyserChargeTest {
     fixture.server.getPluginManager().callEvent(denied);
     assertNull(charge());
     var event = new PlayerInteractEntityEvent(player, target, EquipmentSlot.HAND);
-    fixture.plugin.abilities.tomusEntityUse(event);
+    fixture.plugin.abilities.entityUse(event);
     assertTrue(event.isCancelled());
     assertNotNull(charge());
     verify(player).startUsingItem(EquipmentSlot.HAND);

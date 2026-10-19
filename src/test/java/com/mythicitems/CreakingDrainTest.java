@@ -20,6 +20,14 @@ class CreakingDrainTest {
   void setup() {
     fixture = new GameplayTest();
     fixture.setup();
+    // These fixtures test one-HP stacking independently of the server's balance defaults.
+    fixture.plugin.settings.set(
+        MythicType.DIAL,
+        fixture.plugin.settings.specs(MythicType.DIAL).stream()
+            .filter(spec -> spec.key().equals("health-loss"))
+            .findFirst()
+            .orElseThrow(),
+        1);
     drain = new CreakingDrain(fixture.plugin.settings, () -> now);
   }
 

@@ -114,8 +114,8 @@ class TotemClockTest {
     var bars =
         ((Map<UUID, Map<String, BossBar>>) field.get(f.plugin.abilities))
             .get(f.player.getUniqueId());
-    assertTrue(bars.get("Next charge at dawn").name().toString().contains("50s"));
-    assertTrue(bars.get(MythicType.TOTEM.title).name().toString().contains("60s"));
+    assertTrue(bars.get("world:totem-dawn").name().toString().contains("50s"));
+    assertTrue(bars.get(MythicAbility.WRATH.barId()).name().toString().contains("60s"));
     assertTrue(bars.values().stream().noneMatch(bar -> bar.name().toString().contains("ticks")));
     assertEquals(1, a.charges);
   }

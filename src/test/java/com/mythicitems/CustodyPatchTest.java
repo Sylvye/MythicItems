@@ -37,7 +37,8 @@ class CustodyPatchTest {
   void ordinaryChunkUnloadDoesNotWriteArtifactHistory() {
     var original = p.store;
     p.store = spy(original);
-    var item = f.player.getWorld().dropItem(f.player.getLocation(), new ItemStack(Material.DIAMOND));
+    var item =
+        f.player.getWorld().dropItem(f.player.getLocation(), new ItemStack(Material.DIAMOND));
     p.protection.unload(new EntitiesUnloadEvent(item.getLocation().getChunk(), List.of(item)));
     verify(p.store, never()).save();
     verify(p.store, never()).queueSave();
@@ -140,7 +141,7 @@ class CustodyPatchTest {
     f.player.getInventory().setItemInOffHand(p.items.make(guardian));
     f.player.getInventory().setItemInMainHand(new ItemStack(Material.ENDER_PEARL));
     var event = new PlayerInteractEntityEvent(f.player, mock(Cow.class), EquipmentSlot.OFF_HAND);
-    p.abilities.tomusEntityUse(event);
+    p.abilities.entityUse(event);
     assertTrue(charges().isEmpty());
     assertFalse(event.isCancelled());
   }

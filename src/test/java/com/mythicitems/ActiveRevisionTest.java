@@ -128,7 +128,7 @@ class ActiveRevisionTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"20,1", "50,30", "100,64"})
+  @CsvSource({"40,1", "50,30", "100,64"})
   void fullyChargedVolleyUsesConfiguredBlueSkullsAndCannotFireTwice(double work, int count)
       throws Exception {
     var spec =
@@ -297,6 +297,13 @@ class ActiveRevisionTest {
 
   @Test
   void eligibleSculkReleaseSpendsAndAnnouncesExactlyOnce() throws Exception {
+    plugin.settings.set(
+        MythicType.SCULK,
+        plugin.settings.specs(MythicType.SCULK).stream()
+            .filter(s -> s.key().equals("charge"))
+            .findFirst()
+            .orElseThrow(),
+        5);
     Object c = begin(MythicType.SCULK, false);
     field(c, "work", 50d);
     stop();
@@ -391,7 +398,7 @@ class ActiveRevisionTest {
   }
 
   @Test
-  void rendDamagePreservesChargeWhileDropAndTransferFadeAndRecoveryClears() throws Exception {
+  void rendDamagePreservesChargeWhileDropClearsAndRecoveryClears() throws Exception {
     Object c = begin(MythicType.REND, false);
     field(c, "work", 8d);
     plugin.abilities.damaged(
@@ -402,16 +409,13 @@ class ActiveRevisionTest {
     fixture.player.getInventory().setItemInMainHand(null);
     artifact.holder = null;
     plugin.abilities.tick();
-    assertSame(c, charge());
-    assertTrue((boolean) field(c, "suspended"));
-    for (int i = 0; i < 20; i++) plugin.abilities.tick();
-    assertEquals(4d, (double) field(c, "work"), .001);
-    assertFalse(((Map<?, ?>) field(plugin.abilities, "bars")).isEmpty());
+    assertNull(charge());
+    assertTrue(((Map<?, ?>) field(plugin.abilities, "bars")).isEmpty());
     artifact.holder = fixture.player.getUniqueId();
     fixture.player.getInventory().setItemInMainHand(plugin.items.make(artifact));
     use();
-    assertSame(c, charge());
-    assertFalse((boolean) field(c, "suspended"));
+    assertNotSame(c, charge());
+    assertEquals(0d, field(charge(), "work"));
     plugin.protection.recover(MythicType.REND);
     assertNull(charge());
   }

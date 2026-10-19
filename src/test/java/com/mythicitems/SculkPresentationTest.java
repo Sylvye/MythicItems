@@ -35,10 +35,10 @@ class SculkPresentationTest {
   @Test
   void bankBarUsesLevelsIncludingFractionalLevelsAndChangedCap() throws Exception {
     var artifact = f.grant(MythicType.SCULK);
-    var field = Abilities.class.getDeclaredField("bars");
+    var field = Abilities.class.getDeclaredField("cooldownBars");
     field.setAccessible(true);
     @SuppressWarnings("unchecked")
-    var bars = (Map<UUID, BossBar>) field.get(f.plugin.abilities);
+    var bars = (Map<UUID, Map<String, BossBar>>) field.get(f.plugin.abilities);
     for (int points :
         new int[] {
           0, StateStore.xpAtLevel(29), StateStore.xpAtLevel(29) + 3, StateStore.xpAtLevel(100)
@@ -47,18 +47,19 @@ class SculkPresentationTest {
       f.plugin.abilities.tick();
       assertEquals(
           StateStore.levelAtXp(points) / 100.0,
-          bars.get(f.player.getUniqueId()).progress(),
+          bars.get(f.player.getUniqueId()).get("resource:sculk-bank").progress(),
           .000001);
       assertEquals(points, artifact.xp);
     }
     setting("cap", 20);
     artifact.xp = StateStore.xpAtLevel(29);
     f.plugin.abilities.tick();
-    assertEquals(1, bars.get(f.player.getUniqueId()).progress());
+    assertEquals(1, bars.get(f.player.getUniqueId()).get("resource:sculk-bank").progress());
     assertEquals(StateStore.xpAtLevel(29), artifact.xp, "presentation must not change stored XP");
     setting("cap", 50);
     f.plugin.abilities.tick();
-    assertEquals(.58, bars.get(f.player.getUniqueId()).progress(), .000001);
+    assertEquals(
+        .58, bars.get(f.player.getUniqueId()).get("resource:sculk-bank").progress(), .000001);
   }
 
   @Test

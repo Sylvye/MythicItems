@@ -101,6 +101,7 @@ class GameplayRevisionTest {
 
   @Test
   void sculkSpendAndDamageUseTheSameSelectedLevels() throws Exception {
+    setting(MythicType.SCULK, "radius-max", 16);
     var a = fixture.grant(MythicType.SCULK);
     a.xp = StateStore.xpAtLevel(100);
     setting(MythicType.SCULK, "charge", 90.0 * a.xp / (20 * (StateStore.xpAtLevel(90) + .1)));
@@ -123,6 +124,8 @@ class GameplayRevisionTest {
 
   @Test
   void sculkCustomDamageAndFullSpend() throws Exception {
+    setting(MythicType.SCULK, "radius-max", 16);
+    setting(MythicType.SCULK, "charge", 5);
     setting(MythicType.SCULK, "base-damage", 5);
     setting(MythicType.SCULK, "damage-per-level", .5);
     var a = fixture.grant(MythicType.SCULK);

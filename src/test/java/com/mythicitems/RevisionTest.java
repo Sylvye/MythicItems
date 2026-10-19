@@ -79,10 +79,10 @@ class RevisionTest {
               InventoryAction.PICKUP_ALL));
     assertSame(original, player.getOpenInventory().getTopInventory());
     assertSame(charge, charges().get(player.getUniqueId()));
-    assertEquals(30, plugin.settings.value(MythicType.GUARDIAN, "damage"));
+    assertEquals(25, plugin.settings.value(MythicType.GUARDIAN, "damage"));
     plugin.settings.save();
     var restored = new Settings(plugin.getDataFolder().toPath());
-    assertEquals(30, restored.value(MythicType.GUARDIAN, "damage"));
+    assertEquals(25, restored.value(MythicType.GUARDIAN, "damage"));
     restored.close();
   }
 
@@ -512,7 +512,7 @@ class RevisionTest {
     assertSame(firstView, player.getOpenInventory().getTopInventory());
     assertSame(secondView, second.getOpenInventory().getTopInventory());
     assertEquals(firstView.getItem(30), secondView.getItem(30));
-    assertEquals(30, plugin.settings.value(MythicType.GUARDIAN, "damage"));
+    assertEquals(25, plugin.settings.value(MythicType.GUARDIAN, "damage"));
   }
 
   @Test

@@ -25,6 +25,11 @@ class SculkRevisionTest {
     fixture = new GameplayTest();
     fixture.setup();
     plugin = fixture.plugin;
+    // Fixed selection/falloff fixtures are independent of the configurable default balance.
+    for (var spec : plugin.settings.specs(MythicType.SCULK)) {
+      if (spec.key().equals("charge")) plugin.settings.set(MythicType.SCULK, spec, 5);
+      if (spec.key().equals("radius-max")) plugin.settings.set(MythicType.SCULK, spec, 16);
+    }
     world = (WorldMock) fixture.player.getWorld();
     fixture.player.teleport(new Location(world, 0, 64, 0));
     origin = fixture.player.getLocation();
