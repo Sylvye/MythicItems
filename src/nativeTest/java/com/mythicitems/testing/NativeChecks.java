@@ -4915,19 +4915,37 @@ public final class NativeChecks extends JavaPlugin {
           player,
           extra);
       player.getInventory().setItemInMainHand(stack(extra));
+      packets(handle);
       call(abilities, "tick", new Class[] {});
-      var warnings = (Map<?, ?>) field(field(abilities, "dormant"), "bars");
-      var warning = (net.kyori.adventure.bossbar.BossBar) warnings.get(player.getUniqueId());
       require(
-          warning != null && warning.name().toString().contains("Dormant: Sculk-Encrusted Jewel"),
-          "native extra mythic warning missing");
+          packets(handle).stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket
+                                  actionBar
+                          && actionBar
+                              .text()
+                              .getString()
+                              .contains("Dormant: Sculk-Encrusted Jewel")),
+          "native extra mythic action bar warning missing");
       require(
           all.get(player.getUniqueId()).get("resource:sculk-bank") == null,
           "dormant bank displayed");
       player.getInventory().setItemInMainHand(null);
       mythics.states().artifacts.remove(extra.id);
       call(abilities, "tick", new Class[] {});
-      require(!warnings.containsKey(player.getUniqueId()), "removed mythic warning remained");
+      require(
+          packets(handle).stream()
+              .anyMatch(
+                  packet ->
+                      packet
+                              instanceof
+                              net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket
+                                  actionBar
+                          && actionBar.text().getString().isEmpty()),
+          "removed mythic action bar warning remained");
       player.getInventory().setItemInOffHand(stack(totem));
       player.getInventory().setItem(20, null);
       player.getInventory().setItemInMainHand(new ItemStack(Material.APPLE));

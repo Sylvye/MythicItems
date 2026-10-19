@@ -1,6 +1,14 @@
-# Verification record — MythicItems 1.4.12
+# Verification record — MythicItems 1.4.13
 
 Latest verification: 2026-10-19 with Java 25 and Paper 26.2 build 129. Native checks ran on a fresh isolated loopback acceptance server; production worlds and the existing test-server worlds were not used.
+
+## Dormant action bar — 1.4.13 — 2026-10-19
+
+`JAVA_HOME=<Java 25> bash gradlew build nativeChecksJar` passed: **699 MythicItems, 128 ConfigurableCrafts and 38 ItemLock tests (865 total), zero failures, errors or skips**. Companion tests were up to date. Build log: `/tmp/mythic-actionbar-build.log`.
+
+The dormant warning uses the action bar, with immediate delivery, one-second refresh, the existing four-second acquisition window, continuous held-item display and one-time clearing on expiry/promotion. The updated consistency regression checks delivery, refresh, clearing, duplicate suppression and absence of dormant bossbars.
+
+`nativechecks consistency` passed against the built 1.4.13 JAR on the isolated loopback Paper server. Native packet assertions verified the warning text in an action-bar packet and an empty action-bar packet when the extra item was removed. Existing entity-input, inventory cooldown-bar, offhand revival and Holy Flight checks also passed. The server stopped cleanly; production worlds were untouched. Log: `.gradle/consistency-native/actionbar-acceptance.log`. No graphical-client inspection was performed.
 
 ## Cross-item consistency — 2026-10-19
 

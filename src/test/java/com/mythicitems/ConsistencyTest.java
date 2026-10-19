@@ -393,29 +393,36 @@ class ConsistencyTest {
     var extra = f.grant(MythicType.TOTEM);
     p.protection.claim(f.player, extra);
     p.abilities.tick();
+    var warning =
+        Items.text(
+            "Dormant: Hexed Totem · " + first.type.title + " has priority", extra.type.color);
+    assertEquals(warning, f.player.nextActionBar());
     assertTrue(
-        f.player.getBossBars().stream()
-            .anyMatch(b -> b.name().toString().contains("Dormant: Hexed Totem")));
+        f.player.getBossBars().stream().noneMatch(b -> b.name().toString().contains("Dormant:")));
+    p.abilities.tick();
+    assertNull(f.player.nextActionBar());
     f.player.getInventory().setItem(21, p.items.make(extra));
     f.player.getInventory().setItem(0, null);
     p.store.gameTick += 81;
     p.abilities.tick();
-    assertFalse(
-        f.player.getBossBars().stream().anyMatch(b -> b.name().toString().contains("Dormant:")));
+    assertEquals(net.kyori.adventure.text.Component.empty(), f.player.nextActionBar());
+    p.abilities.tick();
+    assertNull(f.player.nextActionBar());
     f.player.getInventory().setItemInOffHand(p.items.make(extra));
     f.player.getInventory().setItem(21, null);
     p.abilities.tick();
-    var warning =
-        f.player.getBossBars().stream()
-            .filter(b -> b.name().toString().contains("Dormant:"))
-            .findFirst()
-            .orElseThrow();
+    assertEquals(warning, f.player.nextActionBar());
     p.abilities.tick();
-    assertTrue(f.player.getBossBars().contains(warning));
+    assertNull(f.player.nextActionBar());
+    p.store.gameTick += 20;
+    p.abilities.tick();
+    assertEquals(warning, f.player.nextActionBar());
     f.player.getInventory().setItem(20, null);
     first.holder = null;
     p.abilities.tick();
-    assertFalse(f.player.getBossBars().contains(warning));
+    assertEquals(net.kyori.adventure.text.Component.empty(), f.player.nextActionBar());
+    p.abilities.tick();
+    assertNull(f.player.nextActionBar());
   }
 
   @Test
@@ -452,7 +459,7 @@ class ConsistencyTest {
   }
 
   @Test
-  void resourceBarsPrecedeWarningsChargeAndCooldownWithoutUpdateChurn() {
+  void resourceBarsPrecedeChargeAndCooldownWithoutUpdateChurn() {
     var player = mock(Player.class);
     when(player.getUniqueId()).thenReturn(UUID.randomUUID());
     var manager = new MythicBars();
@@ -468,12 +475,6 @@ class ConsistencyTest {
             1,
             BossBar.Color.RED,
             BossBar.Overlay.PROGRESS);
-    var warning =
-        BossBar.bossBar(
-            net.kyori.adventure.text.Component.empty(),
-            1,
-            BossBar.Color.RED,
-            BossBar.Overlay.PROGRESS);
     var power =
         BossBar.bossBar(
             net.kyori.adventure.text.Component.empty(),
@@ -482,7 +483,6 @@ class ConsistencyTest {
             BossBar.Overlay.PROGRESS);
     manager.show(player, "cooldown", 300, cooldown);
     manager.show(player, "charge", 200, charge);
-    manager.show(player, "warning", 100, warning);
     manager.power(player, power);
     clearInvocations(player);
     cooldown.progress(.5f);

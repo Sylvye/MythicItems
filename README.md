@@ -1,12 +1,16 @@
-# MythicItems 1.4.12
+# MythicItems 1.4.13
 
 Paper 26.2 build 129 · Java 25. Includes ConfigurableCrafts 0.2.3, ItemLock 0.2.0, and a format-88.0 resource pack. Native support is bundled; no additional plugin is required.
 
+## Action bar update — 1.4.13
+
+Dormant-item warnings now appear in the action bar, refreshing once per second for four seconds after acquisition and continuously while held. They clear when the warning ends or the item gains priority.
+
 ## Consistency update — 1.4.12
 
-Cooldown/resource bars now follow the functioning mythic throughout your inventory. Extra mythics show a dormant warning when acquired and while held. Entity right-click charging, custody cleanup and timer labels are consistent across items; only Tomus charges are interrupted by damage. Offhand Hexed Totems can revive while food or a shield occupies the main hand. Sculk bank and charging bars can appear together; short Holy Flight cooldowns start with a full bar. Dial recovery/disable clears both temporary health-loss effects, including unloaded copies on their next load.
+Cooldown/resource bars now follow the functioning mythic throughout your inventory. Extra mythics show an action bar warning when acquired and while held. Entity right-click charging, custody cleanup and timer labels are consistent across items; only Tomus charges are interrupted by damage. Offhand Hexed Totems can revive while food or a shield occupies the main hand. Sculk bank and charging bars can appear together; short Holy Flight cooldowns start with a full bar. Dial recovery/disable clears both temporary health-loss effects, including unloaded copies on their next load.
 
-Fresh defaults and resets match the supplied settings; existing operator values and toggles are preserved. All primaries start enabled. See [CONSISTENCY_REVIEW.md](CONSISTENCY_REVIEW.md) for the complete behavior matrix, default changes and compatibility details. Replace the old MythicItems JAR with `MythicItems-1.4.12.jar`; the existing resource pack, ConfigurableCrafts 0.2.3 and ItemLock 0.2.0 remain compatible.
+Fresh defaults and resets match the supplied settings; existing operator values and toggles are preserved. All primaries start enabled. See [CONSISTENCY_REVIEW.md](CONSISTENCY_REVIEW.md) for the complete behavior matrix, default changes and compatibility details. Replace the old MythicItems JAR with `MythicItems-1.4.13.jar`; the existing resource pack, ConfigurableCrafts 0.2.3 and ItemLock 0.2.0 remain compatible.
 
 ## Upgrade
 
@@ -117,7 +121,7 @@ Seraph alone starts with 100 holy power, regenerates one per online/alive second
 - Sneak + hold use for three seconds: spend sixty power, then summon a massive falling golden sword over supporting ground within sixteen blocks below. A ten-block preview wall, charging pull and detection particles announce Judgment. Impact reaches 32 blocks above and eight below ground (configurable), dealing up to 200 normal damage with independent horizontal and vertical damage multipliers falling to 25% at their configured limits (6.25% combined), launches victims outward/upward together and applies Slowness III for five seconds. Nephilim are immune to the pull and attack. A gust shockwave expands visually. A thirty-second pool starts at Judgment’s radius and shrinks to zero, applying lingering Instant Health II and two-second Resistance I to everyone inside once per second. Pool duration, cadence and effect levels are configurable. Independent thirty-second cooldown.
 - A real melee critical while sneaking or within 0.1 seconds of release (`critical-sneak-grace`) spends five power for ten bonus normal damage, visual-only lightning and gold particles. Cancelled damage spends nothing; committed heart revivals count as successful hits.
 
-Existing charge interruption/decay, game-tick timers, permissions and targeting protections apply. Angel curse passives also apply to Nephilim; holy power and combat abilities do not. Settings, lore and themed bars expose resources and cooldowns. Recovery of `seraph` clears parent and children; `nephilim` clears children only. Seraph crafting plays `minecraft:ui.toast.challenge_complete` at pitch 1.5; actual holder death, including a curing death, plays `minecraft:item.trident.thunder` at pitch 0. Revival does not play the death sound. Install the 1.4.12 JAR. This patch does not change resource-pack assets or Sculk abilities.
+Existing charge interruption/decay, game-tick timers, permissions and targeting protections apply. Angel curse passives also apply to Nephilim; holy power and combat abilities do not. Settings, lore and themed bars expose resources and cooldowns. Recovery of `seraph` clears parent and children; `nephilim` clears children only. Seraph crafting plays `minecraft:ui.toast.challenge_complete` at pitch 1.5; actual holder death, including a curing death, plays `minecraft:item.trident.thunder` at pitch 0. Revival does not play the death sound. Install the 1.4.13 JAR. This patch does not change resource-pack assets or Sculk abilities.
 
 ## Recipe toggles
 

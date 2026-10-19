@@ -1,4 +1,4 @@
-# Consistency review — MythicItems 1.4.12
+# Consistency review — MythicItems 1.4.13
 
 Reviewed all plugin subsystems: input and charge lifecycle, custody and acquisition, resources and clocks, bossbars, item/lore presentation, combat and targeting, both heart families, summons and projectiles, temporary health loss, native adapters, terrain jobs, settings/migrations, menus, recovery and persistence. Behavior changes are listed below. Existing ability identities, balance mechanics and saved deadlines remain authoritative.
 
@@ -38,11 +38,11 @@ Values below are fresh-install/reset defaults. Stored operator values are preser
 ## Presentation and duplication fixes
 
 - One ability registry supplies names, input-mode selection, cooldown identities and settings. Lore, charge bars, cooldown bars and readiness messages use those names.
-- One ordered bossbar manager owns stable IDs. Order is Holy Power, other resources, dormant warning, charging/fading, then cooldown/world/recovery timers. Text/progress changes update existing bars; only visible-set/order changes reorder our bars. Other plugins' bars are untouched.
+- One ordered bossbar manager owns stable IDs. Order is Holy Power, other resources, charging/fading, then cooldown/world/recovery timers. Text/progress changes update existing bars; only visible-set/order changes reorder our bars. Other plugins' bars are untouched.
 - Existing resource and cooldown bars follow eligible physical inventory ownership. The Totem's ability cooldown no longer vanishes when put away. Sculk's bank remains visible alongside its spend/charge bar. Dormant primaries show no resource/cooldown bars; eligible Legendary heart timers can coexist.
 - Countdown labels consistently round up to seconds. Charge progress fills; countdown progress drains. Existing resource bars retain their count/bank semantics, and ready cooldowns disappear.
 - Optional `cooldown-durations` metadata preserves actual cast duration, including variable Holy Flight cooldowns, through restart and setting changes. Existing deadline keys and tick-clock migration remain unchanged. Older records fall back to the configured duration without resetting their deadline. Portal creation has equivalent optional duration metadata in `pockets.yml`.
-- Extra primaries display `Dormant: {extra} · {first} has priority` for four server-game seconds on acquisition and continuously while held. Reconciliation covers pickups, crafting, grants, hand changes and promotion, without restarting the notification every tick. Legendary children are excluded.
+- Extra primaries use the action bar to display `Dormant: {extra} · {first} has priority` for four server-game seconds on acquisition and continuously while held. Reconciliation covers pickups, crafting, grants, hand changes and promotion, without restarting the notification every tick. The action bar refreshes once per second and clears when the warning ends. Legendary children are excluded.
 - Dial summons and barrage now share temporary-capacity-loss code while retaining independent modifier/deadline keys, recovery intervals and legacy migration. Both clear loaded effects on Dial recovery/disable; generation markers retire unloaded effects on later load. Recovery restores capacity without healing or changing unrelated modifiers.
 
 ## Default import and compatibility

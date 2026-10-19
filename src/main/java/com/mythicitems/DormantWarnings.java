@@ -1,17 +1,19 @@
 package com.mythicitems;
 
 import java.util.*;
-import net.kyori.adventure.bossbar.BossBar;
+import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 
 /** Observes committed custody, covering pickups, crafting, grants and foreign inventory edits. */
 final class DormantWarnings {
   private record Alert(UUID artifact, long until) {}
 
+  private record Notice(Component message, long nextRefresh) {}
+
   private final MythicItemsPlugin plugin;
   private final Map<UUID, Set<UUID>> known = new HashMap<>();
   private final Map<UUID, Alert> alerts = new HashMap<>();
-  private final Map<UUID, BossBar> bars = new HashMap<>();
+  private final Map<UUID, Notice> notices = new HashMap<>();
 
   DormantWarnings(MythicItemsPlugin plugin) {
     this.plugin = plugin;
@@ -55,25 +57,21 @@ final class DormantWarnings {
       hide(player);
       return;
     }
-    var bar =
-        bars.computeIfAbsent(
-            id,
-            ignored ->
-                BossBar.bossBar(
-                    net.kyori.adventure.text.Component.empty(),
-                    1,
-                    BossBar.Color.YELLOW,
-                    BossBar.Overlay.PROGRESS));
-    bar.name(
+    var message =
         Items.text(
             "Dormant: " + extra.type.title + " · " + first.type.title + " has priority",
-            extra.type.color));
-    plugin.bossBars.show(player, "warning:dormant", 100, bar);
+            extra.type.color);
+    var notice = notices.get(id);
+    if (notice == null
+        || !notice.message.equals(message)
+        || plugin.store.gameTick >= notice.nextRefresh) {
+      player.sendActionBar(message);
+      notices.put(id, new Notice(message, plugin.store.gameTick + 20));
+    }
   }
 
   private void hide(Player player) {
-    var bar = bars.remove(player.getUniqueId());
-    if (bar != null) plugin.bossBars.hide(player, bar);
+    if (notices.remove(player.getUniqueId()) != null) player.sendActionBar(Component.empty());
   }
 
   void clear(Player player) {
