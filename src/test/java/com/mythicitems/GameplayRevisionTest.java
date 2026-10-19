@@ -467,8 +467,7 @@ class GameplayRevisionTest {
   @Test
   void netherPortalsAreBlockedInPocketWorldsOnly() throws Exception {
     var pocket = fixture.server.addSimpleWorld("mythic_pocket_legacy");
-    var archive = fixture.server.addSimpleWorld("retired_pocket");
-    ((Set<String>) field(plugin.pockets, "archives")).add(archive.getName());
+    var archive = fixture.server.addSimpleWorld("mythic_pocket_retired");
     for (World world : List.of(pocket, archive)) {
       var create =
           new PortalCreateEvent(

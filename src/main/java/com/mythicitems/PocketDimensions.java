@@ -1,5 +1,8 @@
 package com.mythicitems;
 
+import java.io.IOException;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.block.Block;
@@ -23,8 +26,6 @@ final class PocketDimensions implements Listener {
   private Location exit;
   private long portalReadyAt;
   private String sharedWorld;
-  private final Set<String> archives = new LinkedHashSet<>();
-  private final Set<String> resetWorlds = new LinkedHashSet<>();
   private final Map<UUID, Long> linger = new HashMap<>();
   private final Map<UUID, Set<PotionEffectType>> owned = new HashMap<>();
   private boolean applying;
@@ -148,19 +149,26 @@ final class PocketDimensions implements Listener {
       } catch (Exception ex) {
         throw new IllegalStateException("Cannot read pocket portals", ex);
       }
-    archives.addAll(y.getStringList("worlds"));
-    archives.addAll(y.getStringList("archives"));
-    resetWorlds.addAll(y.getStringList("reset-worlds"));
-    archives.addAll(resetWorlds);
+    Set<String> obsolete = new LinkedHashSet<>(y.getStringList("worlds"));
+    obsolete.addAll(y.getStringList("archives"));
+    obsolete.addAll(y.getStringList("reset-worlds"));
     sharedWorld = y.getString("shared-world");
+    var savedPortals = y.getConfigurationSection("portals");
+    if (sharedWorld == null && savedPortals != null)
+      for (String id : savedPortals.getKeys(false)) {
+        String name = y.getString("portals." + id + ".inside.world");
+        if (name != null) {
+          sharedWorld = name;
+          break;
+        }
+      }
     portalReadyAt =
         y.getBoolean("tick-timers")
             ? y.getLong("portal-ready-at")
             : plugin.store.legacyDeadline(y.getLong("portal-ready-at"));
-    for (String name : archives) world(name);
     if (sharedWorld != null) world(sharedWorld);
     // Bukkit resolves Location worlds during YAML deserialization. Read again after loading
-    // every pocket world so saved anchors have live world references on server restart.
+    // the active pocket world so saved anchors have live references on server restart.
     if (file.exists())
       try {
         y.load(file);
@@ -170,8 +178,12 @@ final class PocketDimensions implements Listener {
     var section = y.getConfigurationSection("portals");
     if (section != null)
       for (String id : section.getKeys(false)) {
+        String insideWorld = y.getString("portals." + id + ".inside.world");
+        if (insideWorld != null && !insideWorld.equals(sharedWorld)) continue;
         Location out = readLocation(y, "portals." + id + ".outside");
         Location in = readLocation(y, "portals." + id + ".inside");
+        if (in != null && in.getWorld() != null && !in.getWorld().getName().equals(sharedWorld))
+          continue;
         if (out == null || in == null || out.getWorld() == null || in.getWorld() == null)
           throw new IllegalStateException("Missing world for saved portal " + id);
         portal =
@@ -180,22 +192,20 @@ final class PocketDimensions implements Listener {
                 UUID.fromString(y.getString("portals." + id + ".artifact")),
                 out,
                 in);
-        sharedWorld = in.getWorld().getName();
-        archives.add(sharedWorld);
+        break;
       }
     var players = y.getConfigurationSection("occupants");
     if (players != null)
       for (String id : players.getKeys(false))
-        occupants.put(UUID.fromString(id), players.getString(id));
-    if (sharedWorld == null && !archives.isEmpty())
-      sharedWorld = new ArrayList<>(archives).get(archives.size() - 1);
-    archives.remove(sharedWorld);
+        if (Objects.equals(sharedWorld, players.getString(id)) && sharedWorld != null)
+          occupants.put(UUID.fromString(id), sharedWorld);
     exit = portal != null ? portal.inside : readLocation(y, "exit");
     if (exit != null && !exit.getWorld().getName().equals(sharedWorld)) exit = null;
-    occupants.replaceAll((id, name) -> archives.contains(name) ? sharedWorld : name);
     refresh();
     for (Player p : Bukkit.getOnlinePlayers()) redirect(p);
     save();
+    obsolete.remove(sharedWorld);
+    for (String name : obsolete) retire(name);
   }
 
   private World world(String name) {
@@ -329,8 +339,6 @@ final class PocketDimensions implements Listener {
   void save() {
     var y = new YamlConfiguration();
     y.set("shared-world", sharedWorld);
-    y.set("archives", new ArrayList<>(archives));
-    y.set("reset-worlds", new ArrayList<>(resetWorlds));
     y.set("tick-timers", true);
     y.set("portal-ready-at", portalReadyAt);
     if (exit != null) writeLocation(y, "exit", exit);
@@ -399,24 +407,14 @@ final class PocketDimensions implements Listener {
   }
 
   private void track(Player p) {
-    if (p.getWorld().getName().equals(sharedWorld) || archives.contains(p.getWorld().getName()))
-      occupants.put(p.getUniqueId(), sharedWorld);
+    if (p.getWorld().getName().equals(sharedWorld)) occupants.put(p.getUniqueId(), sharedWorld);
     else occupants.remove(p.getUniqueId());
   }
 
   private void redirect(Player p) {
-    if (resetWorlds.contains(p.getWorld().getName())) {
-      if (!p.isDead()) {
-        Location dest = escape(p);
-        if (dest != null) p.teleport(dest);
-      }
-    } else if (archives.contains(p.getWorld().getName()) && sharedWorld != null) {
-      Location dest = landing(p, new Location(shared(), .5, 64, .5));
-      if (dest != null) {
-        dest.setYaw(p.getLocation().getYaw());
-        dest.setPitch(p.getLocation().getPitch());
-        p.teleport(dest);
-      }
+    if (inactivePocket(p.getWorld()) && !p.isDead()) {
+      Location dest = escape(p);
+      if (dest != null) p.teleport(dest);
     }
     track(p);
     if (portal == null && p.getWorld().getName().equals(sharedWorld) && exit == null) {
@@ -425,9 +423,9 @@ final class PocketDimensions implements Listener {
     }
   }
 
-  /** Emergency reset archives terrain/entities instead of deleting potentially valuable saves. */
+  /** Evacuate players, commit a fresh dimension, then delete the retired world saves. */
   String reset() {
-    Set<String> retired = new LinkedHashSet<>(archives);
+    Set<String> retired = new LinkedHashSet<>();
     if (sharedWorld != null) retired.add(sharedWorld);
     for (World w : Bukkit.getWorlds())
       if (w.getName().startsWith("mythic_pocket_")) retired.add(w.getName());
@@ -448,38 +446,62 @@ final class PocketDimensions implements Listener {
         return "Reset aborted: could not evacuate " + p.getName() + ". Portals remain unchanged.";
       p.setVelocity(new Vector());
     }
-    // Create and validate the replacement before retiring the authoritative world or pair.
-    World fresh = world("mythic_pocket_" + UUID.randomUUID());
-    Location freshExit = pad(fresh);
-    if (freshExit == null)
-      throw new IllegalStateException("Replacement pocket has no safe entrance");
     String previous = sharedWorld;
     Portal previousPortal = portal;
     Location previousExit = exit;
     long previousReady = portalReadyAt;
-    Set<String> previousArchives = new LinkedHashSet<>(archives);
-    Set<String> previousResets = new LinkedHashSet<>(resetWorlds);
     Map<UUID, String> previousOccupants = new HashMap<>(occupants);
-    sharedWorld = fresh.getName();
-    archives.addAll(retired);
-    resetWorlds.addAll(retired);
-    portal = null;
-    exit = freshExit;
-    portalReadyAt = 0;
-    occupants.clear();
+    List<String> unloaded = new ArrayList<>();
+    String freshName = "mythic_pocket_" + UUID.randomUUID();
     try {
+      World fresh = world(freshName);
+      Location freshExit = pad(fresh);
+      if (freshExit == null)
+        throw new IllegalStateException("Replacement pocket has no safe entrance");
+      for (String name : retired) {
+        World old = Bukkit.getWorld(name);
+        if (old != null) {
+          if (!old.getPlayers().isEmpty() || !Bukkit.unloadWorld(old, true))
+            throw new IllegalStateException("Cannot unload pocket world " + name);
+          unloaded.add(name);
+        }
+      }
+      sharedWorld = freshName;
+      portal = null;
+      exit = freshExit;
+      portalReadyAt = 0;
+      occupants.clear();
       save();
     } catch (RuntimeException ex) {
       sharedWorld = previous;
       portal = previousPortal;
       exit = previousExit;
       portalReadyAt = previousReady;
-      archives.clear();
-      archives.addAll(previousArchives);
-      resetWorlds.clear();
-      resetWorlds.addAll(previousResets);
+      occupants.clear();
       occupants.putAll(previousOccupants);
-      throw ex;
+      boolean cleaned = retire(freshName);
+      // Reload only worlds unloaded by this attempt, and rebind anchors to the live instance.
+      try {
+        for (String name : unloaded) world(name);
+        if (!unloaded.isEmpty()) {
+          if (portal != null)
+            portal =
+                new Portal(
+                    portal.id, portal.artifact, rebind(portal.outside), rebind(portal.inside));
+          if (exit != null) exit = rebind(exit);
+        }
+      } catch (RuntimeException recovery) {
+        recovery.addSuppressed(ex);
+        throw new IllegalStateException(
+            "Pocket reset recovery failed; previous world files retained", recovery);
+      }
+      plugin.getLogger().log(java.util.logging.Level.WARNING, "Pocket reset aborted", ex);
+      return "Reset aborted: "
+          + ex.getMessage()
+          + ". Existing dimension and portals retained."
+          + (cleaned
+              ? ""
+              : " Could not remove replacement folder " + freshName + "; see server log.");
     }
     plugin.abilities.purge(MythicType.REND);
     cooldowns.clear();
@@ -490,20 +512,127 @@ final class PocketDimensions implements Listener {
       boon(p, PotionEffectType.REGENERATION, 0, 0);
     }
     owned.clear();
-    plugin
-        .getLogger()
-        .info("Pocket dimension reset to " + sharedWorld + "; archived worlds: " + retired);
+    List<String> failures = new ArrayList<>();
+    for (String name : retired) if (!retire(name)) failures.add(name);
+    plugin.getLogger().info("Pocket dimension reset to " + sharedWorld);
     return "Pocket dimension reset. Players moved to spawn; portals and portal cooldowns cleared. "
-        + "Previous worlds preserved on disk. Rend and blink charges are unchanged.";
+        + "Rend and blink charges are unchanged. "
+        + (failures.isEmpty()
+            ? "Previous world folders deleted."
+            : "Could not delete previous world folders: "
+                + String.join(", ", failures)
+                + ". See server log for paths; these worlds will not be loaded or recreated.");
+  }
+
+  private Location rebind(Location at) {
+    Location rebound = at.clone();
+    rebound.setWorld(Bukkit.getWorld(at.getWorld().getName()));
+    return rebound;
+  }
+
+  private boolean inactivePocket(World w) {
+    return pocketWorld(w) && !w.getName().equals(sharedWorld);
+  }
+
+  /** Never load a retired world, traverse links, or delete outside the world container. */
+  private boolean retire(String name) {
+    try {
+      List<Path> folders = pocketFolders(name);
+      World old = Bukkit.getWorld(name);
+      if (old != null) {
+        if (!folders.contains(old.getWorldFolder().toPath().toRealPath()))
+          throw new IOException("Pocket world folder does not match " + folders);
+        for (Player p : new ArrayList<>(old.getPlayers())) redirect(p);
+        if (!old.getPlayers().isEmpty() || !Bukkit.unloadWorld(old, true))
+          throw new IOException("Cannot unload " + name);
+      }
+      for (Path folder : folders) deleteFolder(folder);
+      return true;
+    } catch (IOException | RuntimeException ex) {
+      plugin
+          .getLogger()
+          .log(
+              java.util.logging.Level.WARNING,
+              "Could not delete retired pocket folder "
+                  + name
+                  + " (world container: "
+                  + Bukkit.getWorldContainer()
+                  + ", level directory: "
+                  + Bukkit.getServer().getLevelDirectory()
+                  + ")",
+              ex);
+      return false;
+    }
+  }
+
+  private void deleteFolder(Path folder) throws IOException {
+    Files.walkFileTree(
+        folder,
+        new SimpleFileVisitor<>() {
+          @Override
+          public FileVisitResult visitFile(Path path, BasicFileAttributes attrs)
+              throws IOException {
+            Files.delete(path);
+            return FileVisitResult.CONTINUE;
+          }
+
+          @Override
+          public FileVisitResult postVisitDirectory(Path path, IOException error)
+              throws IOException {
+            if (error != null) throw error;
+            Files.delete(path);
+            return FileVisitResult.CONTINUE;
+          }
+
+          @Override
+          public FileVisitResult visitFileFailed(Path path, IOException error) throws IOException {
+            if (path.equals(folder) && error instanceof NoSuchFileException)
+              return FileVisitResult.CONTINUE;
+            throw error;
+          }
+        });
+  }
+
+  private List<Path> pocketFolders(String name) throws IOException {
+    Path relative = Path.of(name);
+    if (name.equals(sharedWorld)
+        || !name.startsWith("mythic_pocket_")
+        || relative.isAbsolute()
+        || relative.getNameCount() != 1
+        || name.contains("/")
+        || name.contains("\\"))
+      throw new IOException("Refusing to delete unverified pocket folder " + name);
+    Path configuredContainer = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
+    Path configuredLevel = Bukkit.getServer().getLevelDirectory().toAbsolutePath().normalize();
+    if (!configuredLevel.startsWith(configuredContainer))
+      throw new IOException("Level directory is outside world container: " + configuredLevel);
+    Path container = configuredContainer.toRealPath();
+    // Paper 26.2 keeps custom dimensions inside the primary save; older versions used siblings.
+    Path dimension =
+        container
+            .resolve(configuredContainer.relativize(configuredLevel))
+            .resolve("dimensions/minecraft")
+            .resolve(relative)
+            .normalize();
+    List<Path> folders = List.of(container.resolve(relative).normalize(), dimension);
+    for (Path folder : folders) {
+      if (!folder.startsWith(container) || folder.equals(container))
+        throw new IOException("Refusing to delete pocket folder " + folder);
+      Path current = container;
+      for (Path part : container.relativize(folder)) {
+        current = current.resolve(part);
+        if (Files.isSymbolicLink(current))
+          throw new IOException("Refusing to traverse pocket folder link " + current);
+      }
+    }
+    return folders;
   }
 
   private Location escape(Player p) {
     Location dest = landing(p, spawn(p));
     if (dest != null) return dest;
     for (World w : Bukkit.getWorlds())
-      if (!w.getName().startsWith("mythic_pocket_")
-          && !w.getName().equals(sharedWorld)
-          && !archives.contains(w.getName())) {
+      if (!w.getName().startsWith("mythic_pocket_") && !w.getName().equals(sharedWorld)) {
         dest = landing(p, w.getSpawnLocation());
         if (dest != null) return dest;
       }
@@ -512,7 +641,7 @@ final class PocketDimensions implements Listener {
 
   @EventHandler
   public void respawn(PlayerRespawnEvent e) {
-    if (resetWorlds.contains(e.getRespawnLocation().getWorld().getName())) {
+    if (inactivePocket(e.getRespawnLocation().getWorld())) {
       Location dest = escape(e.getPlayer());
       if (dest != null) e.setRespawnLocation(dest);
     }
@@ -644,7 +773,7 @@ final class PocketDimensions implements Listener {
       for (var a : plugin.store.artifacts.values()) if (a.type == MythicType.REND) recharge(a);
     }
     for (Player p : Bukkit.getOnlinePlayers()) {
-      if (tick % 20 == 0 && archives.contains(p.getWorld().getName())) redirect(p);
+      if (tick % 20 == 0 && inactivePocket(p.getWorld())) redirect(p);
       if (portal == null && exit == null && p.getWorld().getName().equals(sharedWorld)) redirect(p);
       int duration =
           eligible(p)
@@ -846,9 +975,7 @@ final class PocketDimensions implements Listener {
   }
 
   private boolean pocketWorld(World w) {
-    return w.getName().startsWith("mythic_pocket_")
-        || w.getName().equals(sharedWorld)
-        || archives.contains(w.getName());
+    return w.getName().startsWith("mythic_pocket_") || w.getName().equals(sharedWorld);
   }
 
   private Location spawn(Entity entity) {

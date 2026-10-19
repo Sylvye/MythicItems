@@ -1,6 +1,12 @@
-# Verification record — MythicItems 1.4.10
+# Verification record — MythicItems 1.4.11
 
-Latest verification: 2026-10-11 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
+Latest verification: 2026-10-16 with Java 25 and Paper 26.2 build 129. Native checks ran on the isolated loopback acceptance server; production worlds were not used.
+
+## Rend dimension lifecycle — 2026-10-16
+
+`clean build :nativeChecksJar` passed: 498 MythicItems, 128 ConfigurableCrafts, and 38 ItemLock tests (664 total; zero failures, errors, or skips). Coverage includes active-world migration and recreation, removal of obsolete references, legacy and Paper 26.2 dimension storage cleanup, repeated resets, inactive-player evacuation, cancelled evacuation, unload/save/creation failures, rollback anchor rebinding, deletion failure reporting, traversal rejection, and symlink safety.
+
+On a fresh isolated loopback Paper server, `nativechecks pockets`, `pocketsreload`, `pocketsreset`, and `pocketsresetreload` passed across three server starts. Active terrain, entities, and portals survived restart. Legacy folders were removed without loading them; missing retired worlds were not created. Reset evacuated players with inventory intact, unloaded the old dimension, deleted its actual storage, and left exactly one pocket folder and one loaded pocket after restart. Previous server saves were not used. Logs: `.gradle/rend-verification/clean-build.log` and `.gradle/rend-verification/rend-native-{initial,reset,restart}.log`. All isolated server processes stopped cleanly.
 
 ## Mythic custody and gameplay patches — 2026-10-11
 

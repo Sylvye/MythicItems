@@ -405,13 +405,21 @@ class PocketDimensionsTest {
   }
 
   @Test
-  void newestLegacyPairWinsAndOfflineOccupantsAreConsolidated() throws Exception {
+  void activeWorldWinsOverLegacyPairsAndStaleOccupantsAreDiscarded(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path container) throws Exception {
     open();
     var file = new java.io.File(fixture.plugin.getDataFolder(), "pockets.yml");
     var y = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
     String old = y.getConfigurationSection("portals").getKeys(false).iterator().next();
+    var extraFolder =
+        java.nio.file.Files.createDirectory(container.resolve("mythic_pocket_legacy"));
     var extra =
-        new org.mockbukkit.mockbukkit.world.WorldMock(new WorldCreator("mythic_pocket_legacy"));
+        new org.mockbukkit.mockbukkit.world.WorldMock(new WorldCreator("mythic_pocket_legacy")) {
+          @Override
+          public java.io.File getWorldFolder() {
+            return extraFolder.toFile();
+          }
+        };
     fixture.server.addWorld(extra);
     floor(extra);
     extra.getBlockAt(9, 64, 9).setType(Material.DIAMOND_BLOCK);
@@ -427,19 +435,26 @@ class PocketDimensionsTest {
     y.set(root + ".inside.x", .5);
     y.set(root + ".inside.y", 64);
     y.set(root + ".inside.z", .5);
-    y.set("occupants." + offline, inside.getName());
+    y.set("occupants." + offline, extra.getName());
     y.save(file);
-    pockets = new PocketDimensions(fixture.plugin);
-    y = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
-    assertEquals(extra.getName(), y.getString("shared-world"));
-    assertEquals(
-        java.util.Set.of(newest.toString()), y.getConfigurationSection("portals").getKeys(false));
-    assertEquals(extra.getName(), y.getString("occupants." + offline));
-    assertTrue(y.getStringList("archives").contains(inside.getName()));
-    assertFalse(pockets.protectedBlock(outside.getBlockAt(0, 64, 0)));
-    assertEquals(Material.DIAMOND_BLOCK, extra.getBlockAt(9, 64, 9).getType());
-    pockets = new PocketDimensions(fixture.plugin);
-    assertNotNull(pair());
+    try (var bukkit = mockStatic(Bukkit.class, CALLS_REAL_METHODS)) {
+      bukkit.when(Bukkit::getWorldContainer).thenReturn(container.toFile());
+      var paths = spy(fixture.server);
+      doReturn(container.resolve("primary")).when(paths).getLevelDirectory();
+      bukkit.when(Bukkit::getServer).thenReturn(paths);
+      pockets = new PocketDimensions(fixture.plugin);
+      y = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
+      assertEquals(inside.getName(), y.getString("shared-world"));
+      assertEquals(java.util.Set.of(old), y.getConfigurationSection("portals").getKeys(false));
+      assertNull(y.getString("occupants." + offline));
+      assertFalse(y.contains("archives"));
+      assertFalse(y.contains("worlds"));
+      assertTrue(pockets.protectedBlock(outside.getBlockAt(0, 64, 0)));
+      assertNull(Bukkit.getWorld(extra.getName()));
+      assertFalse(java.nio.file.Files.exists(extraFolder));
+      pockets = new PocketDimensions(fixture.plugin);
+      assertNotNull(pair());
+    }
   }
 
   @Test

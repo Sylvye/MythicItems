@@ -56,35 +56,12 @@ public final class NativeChecks extends JavaPlugin {
                   require(
                       w.getBlockAt(320, 63, 320).getType() == Material.WHITE_CONCRETE,
                       "new chunks retain white terrain");
-                  var archived = (Set<String>) field(pockets, "archives");
-                  if (!archived.isEmpty()) {
-                    try {
-                      Player returning =
-                          fake(
-                                  "ArchivedGuest",
-                                  getServer().getWorld(archived.iterator().next()),
-                                  4.5,
-                                  64,
-                                  4.5)
-                              .getBukkitEntity();
-                      returning.getInventory().setItem(4, new ItemStack(Material.DIAMOND, 7));
-                      call(
-                          pockets,
-                          "join",
-                          new Class[] {org.bukkit.event.player.PlayerJoinEvent.class},
-                          new org.bukkit.event.player.PlayerJoinEvent(
-                              returning, net.kyori.adventure.text.Component.empty()));
-                      require(
-                          returning.getWorld() == w, "archived player joins canonical dimension");
-                      require(
-                          returning.getInventory().getItem(4).getAmount() == 7,
-                          "redirection preserves inventory");
-                      returning.teleport(
-                          new Location(getServer().getWorlds().getFirst(), 20, 99, 20));
-                    } finally {
-                      clearFakes();
-                    }
-                  }
+                  require(
+                      getServer().getWorlds().stream()
+                              .filter(world -> world.getName().startsWith("mythic_pocket_"))
+                              .count()
+                          == 1,
+                      "only the active pocket is loaded after restart");
                   sender.sendMessage(
                       "NATIVE PASS pocketsreload: portal, building and entity restored");
                   return true;
@@ -2677,40 +2654,34 @@ public final class NativeChecks extends JavaPlugin {
             y.getString("current").equals(field(pockets, "sharedWorld")),
             "reset canonical world persisted");
         require(field(pockets, "portal") == null, "reset pair stays retired across restart");
-        World old = getServer().getWorld(y.getString("old"));
-        require(old != null, "archived reset world loaded");
-        old.loadChunk(0, 0);
         require(
-            old.getBlockAt(8, 64, 8).getType() == Material.DIAMOND_BLOCK,
-            "archived build retained across restart");
+            getServer().getWorld(y.getString("old")) == null,
+            "retired reset world is not loaded after restart");
         require(
-            old.getEntities().stream().anyMatch(e -> "ResetArchivePig".equals(e.getCustomName())),
-            "archived stored entity retained across restart");
-        Player returning = fake("ResetReturner", old, 4.5, 64, 4.5).getBukkitEntity();
-        returning.setRespawnLocation(new Location(outside, 20.5, 99, 20.5), true);
-        returning.getInventory().setItem(4, new ItemStack(Material.DIAMOND, 7));
-        call(
-            pockets,
-            "join",
-            new Class[] {org.bukkit.event.player.PlayerJoinEvent.class},
-            new org.bukkit.event.player.PlayerJoinEvent(
-                returning, net.kyori.adventure.text.Component.empty()));
+            !new java.io.File(getServer().getWorldContainer(), y.getString("old")).exists(),
+            "retired reset folder is not recreated after restart");
         require(
-            returning.getWorld() == outside, "offline reset occupant returns to ordinary spawn");
+            !getServer()
+                .getLevelDirectory()
+                .resolve("dimensions/minecraft")
+                .resolve(y.getString("old"))
+                .toFile()
+                .exists(),
+            "retired dimension storage is not recreated after restart");
         require(
-            returning.getInventory().getItem(4).getAmount() == 7,
-            "offline reset evacuation preserves inventory");
-        var respawn =
-            new org.bukkit.event.player.PlayerRespawnEvent(
-                returning, new Location(old, .5, 64, .5), false);
-        call(
-            pockets,
-            "respawn",
-            new Class[] {org.bukkit.event.player.PlayerRespawnEvent.class},
-            respawn);
+            getServer().getWorlds().stream()
+                    .filter(w -> w.getName().startsWith("mythic_pocket_"))
+                    .count()
+                == 1,
+            "only one active dimension after reset and restart");
+        var saved =
+            org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+                new java.io.File(mythics.getDataFolder(), "pockets.yml"));
         require(
-            respawn.getRespawnLocation().getWorld() == outside,
-            "reset prevents respawning into retired world");
+            !saved.contains("archives")
+                && !saved.contains("reset-worlds")
+                && !saved.contains("worlds"),
+            "historical dimensions are not persisted");
         return;
       }
       Object pair = field(pockets, "portal");
@@ -2793,10 +2764,14 @@ public final class NativeChecks extends JavaPlugin {
               && Boolean.FALSE.equals(fresh.getGameRuleValue(GameRule.DO_DAYLIGHT_CYCLE))
               && Boolean.FALSE.equals(fresh.getGameRuleValue(GameRule.DO_MOB_SPAWNING)),
           "reset preserves pocket rules");
+      require(getServer().getWorld(old.getName()) == null, "retired world unloaded");
+      require(!old.getWorldFolder().exists(), "retired terrain and entities deleted");
       require(
-          old.getBlockAt(8, 64, 8).getType() == Material.DIAMOND_BLOCK && stored.isValid(),
-          "reset archives builds and stored entities intact");
-      old.save();
+          getServer().getWorlds().stream()
+                  .filter(w -> w.getName().startsWith("mythic_pocket_"))
+                  .count()
+              == 1,
+          "one active dimension after reset");
       getDataFolder().mkdirs();
       y.set("old", old.getName());
       y.set("current", fresh.getName());
