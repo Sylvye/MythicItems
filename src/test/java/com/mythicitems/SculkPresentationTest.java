@@ -51,6 +51,12 @@ class SculkPresentationTest {
           .000001);
       assertEquals(points, artifact.xp);
     }
+    artifact.absorbXp = false;
+    f.plugin.abilities.tick();
+    assertTrue(
+        net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
+            .serialize(bars.get(f.player.getUniqueId()).get("resource:sculk-bank").name())
+            .contains("Absorb mode: OFF"));
     setting("cap", 20);
     artifact.xp = StateStore.xpAtLevel(29);
     f.plugin.abilities.tick();

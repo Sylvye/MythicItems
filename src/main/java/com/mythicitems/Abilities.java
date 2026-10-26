@@ -36,6 +36,7 @@ public final class Abilities implements Listener {
   final EvokerWrath wrath;
   private long tick;
   private final Map<UUID, Charge> charges = new HashMap<>();
+  private final Map<UUID, Long> absorbToggleCooldowns = new HashMap<>();
   private final Map<UUID, BossBar> bars = new HashMap<>();
   private final Map<UUID, Map<String, BossBar>> cooldownBars = new HashMap<>();
   private final DormantWarnings dormant;
@@ -210,6 +211,18 @@ public final class Abilities implements Listener {
     if (e.getHand() == EquipmentSlot.OFF_HAND && plugin.protection.offhandBlocked(p)) return;
     if (!settings.active(a.type) || !p.hasPermission("mythicitems.use")) return;
     e.setUseInteractedBlock(Event.Result.DENY);
+    if (a.type == MythicType.SCULK && p.isSneaking()) {
+      e.setUseItemInHand(Event.Result.DENY);
+      if (absorbToggleCooldowns.getOrDefault(a.id, Long.MIN_VALUE) > tick) return;
+      cancelCharge(p);
+      absorbToggleCooldowns.put(a.id, tick + 20);
+      a.absorbXp = !a.absorbXp;
+      plugin.store.save();
+      plugin.items.refresh(e.getItem());
+      p.sendActionBar(Items.text("Absorb mode: " + (a.absorbXp ? "ON" : "OFF"), a.type.color));
+      p.playSound(p.getLocation(), "minecraft:block.sculk.place", SoundCategory.PLAYERS, 1, 1);
+      return;
+    }
     Charge existing = charges.get(p.getUniqueId());
     if (existing != null && existing.hand != e.getHand()) {
       suspend(p);
@@ -812,6 +825,7 @@ public final class Abilities implements Listener {
 
   void tick() {
     tick++;
+    absorbToggleCooldowns.values().removeIf(deadline -> deadline <= tick);
     wrath.tick();
     creakingDrain.tick();
     barrage.tick();
@@ -1260,6 +1274,7 @@ public final class Abilities implements Listener {
     Player p = e.getPlayer();
     if (!passive(p, MythicType.SCULK)) return;
     var a = plugin.protection.inventory(p);
+    if (!a.absorbXp) return;
     int available = e.getExperienceOrb().getExperience();
     int deposit =
         Math.min(
@@ -1277,6 +1292,7 @@ public final class Abilities implements Listener {
   public void xp(PlayerExpChangeEvent e) {
     if (!passive(e.getPlayer(), MythicType.SCULK) || e.getAmount() <= 0) return;
     var a = plugin.protection.inventory(e.getPlayer());
+    if (!a.absorbXp) return;
     int n =
         Math.min(
             e.getAmount(),
@@ -1980,7 +1996,8 @@ public final class Abilities implements Listener {
                     + Items.format(StateStore.levelAtXp(a.xp))
                     + " / "
                     + settings.integer(a.type, "cap")
-                    + " levels",
+                    + " levels · Absorb mode: "
+                    + (a.absorbXp ? "ON" : "OFF"),
                 StateStore.levelAtXp(a.xp),
                 settings.integer(a.type, "cap"),
                 false,
@@ -2088,6 +2105,7 @@ public final class Abilities implements Listener {
   }
 
   void shutdown() {
+    absorbToggleCooldowns.clear();
     barrage.shutdown();
     if (plugin.angels != null) plugin.angels.shutdown();
     wrath.clear();

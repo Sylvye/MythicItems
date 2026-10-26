@@ -11,6 +11,20 @@ class StateStoreTest {
   @TempDir Path folder;
 
   @Test
+  void absorptionPersistsAndLegacyJewelsDefaultToOn() throws Exception {
+    var store = new StateStore(folder);
+    var a = store.create(MythicType.SCULK);
+    assertTrue(a.absorbXp);
+    a.absorbXp = false;
+    store.save();
+    assertFalse(new StateStore(folder).artifacts.get(a.id).absorbXp);
+    var file = folder.resolve("state.yml");
+    java.nio.file.Files.writeString(
+        file, java.nio.file.Files.readString(file).replace("    absorb-xp: false\n", ""));
+    assertTrue(new StateStore(folder).artifacts.get(a.id).absorbXp);
+  }
+
+  @Test
   void queuedSnapshotsAreIndependentAndShutdownPersistsLatestCompleteState() throws Exception {
     UUID id;
     UUID holder = UUID.randomUUID();

@@ -8,6 +8,8 @@ Dormant-item warnings now appear in the action bar, refreshing once per second f
 
 ## Consistency update — 1.4.12
 
+The Sculk-Encrusted Jewel defaults to **Absorb mode: ON**. Shift + right-click toggles absorption; OFF lets XP orbs repair Mending gear and grants remaining XP normally. The jewel remembers this setting, displays it in lore and the bank bar, and can use its blast in either state. Toggling cancels an active charge without spending XP.
+
 Cooldown/resource bars now follow the functioning mythic throughout your inventory. Extra mythics show an action bar warning when acquired and while held. Entity right-click charging, custody cleanup and timer labels are consistent across items; only Tomus charges are interrupted by damage. Offhand Hexed Totems can revive while food or a shield occupies the main hand. Sculk bank and charging bars can appear together; short Holy Flight cooldowns start with a full bar. Dial recovery/disable clears both temporary health-loss effects, including unloaded copies on their next load.
 
 Fresh defaults and resets match the supplied settings; existing operator values and toggles are preserved. All primaries start enabled. See [CONSISTENCY_REVIEW.md](CONSISTENCY_REVIEW.md) for the complete behavior matrix, default changes and compatibility details. Replace the old MythicItems JAR with `MythicItems-1.4.13.jar`; the existing resource pack, ConfigurableCrafts 0.2.3 and ItemLock 0.2.0 remain compatible.

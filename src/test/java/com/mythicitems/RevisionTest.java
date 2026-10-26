@@ -252,6 +252,7 @@ class RevisionTest {
     plugin.abilities.purge(MythicType.GUARDIAN);
     player.getInventory().clear();
     plugin.store.artifacts.clear();
+    player.setSneaking(false);
     var sculk = fixture.grant(MythicType.SCULK);
     sculk.xp = 1000;
     plugin.abilities.use(

@@ -119,11 +119,13 @@ public final class Items {
         component = component.append(text(" · " + line.trigger(), NamedTextColor.YELLOW));
       lore.add(component);
     }
-    if (a != null && t == MythicType.SCULK)
+    if (a != null && t == MythicType.SCULK) {
+      lore.add(text("Absorb mode: " + (a.absorbXp ? "ON" : "OFF"), t.color));
       lore.add(
           text(
               "Bank: " + String.format(Locale.ROOT, "%.1f", StateStore.levelAtXp(a.xp)) + " levels",
               t.color));
+    }
     if (a != null && t.angel()) {
       lore.add(text("Revival: " + a.charges + " / 1", t.color));
     }
@@ -230,6 +232,12 @@ public final class Items {
             "Sculk sensors and Wardens ignore you.",
             "Block Darkness and store earned XP.");
         detail(lore, "XP capacity: " + f(t, "cap") + " levels");
+        ability(
+            lore,
+            "Absorb Mode",
+            "Shift + Right Click",
+            "Toggle XP absorption on or off.",
+            "Turn off to repair Mending gear with XP.");
         ability(
             lore,
             MythicAbility.DETONATION.title,

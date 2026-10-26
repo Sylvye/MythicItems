@@ -303,7 +303,10 @@ class ConsistencyTest {
       doReturn(new PocketDimensions.Action(!sneak, null)).when(p.pockets).prepare(any(), any());
     }
     use();
-    if (type == MythicType.SCULK || type == MythicType.TOTEM) assertSame(old, charge());
+    if (type == MythicType.SCULK) {
+      assertNull(charge());
+      assertFalse(artifact.absorbXp);
+    } else if (type == MythicType.TOTEM) assertSame(old, charge());
     else {
       assertNotSame(old, charge());
       assertNotNull(charge());

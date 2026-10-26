@@ -10,6 +10,7 @@ public final class StateStore implements AutoCloseable {
     public final UUID id;
     public final MythicType type;
     public int xp, charges = 3;
+    public boolean absorbXp = true;
     public long recharge, night = Long.MIN_VALUE;
     public long revision;
     public double healthDeficit;
@@ -107,6 +108,7 @@ public final class StateStore implements AutoCloseable {
         if (t == null) throw new IllegalStateException("Unknown saved artifact " + id);
         var a = new Artifact(UUID.fromString(id), t);
         a.xp = s.getInt("xp");
+        a.absorbXp = s.getBoolean("absorb-xp", true);
         a.charges = s.getInt("charges", t.angel() ? 1 : 3);
         a.holyPower = Math.max(0, s.getDouble("holy-power", t == MythicType.SERAPH ? 100 : 0));
         a.holyRecoveryTicks = Math.max(0, s.getInt("holy-recovery-ticks"));
@@ -217,6 +219,7 @@ public final class StateStore implements AutoCloseable {
       String p = "artifacts." + a.id + ".";
       y.set(p + "type", a.type.key);
       y.set(p + "xp", a.xp);
+      if (a.type == MythicType.SCULK) y.set(p + "absorb-xp", a.absorbXp);
       y.set(p + "charges", a.charges);
       y.set(p + "recharge", a.recharge);
       y.set(p + "night", a.night);
