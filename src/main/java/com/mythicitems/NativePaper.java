@@ -299,8 +299,7 @@ final class NativePaper implements NativeBridge {
   private volatile Set<UUID> dialHolders = Set.of();
   private volatile long ticks;
 
-  private record Subject(
-      int id, UUID world, Vec3 position, ClientboundEntityEventPacket hurtFlash) {}
+  private record Subject(int id, UUID player, UUID world, Vec3 position) {}
 
   private record InstalledSensor(
       net.minecraft.world.entity.monster.creaking.Creaking entity,
@@ -550,9 +549,9 @@ final class NativePaper implements NativeBridge {
             p.getEntityId(),
             new Subject(
                 p.getEntityId(),
+                p.getUniqueId(),
                 p.getWorld().getUID(),
-                new Vec3(l.getX(), l.getY(), l.getZ()),
-                new ClientboundEntityEventPacket(((CraftPlayer) p).getHandle(), (byte) 2)));
+                new Vec3(l.getX(), l.getY(), l.getZ())));
         if (!p.isDead() && ticks >= ambience.getOrDefault(p.getUniqueId(), 0L)) {
           p.getWorld()
               .playSound(
@@ -739,8 +738,15 @@ final class NativePaper implements NativeBridge {
     if (message instanceof ClientboundDamageEventPacket damage) {
       Subject subject = cursed.get(damage.entityId());
       if (subject != null) {
-        // Event 2 performs the hurt flash without playing the client's player damage sound.
-        return List.of(subject.hurtFlash, sound(subject, false));
+        // Preserve vanilla hurt feedback and source attribution. The local player's
+        // sound override ignores silent metadata; remote player damage plays no local cue.
+        List<Packet<? super ClientGamePacketListener>> output = new ArrayList<>();
+        output.add(damage);
+        if (subject.player.equals(viewer))
+          output.add(new ClientboundStopSoundPacket(
+              damage.sourceType().value().effects().sound().location(), SoundSource.PLAYERS));
+        output.add(sound(subject, false));
+        return List.of(new ClientboundBundlePacket(output));
       }
     }
     if (message instanceof ClientboundEntityEventPacket event && event.getEventId() == 3) {
@@ -777,7 +783,7 @@ final class NativePaper implements NativeBridge {
         : key.startsWith("minecraft:entity.player.hurt");
   }
 
-  private static Object sound(Subject subject, boolean death) {
+  private static ClientboundSoundPacket sound(Subject subject, boolean death) {
     return new ClientboundSoundPacket(
         Holder.direct(death ? SoundEvents.ZOMBIE_DEATH : SoundEvents.ZOMBIE_HURT),
         SoundSource.PLAYERS,

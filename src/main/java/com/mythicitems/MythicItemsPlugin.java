@@ -20,6 +20,7 @@ public class MythicItemsPlugin extends JavaPlugin {
   Protection protection;
   Abilities abilities;
   Combat combat;
+  DeathMessages deaths;
   HeartRevival hearts;
   AngelHearts angels;
   final MythicBars bossBars = new MythicBars();
@@ -50,6 +51,7 @@ public class MythicItemsPlugin extends JavaPlugin {
       locks.registry().remove("mythic_spyglass");
       protection = new Protection(this);
       combat = new Combat(this);
+      deaths = new DeathMessages(this);
       nativeBridge = NativeBridge.create(this);
       abilities = new Abilities(this);
       hearts = new HeartRevival(this);
@@ -175,7 +177,7 @@ public class MythicItemsPlugin extends JavaPlugin {
         }
       locks.registry().flush();
       for (var type : List.copyOf(store.pendingAllowanceResets)) resetAllowance(type);
-      for (var listener : List.of(protection, hearts, angels, abilities, menus, pockets))
+      for (var listener : List.of(protection, hearts, angels, abilities, menus, pockets, deaths))
         getServer().getPluginManager().registerEvents(listener, this);
       Objects.requireNonNull(getCommand("mythics")).setExecutor(menus);
       Objects.requireNonNull(getCommand("mythics")).setTabCompleter(menus);

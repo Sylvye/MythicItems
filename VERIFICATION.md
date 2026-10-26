@@ -1,3 +1,19 @@
+## Native undead hurt feedback — 2026-10-26
+
+The pre-existing zombie audio transform discarded `ClientboundDamageEventPacket` and emitted entity event 2. In Minecraft 26.2, event 2 invokes `onKineticHit`; the damage packet invokes `handleDamageEvent`, which sets vanilla hurt timing and drives the red flash. The old packet assertions therefore did not establish that undead players flashed red.
+
+The transform now retains the original damage packet unchanged and bundles it with the zombie sound. The damaged player's own connection also receives a stop-sound packet for the precise cue derived from the original damage type, immediately after damage and before the zombie sound. Observers receive no stop-sound packet. The planned temporary silent-metadata approach was discarded after inspecting the cached Minecraft 26.2 client: `Player.playSound` and `LocalPlayer.playSound` bypass `Entity.isSilent`. No silence metadata, manual hurt timer, synthetic hurt event, additional damage, or server-side silence changes are used. Minecraft's stop-sound protocol targets a sound identifier/category rather than an individual sound instance; restricting it to the victim avoids interrupting observers' unrelated audio.
+
+`bash gradlew :test` filtered to `DeathMessagesTest`, `CombatPatchTest`, and `HeartRevivalTest` passed **44 tests, zero failures, errors, or skips**. `jar nativeChecksJar` passed. Logs: `/tmp/mythic-undead-tests.log`, `/tmp/mythic-undead-native-build.log`.
+
+On isolated Paper 26.2 build 129, `nativechecks undeadhurt`, `nativechecks deathmessages`, and the updated `nativechecks combat` passed. Checks cover Blazing/Withered self and observer packets, unchanged original source/attacker data, ordered bundling, exact normal/fire sound cancellation only for the victim, one zombie sound, unchanged silence, ordinary-player passthrough, real accepted/cooldown-rejected/cancelled hits, knockback, and native revival. Combat checks also cover mitigation, absorption, and all four heart revivals. Logs: `test-server/undead-hurt-native-check.log`, `test-server/undead-hurt-combat-native-check.log`. The server stopped cleanly and its original plugin JARs were restored. Packet checks and cached client bytecode establish the native feedback path; no graphical-client red-flash or audible playback verification was performed.
+
+## Custom mythic death messages — 2026-10-26
+
+`bash gradlew :test` with filters for `DeathMessagesTest`, `AngelHeartsTest`, `HeartRevivalTest`, `CombatPatchTest`, `GeysersTest`, and `PaleBarrageTest`, plus `jar nativeChecksJar`, passed: **75 tests, zero failures, errors, or skips**. Coverage includes all 14 exact templates, summon/projectile metadata, empowered Smite, ordinary versus Blazing melee, nested ability contexts, cancellation, revival, suppression, environmental deaths, and wither removal/replacement/expiry. Build log: `/tmp/mythic-death-tests.log`.
+
+`nativechecks deathmessages` passed on the isolated loopback Paper 26.2 build 129 server. It exercises all templates with visible and invisible killers through real normal, magic, and true-damage pipelines, plus lethal attributed wither. A test listener reproduces Judgment's existing HIGHEST argument-masking logic; Judgment itself was neither modified nor installed for this check. Native death logs confirm English fallback rendering, possessive messages, masked names, and preserved real killer credit. Log: `test-server/death-messages-native-check.log`. The server stopped cleanly and its original plugin JARs were restored. No graphical-client verification was performed.
+
 # Verification record — MythicItems 1.4.13
 
 Latest verification: 2026-10-19 with Java 25 and Paper 26.2 build 129. Native checks ran on a fresh isolated loopback acceptance server; production worlds and the existing test-server worlds were not used.

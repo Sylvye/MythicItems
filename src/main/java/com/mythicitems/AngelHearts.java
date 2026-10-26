@@ -182,8 +182,11 @@ final class AngelHearts implements Listener {
   private void damage(Player owner, LivingEntity target, double amount, boolean trueDamage) {
     damageContexts.push(new DamageContext(owner, target, !trueDamage));
     try {
-      if (trueDamage) plugin.nativeBridge.trueDamage(owner, target, amount);
-      else plugin.nativeBridge.guardianDamage(owner, target, amount);
+      plugin.deaths.damage(owner, target,
+          trueDamage ? MythicAttack.HOLY_FIRE : MythicAttack.JUDGMENT, () -> {
+            if (trueDamage) plugin.nativeBridge.trueDamage(owner, target, amount);
+            else plugin.nativeBridge.guardianDamage(owner, target, amount);
+          });
     } finally {
       damageContexts.pop();
     }
@@ -1042,7 +1045,8 @@ final class AngelHearts implements Listener {
         || !plugin.abilities.eligibleWild(owner, victim)) return true;
     damageContexts.push(new DamageContext(owner, victim, false));
     try {
-      plugin.nativeBridge.magicDamage(owner, victim, amount);
+      plugin.deaths.damage(owner, victim, MythicAttack.JUDGMENT,
+          () -> plugin.nativeBridge.magicDamage(owner, victim, amount));
     } finally {
       damageContexts.pop();
     }
@@ -1099,7 +1103,8 @@ final class AngelHearts implements Listener {
   private void magicDamage(Player owner, LivingEntity target, double amount) {
     damageContexts.push(new DamageContext(owner, target, false));
     try {
-      plugin.nativeBridge.magicPulse(owner, target, amount);
+      plugin.deaths.damage(owner, target, MythicAttack.FLIGHT,
+          () -> plugin.nativeBridge.magicPulse(owner, target, amount));
     } finally {
       damageContexts.pop();
     }
@@ -1183,6 +1188,7 @@ final class AngelHearts implements Listener {
         || !plugin.abilities.eligibleWild(p, target)) return;
     event.setDamage(event.getDamage() + v("critical-damage"));
     criticals.put(event, a);
+    plugin.deaths.mark(event, p, MythicAttack.SMITE);
   }
 
   @EventHandler(priority = EventPriority.MONITOR)

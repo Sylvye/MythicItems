@@ -1049,7 +1049,8 @@ final class PocketDimensions implements Listener {
           || !intersects(owner, entity, start, end)) continue;
       if (entity instanceof Player victim) {
         if (!plugin.abilities.eligible(owner, victim)) continue;
-        if (v("damage") > 0 && !plugin.nativeBridge.trueDamage(owner, victim, v("damage")))
+        if (v("damage") > 0 && !plugin.deaths.during(owner, victim, MythicAttack.REND,
+            () -> plugin.nativeBridge.trueDamage(owner, victim, v("damage"))))
           continue;
         int ticks = (int) Math.round(v("blindness") * 20);
         if (ticks > 0 && !victim.isDead())

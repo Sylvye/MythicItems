@@ -20,6 +20,7 @@ final class Geysers {
   }
 
   private final java.util.function.Predicate<org.bukkit.event.entity.EntityDamageEvent> accepted;
+  private final DeathMessages deaths;
   private final Settings settings;
   private final NativeBridge nativeBridge;
   private final BiPredicate<Player, LivingEntity> eligible;
@@ -36,6 +37,16 @@ final class Geysers {
       NativeBridge nativeBridge,
       BiPredicate<Player, LivingEntity> eligible,
       java.util.function.Predicate<org.bukkit.event.entity.EntityDamageEvent> accepted) {
+    this(settings, nativeBridge, eligible, accepted, null);
+  }
+
+  Geysers(
+      Settings settings,
+      NativeBridge nativeBridge,
+      BiPredicate<Player, LivingEntity> eligible,
+      java.util.function.Predicate<org.bukkit.event.entity.EntityDamageEvent> accepted,
+      DeathMessages deaths) {
+    this.deaths = deaths;
     this.accepted = accepted;
     this.settings = settings;
     this.nativeBridge = nativeBridge;
@@ -60,7 +71,8 @@ final class Geysers {
     boolean nested = damageAttempts.containsKey(id);
     var previous = damageAttempts.put(id, null);
     try {
-      target.damage(amount, owner);
+      if (deaths == null) target.damage(amount, owner);
+      else deaths.damage(owner, target, MythicAttack.GEYSER, () -> target.damage(amount, owner));
       var event = damageAttempts.get(id);
       // API-only fixtures may not dispatch the native damage event.
       if (event == null) event = target.getLastDamageCause();

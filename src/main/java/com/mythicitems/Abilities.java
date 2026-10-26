@@ -117,7 +117,7 @@ public final class Abilities implements Listener {
             () -> plugin.getConfig().getLong("creaking-purge-epoch", 0));
     barrage = new PaleBarrage(p, this::eligibleWild);
     sculkParticles = new SculkParticles(settings);
-    geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild, p.combat::accepted);
+    geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild, p.combat::accepted, p.deaths);
     for (var world : p.getServer().getWorlds())
       for (var entity : world.getEntities()) {
         creakingDrain.adopt(entity);
@@ -771,7 +771,8 @@ public final class Abilities implements Listener {
 
   private void hit(Player p, LivingEntity target, double damage, double knockback) {
     var previous = target.getLastDamageCause();
-    plugin.nativeBridge.magicPulse(p, target, damage);
+    plugin.deaths.damage(p, target, MythicAttack.BLAST,
+        () -> plugin.nativeBridge.magicPulse(p, target, damage));
     var last = target.getLastDamageCause();
     if (last != previous && plugin.combat.accepted(last)) {
       Vector dir = target.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
@@ -784,7 +785,8 @@ public final class Abilities implements Listener {
     var previous = target.getLastDamageCause();
     guardianHits.add(target.getUniqueId());
     try {
-      plugin.nativeBridge.magicPulse(owner, target, damage);
+      plugin.deaths.damage(owner, target, MythicAttack.LASER,
+          () -> plugin.nativeBridge.magicPulse(owner, target, damage));
     } finally {
       guardianHits.remove(target.getUniqueId());
     }
@@ -1417,6 +1419,18 @@ public final class Abilities implements Listener {
     if (!plugin.combat.accepted(e)) return;
     Player source = attacker(e);
     if (source != null && e.getEntity() instanceof LivingEntity target) {
+      Entity origin = damageOrigin(e.getDamager());
+      if (Summons.owner(origin) != null)
+        plugin.deaths.mark(e, source, origin instanceof Creaking ? MythicAttack.GARDEN
+            : origin instanceof EvokerFangs ? MythicAttack.FANGS : MythicAttack.LEGION);
+      else if (e.getDamager() instanceof WitherSkull skull
+          && skull.getPersistentDataContainer().has(SKULL))
+        plugin.deaths.mark(e, source, MythicAttack.SALVO);
+      else if (e.getDamager() instanceof Player && passive(source, MythicType.BLAZING)
+          && !plugin.angels.abilityHit(e) && !plugin.combat.abilityHit(e)
+          && (e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
+              || e.getCause() == EntityDamageEvent.DamageCause.ENTITY_SWEEP_ATTACK))
+        plugin.deaths.mark(e, source, MythicAttack.INFECTION);
       wrath.slow(e, target);
       credit.put(target.getUniqueId(), source.getUniqueId());
       creditTime.put(target.getUniqueId(), tick);
@@ -1430,11 +1444,11 @@ public final class Abilities implements Listener {
           && eligibleWild(source, target)
           && isNight(source.getWorld())
           && settings.on(MythicType.BLAZING, "wither-level"))
-        target.addPotionEffect(
+        plugin.deaths.wither(source, target, () -> target.addPotionEffect(
             new PotionEffect(
                 PotionEffectType.WITHER,
                 (int) (v(MythicType.BLAZING, "wither-time") * 20),
-                settings.integer(MythicType.BLAZING, "wither-level") - 1));
+                settings.integer(MythicType.BLAZING, "wither-level") - 1)));
       if (target instanceof Player victim) {
         cureHits.remove(victim.getUniqueId());
         var victimHeart = plugin.protection.bound(victim);

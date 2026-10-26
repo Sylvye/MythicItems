@@ -120,7 +120,8 @@ final class HeartRevival implements Listener {
       away.setY(0);
       if (away.lengthSquared() < 1e-8) away = new Vector(1, 0, 0);
       target.setVelocity(away.normalize().multiply(1.5).setY(.4));
-      target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 600, 1));
+      plugin.deaths.wither(player, target,
+          () -> target.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 600, 1)));
     }
   }
 

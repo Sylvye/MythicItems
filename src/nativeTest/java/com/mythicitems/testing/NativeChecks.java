@@ -32,6 +32,16 @@ public final class NativeChecks extends JavaPlugin {
         .setExecutor(
             (sender, command, label, args) -> {
               try {
+                if (args.length == 1 && args[0].equals("undeadhurt")) {
+                  undeadHurtChecks();
+                  sender.sendMessage("NATIVE PASS undeadhurt");
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("deathmessages")) {
+                  deathMessageChecks();
+                  sender.sendMessage("NATIVE PASS deathmessages");
+                  return true;
+                }
                 if (args.length == 2 && args[0].equals("gardenbenchmark")) {
                   gardenBenchmark(args[1]);
                   return true;
@@ -207,6 +217,238 @@ public final class NativeChecks extends JavaPlugin {
   }
 
   private final List<net.minecraft.server.level.ServerPlayer> fakes = new ArrayList<>();
+
+  private static List<Object> flattenPackets(List<?> output) {
+    List<Object> flat = new ArrayList<>();
+    for (Object packet : output) {
+      if (packet instanceof net.minecraft.network.protocol.game.ClientboundBundlePacket bundle) {
+        List<Object> children = new ArrayList<>();
+        bundle.subPackets().forEach(children::add);
+        flat.addAll(flattenPackets(children));
+      } else flat.add(packet);
+    }
+    return flat;
+  }
+
+  private static void assertNativeHurt(List<?> output,
+      net.minecraft.network.protocol.game.ClientboundDamageEventPacket original, boolean self)
+      throws Exception {
+    var flat = flattenPackets(output);
+    int index = flat.indexOf(original);
+    int soundOffset = self ? 2 : 1;
+    require(index >= 0 && index + soundOffset < flat.size(), "original damage packet retained in order");
+    require(flat.get(index) == original, "damage source and attacker packet preserved unchanged");
+    if (self) {
+      require(flat.get(index + 1) instanceof net.minecraft.network.protocol.game.ClientboundStopSoundPacket,
+          "native sound-only cancellation follows damage");
+      var stop = (net.minecraft.network.protocol.game.ClientboundStopSoundPacket) flat.get(index + 1);
+      require(stop.getName().equals(original.sourceType().value().effects().sound().location())
+          && stop.getSource() == net.minecraft.sounds.SoundSource.PLAYERS,
+          "only the damage source's exact player hurt cue is stopped");
+    } else require(flat.stream().noneMatch(p -> p instanceof
+        net.minecraft.network.protocol.game.ClientboundStopSoundPacket), "observer audio never stopped");
+    require(flat.get(index + soundOffset) instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket,
+        "replacement zombie sound follows native damage");
+    require(soundCount(flat, "minecraft:entity.zombie.hurt") == 1, "one zombie hurt sound");
+    require(flat.stream().filter(p -> p == original).count() == 1, "one original damage packet");
+    require(flat.stream().noneMatch(p -> p instanceof
+        net.minecraft.network.protocol.game.ClientboundEntityEventPacket e && e.getEventId() == 2),
+        "no synthetic kinetic-hit event");
+  }
+
+  private void undeadHurtChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    boolean pvp = world.getPVP();
+    world.setPVP(true);
+    Object bridge = field(mythics, "nativeBridge");
+    Object protection = field(mythics, "protection");
+    var events = new org.bukkit.event.Listener() {
+      boolean cancel;
+      @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
+      public void damage(org.bukkit.event.entity.EntityDamageEvent event) {
+        if (cancel) event.setCancelled(true);
+      }
+    };
+    getServer().getPluginManager().registerEvents(events, this);
+    try {
+      purge(MythicType.BLAZING);
+      var owner = fake("HurtAttacker", world, 20, 99, 20);
+      var target = fake("HurtUndead", world, 22, 99, 20);
+      var observer = fake("HurtObserver", world, 24, 99, 20);
+      for (var handle : List.of(owner, target, observer))
+        call(handle.connection, "markClientLoaded", new Class[] {});
+      Player victim = target.getBukkitEntity();
+      for (MythicType type : List.of(MythicType.BLAZING, MythicType.WITHERED)) {
+        call(protection, "cure", new Class[] {Player.class}, victim);
+        victim.getInventory().clear();
+        grant(victim, type);
+        call(bridge, "tick", new Class[] {});
+        var damage = new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(
+            target, target.damageSources().playerAttack(owner));
+        for (var viewer : List.of(target, observer)) {
+          packets(viewer);
+          viewer.connection.send(damage);
+          assertNativeHurt(packets(viewer), damage, viewer == target);
+          viewer.connection.send(new net.minecraft.network.protocol.game.ClientboundBundlePacket(List.of(damage)));
+          assertNativeHurt(packets(viewer), damage, viewer == target);
+          var burning = new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(
+              target, target.damageSources().onFire());
+          viewer.connection.send(burning);
+          assertNativeHurt(packets(viewer), burning, viewer == target);
+        }
+        require(!victim.isSilent(), "sound replacement never changed server silence");
+        victim.setSilent(true);
+        call(bridge, "tick", new Class[] {});
+        for (var viewer : List.of(target, observer)) {
+          packets(viewer);
+          viewer.connection.send(damage);
+          assertNativeHurt(packets(viewer), damage, viewer == target);
+        }
+        require(victim.isSilent(), "existing server silence preserved");
+        victim.setSilent(false);
+        call(bridge, "tick", new Class[] {});
+        packets(target);
+        victim.setHealth(Math.min(20, victim.getAttribute(Attribute.MAX_HEALTH).getValue()));
+        victim.setNoDamageTicks(0);
+        victim.setVelocity(new org.bukkit.util.Vector());
+        double before = victim.getHealth();
+        victim.damage(2, owner.getBukkitEntity());
+        require(victim.getHealth() < before, "accepted " + type + " hit loses health");
+        require(victim.getNoDamageTicks() > 0, "native hurt cooldown retained");
+        require(victim.getVelocity().lengthSquared() > 0, "native knockback retained");
+        var accepted = flattenPackets(packets(target));
+        var realDamage = accepted.stream().filter(p -> p instanceof
+            net.minecraft.network.protocol.game.ClientboundDamageEventPacket).findFirst().orElseThrow();
+        assertNativeHurt(accepted,
+            (net.minecraft.network.protocol.game.ClientboundDamageEventPacket) realDamage, true);
+        before = victim.getHealth();
+        victim.damage(1, owner.getBukkitEntity());
+        require(victim.getHealth() == before, "cooldown rejected hit preserves health");
+        require(flattenPackets(packets(target)).stream().noneMatch(p -> p instanceof
+            net.minecraft.network.protocol.game.ClientboundDamageEventPacket), "rejected hit creates no hurt packet");
+        events.cancel = true;
+        victim.setNoDamageTicks(0);
+        victim.damage(2, owner.getBukkitEntity());
+        require(victim.getHealth() == before, "cancelled hit preserves health");
+        require(flattenPackets(packets(target)).stream().noneMatch(p -> p instanceof
+            net.minecraft.network.protocol.game.ClientboundDamageEventPacket), "cancelled hit creates no hurt packet");
+        events.cancel = false;
+        victim.setHealth(1);
+        victim.setNoDamageTicks(0);
+        victim.damage(100, owner.getBukkitEntity());
+        require(!victim.isDead() && victim.getHealth() > 1, "undead native revival preserved");
+        var revived = flattenPackets(packets(target));
+        var revivalDamage = revived.stream().filter(p -> p instanceof
+            net.minecraft.network.protocol.game.ClientboundDamageEventPacket).findFirst().orElseThrow();
+        assertNativeHurt(revived,
+            (net.minecraft.network.protocol.game.ClientboundDamageEventPacket) revivalDamage, true);
+        for (var effect : victim.getActivePotionEffects()) victim.removePotionEffect(effect.getType());
+      }
+      var plain = new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(
+          owner, owner.damageSources().generic());
+      packets(observer);
+      observer.connection.send(plain);
+      var unchanged = packets(observer);
+      require(unchanged.size() == 1 && unchanged.getFirst() == plain, "ordinary player's damage untouched");
+      getLogger().info("NATIVE PASS undeadhurt: Blazing/Withered self and observer, ordered native damage,"
+          + " bundles, exact sound cancellation, unchanged silence, accepted/rejected/cancelled hits, and revival");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(events);
+      world.setPVP(pvp);
+      purge(MythicType.BLAZING);
+      clearFakes();
+    }
+  }
+
+  private void deathMessageChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    Object deaths = field(mythics, "deaths");
+    Object bridge = field(mythics, "nativeBridge");
+    Class attackClass = Class.forName("com.mythicitems.MythicAttack");
+    var captured = new HashMap<UUID, org.bukkit.event.entity.PlayerDeathEvent>();
+    var listener = new org.bukkit.event.Listener() {};
+    // Reproduce Judgment's HIGHEST listener contract without a runtime dependency.
+    var maskListener = new org.bukkit.event.Listener() {};
+    getServer().getPluginManager().registerEvent(
+        org.bukkit.event.entity.PlayerDeathEvent.class, maskListener,
+        org.bukkit.event.EventPriority.HIGHEST, (unused, raw) -> {
+          var event = (org.bukkit.event.entity.PlayerDeathEvent) raw;
+          var killer = event.getEntity().getKiller();
+          if (killer == null || !killer.isInvisible() || event.deathMessage() == null) return;
+          if (!(event.deathMessage() instanceof net.kyori.adventure.text.TranslatableComponent message)
+              || message.arguments().size() < 2) return;
+          List<net.kyori.adventure.text.ComponentLike> arguments = new ArrayList<>();
+          for (var argument : message.arguments())
+            arguments.add((net.kyori.adventure.text.ComponentLike) argument.value());
+          arguments.set(1, net.kyori.adventure.text.Component.text("ABCDEFGH",
+              net.kyori.adventure.text.format.NamedTextColor.WHITE,
+              net.kyori.adventure.text.format.TextDecoration.OBFUSCATED));
+          event.deathMessage(message.arguments(arguments));
+        }, this, true);
+    getServer().getPluginManager().registerEvent(
+        org.bukkit.event.entity.PlayerDeathEvent.class, listener,
+        org.bukkit.event.EventPriority.MONITOR, (unused, raw) -> {
+          var event = (org.bukkit.event.entity.PlayerDeathEvent) raw;
+          captured.put(event.getEntity().getUniqueId(), event);
+        }, this, true);
+    try {
+      var ownerHandle = fake("DeathOwner", world, 20, 99, 20);
+      call(ownerHandle.connection, "markClientLoaded", new Class[] {});
+      Player owner = ownerHandle.getBukkitEntity();
+      int index = 0;
+      for (Object attack : attackClass.getEnumConstants()) {
+        for (boolean invisible : new boolean[] {false, true}) {
+          owner.setInvisible(invisible);
+          var victimHandle = fake("Death" + index++, world, 22, 99, 20);
+          call(victimHandle.connection, "markClientLoaded", new Class[] {});
+          Player victim = victimHandle.getBukkitEntity();
+          victim.setHealth(1);
+          String method = attack.toString().equals("HOLY_FIRE") || attack.toString().equals("REND")
+              ? "trueDamage" : attack.toString().equals("JUDGMENT") ? "guardianDamage" : "magicPulse";
+          call(deaths, "damage", new Class[] {Player.class, LivingEntity.class, attackClass, Runnable.class},
+              owner, victim, attack, (Runnable) () -> {
+                try {
+                  call(bridge, method, new Class[] {Player.class, LivingEntity.class, double.class},
+                      owner, victim, 100d);
+                } catch (Exception ex) { throw new RuntimeException(ex); }
+              });
+          var death = captured.remove(victim.getUniqueId());
+          require(death != null, "native death captured for " + attack);
+          require(victim.getKiller().equals(owner), "real killer preserved for " + attack);
+          require(death.deathMessage() instanceof net.kyori.adventure.text.TranslatableComponent,
+              "translatable native message for " + attack);
+          var message = (net.kyori.adventure.text.TranslatableComponent) death.deathMessage();
+          require(message.key().equals("mythicitems.death." + attack.toString().toLowerCase(Locale.ROOT)),
+              "correct attack for " + attack);
+          var killerName = (net.kyori.adventure.text.Component) message.arguments().get(1).value();
+          require((killerName.decoration(net.kyori.adventure.text.format.TextDecoration.OBFUSCATED)
+              == net.kyori.adventure.text.format.TextDecoration.State.TRUE) == invisible,
+              "Judgment masking for " + attack);
+        }
+      }
+      var victimHandle = fake("WitherDeath", world, 22, 99, 20);
+      call(victimHandle.connection, "markClientLoaded", new Class[] {});
+      Player victim = victimHandle.getBukkitEntity();
+      victim.setHealth(1);
+      call(deaths, "wither", new Class[] {Player.class, LivingEntity.class, Runnable.class},
+          owner, victim, (Runnable) () -> victim.addPotionEffect(new org.bukkit.potion.PotionEffect(
+              org.bukkit.potion.PotionEffectType.WITHER, 100, 1)));
+      victimHandle.hurtServer(((org.bukkit.craftbukkit.CraftWorld) world).getHandle(),
+          victimHandle.damageSources().wither(), 100);
+      var death = captured.remove(victim.getUniqueId());
+      require(death != null && victim.getKiller().equals(owner), "wither real killer credit");
+      require(death.deathMessage() instanceof net.kyori.adventure.text.TranslatableComponent message
+          && message.key().equals("mythicitems.death.infection"), "native wither attribution");
+      getLogger().info("NATIVE PASS deathmessages: all templates, normal/magic/true damage,"
+          + " real killer credit, invisible masking, and ongoing wither");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(listener);
+      org.bukkit.event.HandlerList.unregisterAll(maskListener);
+      clearFakes();
+    }
+  }
 
   private void toggleChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
@@ -1324,24 +1566,20 @@ public final class NativeChecks extends JavaPlugin {
         require(
             !victim.isDead() && victim.getHealth() > 0 && armorWear(victim) > 0,
             "revival lost native armor wear " + type);
-        var output = packets(victimHandle);
+        var output = flattenPackets(packets(victimHandle));
         require(
             output.stream()
                 .anyMatch(
                     packet ->
                         packet
                                 instanceof
-                                net.minecraft.network.protocol.game.ClientboundDamageEventPacket
-                            || packet
-                                    instanceof
-                                    net.minecraft.network.protocol.game.ClientboundEntityEventPacket
-                                        entity
-                                && entity.getEventId() == 2),
-            "revival hurt flash absent " + type);
+                                net.minecraft.network.protocol.game.ClientboundDamageEventPacket),
+            "native revival damage packet absent " + type);
         if (type == MythicType.BLAZING || type == MythicType.WITHERED)
-          require(
-              soundCount(output, "minecraft:entity.zombie.hurt") == 1,
-              "undead revival hurt sound absent/duplicated " + type);
+          assertNativeHurt(output,
+              (net.minecraft.network.protocol.game.ClientboundDamageEventPacket) output.stream()
+                  .filter(p -> p instanceof net.minecraft.network.protocol.game.ClientboundDamageEventPacket)
+                  .findFirst().orElseThrow(), true);
         else
           // Vanilla plays the victim's hurt sound from this damage packet; Player.playSound
           // deliberately excludes the victim. These fake clients do not run the client renderer.
@@ -5212,42 +5450,12 @@ public final class NativeChecks extends JavaPlugin {
       fixedSkullTiming(p);
       call(bridge, "tick", new Class[] {});
       packets(first);
-      first.connection.send(
-          new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(
-              first, first.damageSources().generic()));
+      var originalDamage = new net.minecraft.network.protocol.game.ClientboundDamageEventPacket(
+          first, first.damageSources().generic());
+      first.connection.send(originalDamage);
       var audio = packets(first);
-      require(
-          audio.stream()
-              .anyMatch(
-                  packet ->
-                      packet
-                              instanceof
-                              net.minecraft.network.protocol.game.ClientboundSoundPacket sound
-                          && sound
-                              .getSound()
-                              .value()
-                              .location()
-                              .toString()
-                              .equals("minecraft:entity.zombie.hurt")),
-          "zombie hurt packet");
-      require(
-          audio.stream()
-              .noneMatch(
-                  packet ->
-                      packet
-                          instanceof
-                          net.minecraft.network.protocol.game.ClientboundDamageEventPacket),
-          "native player hurt sound still triggered");
-      require(
-          audio.stream()
-              .anyMatch(
-                  packet ->
-                      packet
-                              instanceof
-                              net.minecraft.network.protocol.game.ClientboundEntityEventPacket event
-                          && event.getEventId() == 2),
-          "hurt flash missing");
-      getLogger().info("NATIVE PASS zombie-hurt-replacement-and-animation");
+      assertNativeHurt(audio, originalDamage, true);
+      getLogger().info("NATIVE PASS zombie-hurt-replacement-and-native-damage-feedback");
       packets(first);
       first.connection.send(
           new net.minecraft.network.protocol.game.ClientboundEntityEventPacket(first, (byte) 3));
