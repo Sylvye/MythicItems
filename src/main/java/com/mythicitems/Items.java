@@ -201,14 +201,14 @@ public final class Items {
           case WITHERED -> "Serve the tyrant king. At all costs.";
           case SERAPH -> "An angelic curse fueled by holy power.";
           case NEPHILIM -> "Serve your holy savior. At all costs.";
-          case ZEPHYR -> "Carry the restless winds of the breeze.";
+          case ZEPHYR -> "Command the lashing winds.";
         };
     addLines(lore, summary, NamedTextColor.GRAY);
     switch (t) {
       case ZEPHYR -> {
         ability(
             lore,
-            "Gathering Gusts",
+            "Breezey Blasts",
             "Passive",
             "Thrown wind charges gain " + f(t, "wind-multiplier") + "x impulse.");
         ability(
@@ -217,13 +217,9 @@ public final class Items {
             "Charge Right Click",
             "Charge " + f(t, "charge") + "s. Launch upward and forward,",
             "then rebound up to " + f(t, "rebounds") + " times on landing.",
-            "Sneak in midair to stomp. No fall damage.",
+            "Sneak in midair to stomp.",
             "Landing bursts grow with fall height.",
-            "Burst radius: " + format(settings.value(t, "radius") * settings.value(t, "height-min-scale"))
-                + " to " + format(settings.value(t, "radius") * settings.value(t, "height-max-scale")) + " blocks.",
-            "Maximum at " + f(t, "height-cap") + "-block drops; edges retain "
-                + format(settings.value(t, "edge-strength") * 100) + "% impulse.",
-            "Disable thrown wind charges for " + f(t, "wind-lock-time") + "s.");
+            "Disable targets' thrown wind charges for " + f(t, "wind-lock-time") + "s.");
         detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
         ability(
             lore,
@@ -234,8 +230,7 @@ public final class Items {
             "for " + f(t, "lacerate-damage") + " damage through hit invulnerability.",
             "Hit targets rise " + f(t, "lacerate-lift-height") + " blocks over "
                 + f(t, "lacerate-lift-time") + "s and hover.",
-            "Hit players cannot move or receive knockback.",
-            "Finish with an upward launch and Slowness "
+            "Finish with an uppercut and apply Slowness "
                 + f(t, "lacerate-slow-level")
                 + " for "
                 + f(t, "lacerate-slow-time")
@@ -389,6 +384,7 @@ public final class Items {
                 + f(t, "regen-time")
                 + "s.");
         detail(lore, "One revival; refreshes at dawn.");
+        detail(lore, "Revival ignites holy fire within 3 blocks.");
         if (t == MythicType.SERAPH) {
           ability(
               lore,
@@ -441,6 +437,7 @@ public final class Items {
                   + "/Resist "
                   + f(t, "pool-resistance-level")
                   + ".");
+          detail(lore, "Judgment deals double armor durability damage.");
           detail(lore, "Cooldown: " + f(t, "sword-cooldown") + "s");
           ability(
               lore,

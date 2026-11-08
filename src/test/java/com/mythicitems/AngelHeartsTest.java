@@ -188,6 +188,21 @@ class AngelHeartsTest {
   }
 
   @Test
+  void onlyJudgmentRequestsBonusArmorWear() throws Exception {
+    var target = f.server.addPlayer();
+    var bridge = mock(NativeBridge.class);
+    plugin.nativeBridge = bridge;
+    var damage = AngelHearts.class.getDeclaredMethod("damage", Player.class, LivingEntity.class,
+        double.class, boolean.class);
+    damage.setAccessible(true);
+    damage.invoke(plugin.angels, player, target, 25d, false);
+    verify(bridge).guardianDamage(player, target, 25d, 2);
+    damage.invoke(plugin.angels, player, target, 2d, true);
+    verify(bridge).trueDamage(player, target, 2d);
+    verifyNoMoreInteractions(bridge);
+  }
+
+  @Test
   void revivalMakesExistingAbsorptionInfiniteWithoutStackingAndRestoresExternalBuffOnCure() {
     bind(player, MythicType.SERAPH);
     player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 400, 14));

@@ -43,7 +43,7 @@ import org.bukkit.entity.Player;
 
 /** Native presentation and bounded world generation for the pinned Paper baseline. */
 @SuppressWarnings({"unchecked", "rawtypes"})
-final class NativePaper implements NativeBridge {
+final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
   private static final Map<Class<?>, Boolean> USE_ITEMS =
       new java.util.concurrent.ConcurrentHashMap<>();
   private static final Map<Class<?>, Boolean> USE_BLOCK_ITEMS =
@@ -133,18 +133,59 @@ final class NativePaper implements NativeBridge {
 
   @Override
   public void guardianDamage(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
+    guardianDamage(owner, victim, damage, 1);
+  }
+
+  private static final class ArmorDamageSource extends net.minecraft.world.damagesource.DamageSource {
+    final int multiplier;
+
+    ArmorDamageSource(net.minecraft.server.level.ServerPlayer attacker, int multiplier) {
+      super(attacker.damageSources().playerAttack(attacker).typeHolder(), attacker);
+      this.multiplier = multiplier;
+    }
+
+    @Override
+    public boolean is(net.minecraft.tags.TagKey<net.minecraft.world.damagesource.DamageType> tag) {
+      return tag == net.minecraft.tags.DamageTypeTags.BYPASSES_COOLDOWN || super.is(tag);
+    }
+  }
+
+  @Override
+  public void guardianDamage(Player owner, org.bukkit.entity.LivingEntity victim,
+      double damage, int armorWearMultiplier) {
     var attacker = ((CraftPlayer) owner).getHandle();
     var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();
-    var source =
-        new net.minecraft.world.damagesource.DamageSource(
-            attacker.damageSources().playerAttack(attacker).typeHolder(), attacker) {
-          @Override
-          public boolean is(
-              net.minecraft.tags.TagKey<net.minecraft.world.damagesource.DamageType> tag) {
-            return tag == net.minecraft.tags.DamageTypeTags.BYPASSES_COOLDOWN || super.is(tag);
-          }
-        };
+    var source = new ArmorDamageSource(attacker, armorWearMultiplier);
     target.hurtServer((ServerLevel) target.level(), source, (float) damage);
+  }
+
+  @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+  public void judgmentArmorWear(org.bukkit.event.entity.EntityDamageEvent event) {
+    if (!(event.getDamageSource() instanceof org.bukkit.craftbukkit.damage.CraftDamageSource craft)
+        || !(craft.getHandle() instanceof ArmorDamageSource source)
+        || source.multiplier <= 1 || !plugin.combat.accepted(event)) return;
+    var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getEntity()).getHandle();
+    // Vanilla only wears player armor for this source. Run the bonus native durability
+    // pass before lethal hits drop equipment; both passes apply Unbreaking and item events.
+    if (!(target instanceof net.minecraft.world.entity.player.Player)) return;
+    float amount = (float) event.getDamage();
+    for (var modifier : new org.bukkit.event.entity.EntityDamageEvent.DamageModifier[] {
+        org.bukkit.event.entity.EntityDamageEvent.DamageModifier.INVULNERABILITY_REDUCTION,
+        org.bukkit.event.entity.EntityDamageEvent.DamageModifier.BLOCKING,
+        org.bukkit.event.entity.EntityDamageEvent.DamageModifier.FREEZING,
+        org.bukkit.event.entity.EntityDamageEvent.DamageModifier.HARD_HAT}) {
+      if (event.isApplicable(modifier)) amount += (float) event.getDamage(modifier);
+    }
+    if (amount <= 0) return;
+    int extra = (int) Math.max(1, amount / 4) * (source.multiplier - 1);
+    for (var slot : new net.minecraft.world.entity.EquipmentSlot[] {
+        net.minecraft.world.entity.EquipmentSlot.FEET, net.minecraft.world.entity.EquipmentSlot.LEGS,
+        net.minecraft.world.entity.EquipmentSlot.CHEST, net.minecraft.world.entity.EquipmentSlot.HEAD}) {
+      var stack = target.getItemBySlot(slot);
+      var equippable = stack.get(net.minecraft.core.component.DataComponents.EQUIPPABLE);
+      if (equippable != null && equippable.damageOnHurt() && stack.isDamageableItem()
+          && stack.canBeHurtBy(source)) stack.hurtAndBreak(extra, target, slot);
+    }
   }
 
   @Override
@@ -380,6 +421,7 @@ final class NativePaper implements NativeBridge {
     sensorsField.setAccessible(true);
     eventEntityId = ClientboundEntityEventPacket.class.getDeclaredField("entityId");
     eventEntityId.setAccessible(true);
+    plugin.getServer().getPluginManager().registerEvents(this, plugin);
     for (World w : plugin.getServer().getWorlds()) {
       var registry =
           ((CraftWorld) w)

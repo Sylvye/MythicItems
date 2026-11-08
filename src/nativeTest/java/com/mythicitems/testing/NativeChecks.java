@@ -32,6 +32,11 @@ public final class NativeChecks extends JavaPlugin {
         .setExecutor(
             (sender, command, label, args) -> {
               try {
+                if (args.length == 1 && args[0].equals("angelarmor")) {
+                  angelArmorChecks();
+                  sender.sendMessage("NATIVE PASS angelarmor");
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("zephyrdynamics")) {
                   new ZephyrDynamicsChecks(this).run();
                   sender.sendMessage("NATIVE PASS zephyrdynamics");
@@ -1655,6 +1660,144 @@ public final class NativeChecks extends JavaPlugin {
     } finally {
       org.bukkit.event.HandlerList.unregisterAll(observe);
       call(soul, "clear", new Class[] {});
+      clearFakes();
+    }
+  }
+
+  private void angelArmorChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    world.setPVP(true);
+    var caster = fake("ArmorCaster", world, .5, 99, .5);
+    var handle = fake("ArmorVictim", world, .5, 99, 3.5);
+    Player owner = caster.getBukkitEntity(), victim = handle.getBukkitEntity();
+    call(caster.connection, "markClientLoaded", new Class[] {});
+    call(handle.connection, "markClientLoaded", new Class[] {});
+    Object bridge = field(mythics, "nativeBridge");
+    var observe = new org.bukkit.event.Listener() {
+      boolean cancelHit, cancelWear, cancelPlace, cancelIgnite;
+      int breaks, attempted;
+      @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.LOWEST)
+      public void hit(org.bukkit.event.entity.EntityDamageEvent event) {
+        if (cancelHit && event.getEntity().equals(victim)) event.setCancelled(true);
+      }
+      @org.bukkit.event.EventHandler
+      public void wear(org.bukkit.event.player.PlayerItemDamageEvent event) {
+        if (!event.getPlayer().equals(victim)) return;
+        attempted += event.getOriginalDamage();
+        if (cancelWear) event.setCancelled(true);
+      }
+      @org.bukkit.event.EventHandler
+      public void place(org.bukkit.event.block.BlockPlaceEvent event) {
+        if (cancelPlace && event.getPlayer().equals(victim)) event.setCancelled(true);
+      }
+      @org.bukkit.event.EventHandler
+      public void ignite(org.bukkit.event.block.BlockIgniteEvent event) {
+        if (cancelIgnite && victim.equals(event.getPlayer())) event.setCancelled(true);
+      }
+      @org.bukkit.event.EventHandler
+      public void broken(org.bukkit.event.player.PlayerItemBreakEvent event) {
+        if (event.getPlayer().equals(victim)) breaks++;
+      }
+    };
+    getServer().getPluginManager().registerEvents(observe, this);
+    try {
+      double normalHealth = 0;
+      for (String mode : List.of("normal", "double", "cancelHit", "cancelWear", "unbreakable", "unbreaking", "break")) {
+        var chest = new ItemStack(Material.DIAMOND_CHESTPLATE);
+        if (mode.equals("unbreakable")) chest.editMeta(meta -> meta.setUnbreakable(true));
+        if (mode.equals("unbreaking")) chest.addUnsafeEnchantment(org.bukkit.enchantments.Enchantment.UNBREAKING, 3);
+        if (mode.equals("break")) chest.editMeta(meta -> ((org.bukkit.inventory.meta.Damageable) meta).setDamage(527));
+        victim.getInventory().setArmorContents(new ItemStack[4]);
+        victim.getInventory().setChestplate(chest);
+        handle.doTick();
+        victim.setHealth(20);
+        victim.setAbsorptionAmount(0);
+        victim.setNoDamageTicks(0);
+        observe.cancelHit = mode.equals("cancelHit");
+        observe.cancelWear = mode.equals("cancelWear");
+        observe.attempted = 0;
+        call(bridge, "guardianDamage", new Class[] {Player.class, LivingEntity.class, double.class, int.class},
+            owner, victim, 10d, mode.equals("normal") ? 1 : 2);
+        if (mode.equals("normal")) {
+          require(armorWear(victim) == 2, "normal wear");
+          normalHealth = victim.getHealth();
+        } else if (mode.equals("double")) {
+          require(armorWear(victim) == 4, "double wear");
+          require(victim.getHealth() == normalHealth, "bonus wear changed health damage");
+        } else if (mode.equals("cancelHit") || mode.equals("cancelWear") || mode.equals("unbreakable")) {
+          require(armorWear(victim) == 0, "wear protection " + mode);
+          if (mode.equals("cancelHit")) require(victim.getHealth() == 20, "cancelled health damage");
+        } else if (mode.equals("unbreaking")) {
+          require(observe.attempted == 4 && armorWear(victim) <= 4, "Unbreaking native processing");
+        } else require(observe.breaks == 1 && (victim.getInventory().getChestplate() == null || victim.getInventory().getChestplate().getType().isAir()), "single native break: events=" + observe.breaks + " chest=" + victim.getInventory().getChestplate());
+      }
+      for (var type : List.of(MythicType.SERAPH, MythicType.NEPHILIM)) {
+        purge(MythicType.SERAPH);
+        grant(victim, type);
+        for (int x = -3; x <= 3; x++)
+          for (int z = 0; z <= 6; z++) {
+            world.getBlockAt(x, 98, z).setType(Material.STONE);
+            world.getBlockAt(x, 99, z).setType(Material.AIR);
+          }
+        victim.getInventory().setChestplate(new ItemStack(Material.DIAMOND_CHESTPLATE));
+        handle.doTick();
+        handle.setPos(.5, 99, 3.5);
+        victim.setVelocity(new org.bukkit.util.Vector());
+        victim.setHealth(1);
+        victim.setAbsorptionAmount(0);
+        victim.setNoDamageTicks(0);
+        call(bridge, "guardianDamage", new Class[] {Player.class, LivingEntity.class, double.class, int.class}, owner, victim, 50d, 2);
+        require(!victim.isDead() && victim.getHealth() == 1 && armorWear(victim) == 24, "revival double wear " + type);
+        int fireCount = 0;
+        for (int x = -3; x <= 3; x++)
+          for (int z = 0; z <= 6; z++)
+            if (world.getBlockAt(x, 99, z).getType() == Material.FIRE) fireCount++;
+        require(fireCount == 29, "revival holy-fire footprint " + type + ": " + fireCount);
+      }
+      Object angels = field(mythics, "angels"), protection = field(mythics, "protection");
+      call(angels, "clear", new Class[] {Player.class}, victim);
+      var heart = (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, victim);
+      handle.setPos(.5, 99, 3.5);
+      for (int x = -3; x <= 3; x++)
+        for (int z = 0; z <= 6; z++)
+          for (int y = 95; y <= 99; y++) world.getBlockAt(x, y, z).setType(Material.AIR);
+      world.getBlockAt(1, 96, 3).setType(Material.STONE);
+      world.getBlockAt(-1, 98, 3).setType(Material.STONE);
+      world.getBlockAt(0, 98, 4).setType(Material.STONE);
+      world.getBlockAt(0, 99, 4).setType(Material.WATER);
+      var flames = (List<?>) field(angels, "flames");
+      heart.charges = 1;
+      var cancelled = new org.bukkit.event.entity.EntityDamageEvent(victim, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 100);
+      cancelled.setCancelled(true);
+      call(angels, "revival", new Class[] {org.bukkit.event.entity.EntityDamageEvent.class}, cancelled);
+      require(heart.charges == 1 && flames.isEmpty(), "cancelled revival created fire");
+      victim.setHealth(20);
+      call(angels, "revival", new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
+          new org.bukkit.event.entity.EntityDamageEvent(victim, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 1));
+      require(heart.charges == 1 && flames.isEmpty(), "nonfatal hit created fire");
+      for (String mode : List.of("ignite", "place", "success")) {
+        heart.charges = 1;
+        observe.cancelIgnite = mode.equals("ignite");
+        observe.cancelPlace = mode.equals("place");
+        call(angels, "revival", new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
+            new org.bukkit.event.entity.EntityDamageEvent(victim, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 100));
+        require(flames.size() == (mode.equals("success") ? 2 : 0), "floor protection " + mode);
+      }
+      require(world.getBlockAt(1, 97, 3).getType() == Material.FIRE, "lower floor missed");
+      require(world.getBlockAt(0, 99, 4).getType() == Material.WATER, "liquid replaced");
+      call(angels, "revival", new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
+          new org.bukkit.event.entity.EntityDamageEvent(victim, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 100));
+      require(flames.size() == 2, "exhausted revival duplicated fire");
+      world.getBlockAt(1, 97, 3).setType(Material.DIAMOND_BLOCK);
+      mythics.states().gameTick += 200;
+      call(angels, "tickFlames", new Class[] {});
+      require(flames.isEmpty() && world.getBlockAt(-1, 99, 3).getType() == Material.AIR
+          && world.getBlockAt(1, 97, 3).getType() == Material.DIAMOND_BLOCK, "expiration/changed block cleanup");
+      getLogger().info("NATIVE PASS angelarmor: double wear, unchanged health, cancellations, Unbreaking, unbreakable, break events and both angel revivals");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(observe);
+      purge(MythicType.SERAPH);
       clearFakes();
     }
   }

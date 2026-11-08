@@ -83,6 +83,12 @@ interface NativeBridge {
     }
   }
 
+  /** Normal damage with a scoped armor durability multiplier; health damage is unchanged. */
+  default void guardianDamage(
+      Player owner, org.bukkit.entity.LivingEntity target, double damage, int armorWearMultiplier) {
+    guardianDamage(owner, target, damage);
+  }
+
   /** Attributed normal magic damage, used when the undead curse inverts pool healing. */
   default void magicDamage(Player owner, org.bukkit.entity.LivingEntity target, double damage) {
     target.damage(damage, owner);

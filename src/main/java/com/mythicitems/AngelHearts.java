@@ -185,7 +185,7 @@ final class AngelHearts implements Listener {
       plugin.deaths.damage(owner, target,
           trueDamage ? MythicAttack.HOLY_FIRE : MythicAttack.JUDGMENT, () -> {
             if (trueDamage) plugin.nativeBridge.trueDamage(owner, target, amount);
-            else plugin.nativeBridge.guardianDamage(owner, target, amount);
+            else plugin.nativeBridge.guardianDamage(owner, target, amount, 2);
           });
     } finally {
       damageContexts.pop();
@@ -367,7 +367,21 @@ final class AngelHearts implements Listener {
     plugin.nativeBridge.revivalAnimation(p, plugin.items.make(a));
     burst(p.getLocation().add(0, 1, 0), 60);
     p.getWorld().playSound(p.getLocation(), "minecraft:block.beacon.activate", 1, 1.5f);
+    revivalFire(p, a);
     refreshItem(p);
+  }
+
+  private void revivalFire(Player owner, StateStore.Artifact a) {
+    Location center = owner.getLocation();
+    Set<String> cells = new HashSet<>();
+    for (int x = center.getBlockX() - 3; x <= center.getBlockX() + 3; x++) {
+      for (int z = center.getBlockZ() - 3; z <= center.getBlockZ() + 3; z++) {
+        double dx = x + .5 - center.getX(), dz = z + .5 - center.getZ();
+        if (dx * dx + dz * dz > 9) continue;
+        Location floor = ground(new Location(center.getWorld(), x + .5, center.getY(), z + .5), 3);
+        if (floor != null) ignite(owner, a, floor, cells, true);
+      }
+    }
   }
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -637,9 +651,9 @@ final class AngelHearts implements Listener {
               flight.previous.clone().add(delta.clone().multiply(i / (double) samples));
           var air = point.clone().add(0, .5, 0);
           var ground = ground(point, 3);
-          if (ground != null) ignite(p, a, ground, flight, true);
+          if (ground != null) ignite(p, a, ground, flight.cells, true);
           if (ground == null || !air.getBlock().equals(ground.getBlock()))
-            ignite(p, a, air, flight, false);
+            ignite(p, a, air, flight.cells, false);
         }
       }
       flight.previous = to;
@@ -688,9 +702,9 @@ final class AngelHearts implements Listener {
   }
 
   private void ignite(
-      Player owner, StateStore.Artifact a, Location at, Flight flight, boolean ground) {
+      Player owner, StateStore.Artifact a, Location at, Set<String> cells, boolean ground) {
     String cell = at.getBlockX() + ":" + at.getBlockY() + ":" + at.getBlockZ() + ":" + ground;
-    if (!flight.cells.add(cell)
+    if (!cells.add(cell)
         || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)) return;
     var block = at.getBlock();
     if (!ground && (!block.isPassable() || block.isLiquid())) return;
