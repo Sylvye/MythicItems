@@ -19,7 +19,8 @@ enum MythicAttack {
   FLIGHT("%1$s was swept away by %2$s"),
   SALVO("%1$s was shredded by %2$s"),
   INFECTION("%1$s was infected by %2$s"),
-  LEGION("%1$s was overwhelmed by %2$s's haunting legion");
+  LEGION("%1$s was overwhelmed by %2$s's haunting legion"),
+  LACERATE("%1$s was torn apart by %2$s's lacerating winds");
 
   final String fallback;
 

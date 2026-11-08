@@ -14,7 +14,9 @@ enum MythicAbility {
   SALVO(MythicType.BLAZING, "active", "Spectral Salvo", "cooldown"),
   LEGION(MythicType.BLAZING, "summons", "Haunting Legion", "summon-cooldown"),
   FLIGHT(MythicType.SERAPH, "dash", "Holy Flight", "cooldown"),
-  JUDGMENT(MythicType.SERAPH, "sword", "Judgment", "sword-cooldown");
+  JUDGMENT(MythicType.SERAPH, "sword", "Judgment", "sword-cooldown"),
+  BOUNCE(MythicType.ZEPHYR, "bounce", "Blustery Bounce", "cooldown"),
+  LACERATE(MythicType.ZEPHYR, "lacerate", "Lacerate", "lacerate-cooldown");
 
   final MythicType type;
   final String key, title, setting;
@@ -35,6 +37,7 @@ enum MythicAbility {
       case TOTEM -> WRATH;
       case BLAZING -> sneak ? LEGION : SALVO;
       case SERAPH -> sneak ? JUDGMENT : FLIGHT;
+      case ZEPHYR -> sneak ? LACERATE : BOUNCE;
       default -> throw new IllegalArgumentException("No active ability for " + type);
     };
   }

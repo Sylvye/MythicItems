@@ -177,8 +177,10 @@ public class MythicItemsPlugin extends JavaPlugin {
         }
       locks.registry().flush();
       for (var type : List.copyOf(store.pendingAllowanceResets)) resetAllowance(type);
-      for (var listener : List.of(protection, hearts, angels, abilities, menus, pockets, deaths))
+      for (var listener :
+          List.of(protection, hearts, angels, abilities, abilities.zephyr, menus, pockets, deaths))
         getServer().getPluginManager().registerEvents(listener, this);
+      abilities.zephyr.restoreWind();
       Objects.requireNonNull(getCommand("mythics")).setExecutor(menus);
       Objects.requireNonNull(getCommand("mythics")).setTabCompleter(menus);
       getServer()

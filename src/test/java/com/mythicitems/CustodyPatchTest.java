@@ -381,10 +381,12 @@ class CustodyPatchTest {
     p.protection.bind(f.player, heart);
     f.player.setFallDistance(18);
     assertTrue(p.angels.dash(f.player, heart, 20));
-    assertEquals(0, f.player.getFallDistance());
+    assertEquals(18, f.player.getFallDistance());
     p.store.gameTick += 15;
     p.angels.tick();
+    assertEquals(18, f.player.getFallDistance());
     assertTrue(fall().isCancelled());
+    assertEquals(18, f.player.getFallDistance());
     assertFalse(fall().isCancelled());
   }
 

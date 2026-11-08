@@ -30,6 +30,16 @@ blazing:
   summon-charge: 1.4999999999999996
   cone: 20
 revision: 11
+zephyr:
+  lacerate-hits: 20
+  lacerate-interval: 0.1
+  lacerate-damage: 8
+  lacerate-lift-height: 0.75
+  lacerate-lift-time: 0.5
+  height-cap: 18
+  height-min-scale: 0.5
+  height-max-scale: 2
+  edge-strength: 0.25
 dial:
   radius: 48
   health-loss: 2.0

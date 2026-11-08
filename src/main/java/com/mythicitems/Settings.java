@@ -48,10 +48,55 @@ public final class Settings {
           || t == MythicType.DIAL
           || t == MythicType.BLAZING
           || t == MythicType.REND
-          || t == MythicType.TOTEM)
+          || t == MythicType.TOTEM
+          || t == MythicType.ZEPHYR)
         add(t, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     }
     add(MythicType.SERAPH, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
+    n(MythicType.ZEPHYR, "charge", "Bounce charge seconds", 1, .1, 30, .1, false);
+    n(MythicType.ZEPHYR, "cooldown", "Bounce cooldown seconds", 20, 0, 600, 1, false);
+    n(MythicType.ZEPHYR, "forward", "Bounce horizontal velocity", 1.2, 0, 4, .1, false);
+    n(MythicType.ZEPHYR, "upward", "Bounce upward velocity", 1, .1, 4, .1, false);
+    n(MythicType.ZEPHYR, "rebounds", "Maximum landing rebounds", 3, 0, 10, 1, true);
+    n(MythicType.ZEPHYR, "duration", "Bounce tracking seconds", 15, 1, 60, 1, false);
+    n(MythicType.ZEPHYR, "radius", "Landing burst radius blocks", 4, 1, 16, 1, false);
+    n(MythicType.ZEPHYR, "knockback", "Landing horizontal velocity", 1.2, 0, 4, .1, false);
+    n(MythicType.ZEPHYR, "landing-upward", "Landing upward velocity", .35, 0, 4, .05, false);
+    n(MythicType.ZEPHYR, "height-cap", "Fall height for maximum burst blocks", 18, 1, 256, 1, false);
+    n(MythicType.ZEPHYR, "height-min-scale", "Minimum landing burst scale", .5, .1, 1, .05, false);
+    n(MythicType.ZEPHYR, "height-max-scale", "Maximum landing burst scale", 2, 1, 4, .1, false);
+    n(MythicType.ZEPHYR, "edge-strength", "Knockback fraction at burst edge", .25, 0, 1, .05, false);
+    n(MythicType.ZEPHYR, "stomp-horizontal", "Stomp horizontal multiplier", .2, 0, 1, .05, false);
+    n(MythicType.ZEPHYR, "stomp-downward", "Stomp downward speed", 1.5, .1, 4, .1, false);
+    n(MythicType.ZEPHYR, "wind-lock-time", "Wind charge lockout seconds", 10, .1, 120, 1, false);
+    n(
+        MythicType.ZEPHYR,
+        "wind-multiplier",
+        "Thrown wind charge impulse multiplier",
+        1.5,
+        1,
+        4,
+        .1,
+        false);
+    n(MythicType.ZEPHYR, "lacerate-charge", "Lacerate charge seconds", 2, .1, 30, .1, false);
+    n(MythicType.ZEPHYR, "lacerate-cooldown", "Lacerate cooldown seconds", 120, 0, 600, 5, false);
+    n(MythicType.ZEPHYR, "lacerate-radius", "Lacerate radius blocks", 6, 1, 24, 1, false);
+    n(MythicType.ZEPHYR, "lacerate-damage", "Lacerate normal damage per hit", 8, 0, 100, .5, false);
+    n(MythicType.ZEPHYR, "lacerate-hits", "Lacerate hit count", 20, 1, 40, 1, true);
+    n(
+        MythicType.ZEPHYR,
+        "lacerate-interval",
+        "Lacerate hit interval seconds",
+        .1,
+        .05,
+        2,
+        .05,
+        false);
+    n(MythicType.ZEPHYR, "lacerate-launch", "Lacerate final upward velocity", 1.2, 0, 4, .1, false);
+    n(MythicType.ZEPHYR, "lacerate-lift-height", "Lacerate hover height blocks", .75, 0, 3, .05, false);
+    n(MythicType.ZEPHYR, "lacerate-lift-time", "Lacerate rise seconds", .5, .05, 3, .05, false);
+    n(MythicType.ZEPHYR, "lacerate-slow-level", "Lacerate slowness level", 4, 1, 10, 1, true);
+    n(MythicType.ZEPHYR, "lacerate-slow-time", "Lacerate slowness seconds", 10, .1, 120, 1, false);
     for (var t : List.of(MythicType.SERAPH, MythicType.NEPHILIM)) {
       n(t, "absorption", "Revival absorption hearts", 20, 0, 100, 1, false);
       n(t, "regen-level", "Revival regeneration level", 5, 0, 10, 1, true);

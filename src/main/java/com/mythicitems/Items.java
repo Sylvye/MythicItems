@@ -142,7 +142,8 @@ public final class Items {
         || t == MythicType.DIAL
         || t == MythicType.BLAZING
         || t == MythicType.TOTEM
-        || t == MythicType.SERAPH)
+        || t == MythicType.SERAPH
+        || t == MythicType.ZEPHYR)
       stack.setData(
           DataComponentTypes.CONSUMABLE,
           Consumable.consumable()
@@ -163,7 +164,10 @@ public final class Items {
         && Objects.equals(
             stack.getData(DataComponentTypes.CONSUMABLE),
             made.getData(DataComponentTypes.CONSUMABLE))) return;
-    if (a.type == MythicType.REND || a.type == MythicType.TOTEM || a.type == MythicType.SERAPH) {
+    if (a.type == MythicType.REND
+        || a.type == MythicType.TOTEM
+        || a.type == MythicType.SERAPH
+        || a.type == MythicType.ZEPHYR) {
       if (a.type == MythicType.REND) stack.setType(Material.PAPER);
       stack.setData(DataComponentTypes.CONSUMABLE, made.getData(DataComponentTypes.CONSUMABLE));
     }
@@ -197,9 +201,47 @@ public final class Items {
           case WITHERED -> "Serve the tyrant king. At all costs.";
           case SERAPH -> "An angelic curse fueled by holy power.";
           case NEPHILIM -> "Serve your holy savior. At all costs.";
+          case ZEPHYR -> "Carry the restless winds of the breeze.";
         };
     addLines(lore, summary, NamedTextColor.GRAY);
     switch (t) {
+      case ZEPHYR -> {
+        ability(
+            lore,
+            "Gathering Gusts",
+            "Passive",
+            "Thrown wind charges gain " + f(t, "wind-multiplier") + "x impulse.");
+        ability(
+            lore,
+            MythicAbility.BOUNCE.title,
+            "Charge Right Click",
+            "Charge " + f(t, "charge") + "s. Launch upward and forward,",
+            "then rebound up to " + f(t, "rebounds") + " times on landing.",
+            "Sneak in midair to stomp. No fall damage.",
+            "Landing bursts grow with fall height.",
+            "Burst radius: " + format(settings.value(t, "radius") * settings.value(t, "height-min-scale"))
+                + " to " + format(settings.value(t, "radius") * settings.value(t, "height-max-scale")) + " blocks.",
+            "Maximum at " + f(t, "height-cap") + "-block drops; edges retain "
+                + format(settings.value(t, "edge-strength") * 100) + "% impulse.",
+            "Disable thrown wind charges for " + f(t, "wind-lock-time") + "s.");
+        detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
+        ability(
+            lore,
+            MythicAbility.LACERATE.title,
+            "Sneak + Charge Right Click",
+            "Charge " + f(t, "lacerate-charge") + "s. Capture targets within",
+            f(t, "lacerate-radius") + " blocks, striking " + f(t, "lacerate-hits") + " times",
+            "for " + f(t, "lacerate-damage") + " damage through hit invulnerability.",
+            "Hit targets rise " + f(t, "lacerate-lift-height") + " blocks over "
+                + f(t, "lacerate-lift-time") + "s and hover.",
+            "Hit players cannot move or receive knockback.",
+            "Finish with an upward launch and Slowness "
+                + f(t, "lacerate-slow-level")
+                + " for "
+                + f(t, "lacerate-slow-time")
+                + "s.");
+        detail(lore, "Cooldown: " + f(t, "lacerate-cooldown") + "s");
+      }
       case GUARDIAN -> {
         ability(
             lore,

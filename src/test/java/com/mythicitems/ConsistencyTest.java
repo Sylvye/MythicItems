@@ -342,7 +342,9 @@ class ConsistencyTest {
         "SALVO",
         "LEGION",
         "FLIGHT",
-        "JUDGMENT"
+        "JUDGMENT",
+        "BOUNCE",
+        "LACERATE"
       })
   void cooldownBarsFollowInventoryAndKeepIdentity(MythicAbility ability) throws Exception {
     artifact = f.grant(ability.type);

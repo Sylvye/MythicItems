@@ -65,6 +65,12 @@ class ImportedDefaultsTest {
           damage: 25
           charge: 1
           enabled: 0
+        zephyr:
+          lacerate-hits: 10
+          lacerate-interval: 0.25
+          lacerate-damage: 5
+          lacerate-lift-height: 0.4
+          height-max-scale: 1.5
         """);
     var settings = new Settings(folder);
     assertEquals(5, settings.value(MythicType.GUARDIAN, "cooldown"));
@@ -76,6 +82,12 @@ class ImportedDefaultsTest {
     assertEquals(25, settings.value(MythicType.BLAZING, "damage"));
     assertEquals(1, settings.value(MythicType.BLAZING, "charge"));
     assertFalse(settings.on(MythicType.WITHERED, "enabled"));
+    assertEquals(10, settings.value(MythicType.ZEPHYR, "lacerate-hits"));
+    assertEquals(.25, settings.value(MythicType.ZEPHYR, "lacerate-interval"));
+    assertEquals(5, settings.value(MythicType.ZEPHYR, "lacerate-damage"));
+    assertEquals(.4, settings.value(MythicType.ZEPHYR, "lacerate-lift-height"));
+    assertEquals(1.5, settings.value(MythicType.ZEPHYR, "height-max-scale"));
+    assertEquals(.5, settings.value(MythicType.ZEPHYR, "lacerate-lift-time"));
     settings.close();
   }
 }

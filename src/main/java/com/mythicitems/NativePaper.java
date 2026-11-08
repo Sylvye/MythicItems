@@ -205,6 +205,44 @@ final class NativePaper implements NativeBridge {
                   new Vec3(velocity.getX(), velocity.getY(), velocity.getZ())));
   }
 
+  private boolean loaded(World world, net.minecraft.world.phys.AABB box) {
+    for (int x = ((int) Math.floor(box.minX)) >> 4; x <= ((int) Math.floor(box.maxX)) >> 4; x++)
+      for (int z = ((int) Math.floor(box.minZ)) >> 4; z <= ((int) Math.floor(box.maxZ)) >> 4; z++)
+        if (!world.isChunkLoaded(x, z)) return false;
+    return true;
+  }
+
+  @Override
+  public boolean supported(Player player, Location feet) {
+    var handle = ((CraftPlayer) player).getHandle();
+    var box = handle.getBoundingBox().move(feet.getX() - handle.getX(),
+        feet.getY() - handle.getY(), feet.getZ() - handle.getZ());
+    var probe = new net.minecraft.world.phys.AABB(box.minX + 1e-6, box.minY - .003,
+        box.minZ + 1e-6, box.maxX - 1e-6, box.minY, box.maxZ - 1e-6);
+    return loaded(feet.getWorld(), probe)
+        && handle.level().getBlockCollisions(handle, probe).iterator().hasNext();
+  }
+
+  @Override
+  public Location lift(org.bukkit.entity.LivingEntity entity, double y) {
+    var handle = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) entity).getHandle();
+    var delta = new Vec3(0, y - handle.getY(), 0);
+    var sweep = handle.getBoundingBox().expandTowards(delta);
+    if (!loaded(entity.getWorld(), sweep)) return entity.getLocation();
+    var movement = net.minecraft.world.entity.Entity.collideBoundingBox(handle, delta,
+        handle.getBoundingBox(), handle.level(), handle.level().getEntityCollisions(handle, sweep));
+    if (Math.abs(movement.y()) > 1e-8) {
+      var destination = handle.position().add(movement);
+      if (entity instanceof CraftPlayer player) {
+        // Relative rotations preserve the client's latest aim, including while acknowledging lifts.
+        player.getHandle().connection.internalTeleport(
+            new net.minecraft.world.entity.PositionMoveRotation(destination, Vec3.ZERO, 0, 0),
+            Set.of(net.minecraft.world.entity.Relative.Y_ROT, net.minecraft.world.entity.Relative.X_ROT));
+      } else handle.absSnapTo(destination.x(), destination.y(), destination.z());
+    }
+    return entity.getLocation();
+  }
+
   @Override
   public boolean trueDamage(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
     var attacker = ((CraftPlayer) owner).getHandle();

@@ -527,7 +527,6 @@ final class AngelHearts implements Listener {
             .getDirection()
             .normalize()
             .multiply(v("speed-min") + (v("speed-max") - v("speed-min")) * fraction));
-    p.setFallDistance(0);
     safeLandings.put(p.getUniqueId(), new LandingProtection(now(), !p.isOnGround()));
     burst(p.getLocation().add(0, 1, 0), 24);
     p.getWorld().playSound(p.getLocation(), "minecraft:entity.firework_rocket.blast", 1, 2);
@@ -555,7 +554,6 @@ final class AngelHearts implements Listener {
         && event.getCause() == EntityDamageEvent.DamageCause.FALL
         && safeLandings.remove(p.getUniqueId()) != null) {
       event.setCancelled(true);
-      p.setFallDistance(0);
     }
   }
 

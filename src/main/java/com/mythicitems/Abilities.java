@@ -34,6 +34,7 @@ public final class Abilities implements Listener {
   final SculkParticles sculkParticles;
   final Geysers geysers;
   final EvokerWrath wrath;
+  final ZephyrSoul zephyr;
   private long tick;
   private final Map<UUID, Charge> charges = new HashMap<>();
   private final Map<UUID, Long> absorbToggleCooldowns = new HashMap<>();
@@ -116,6 +117,7 @@ public final class Abilities implements Listener {
             plugin.store::legacyDeadline,
             () -> plugin.getConfig().getLong("creaking-purge-epoch", 0));
     barrage = new PaleBarrage(p, this::eligibleWild);
+    zephyr = new ZephyrSoul(p, this::eligibleWild);
     sculkParticles = new SculkParticles(settings);
     geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild, p.combat::accepted, p.deaths);
     for (var world : p.getServer().getWorlds())
@@ -244,6 +246,7 @@ public final class Abilities implements Listener {
           || existing.summoning
               != ((a.type == MythicType.BLAZING
                       || a.type == MythicType.SERAPH
+                      || a.type == MythicType.ZEPHYR
                       || a.type == MythicType.DIAL)
                   && p.isSneaking())
           || a.type == MythicType.REND
@@ -290,11 +293,18 @@ public final class Abilities implements Listener {
       e.setUseItemInHand(Event.Result.DENY);
       return;
     }
+    if (a.type == MythicType.ZEPHYR && zephyr.busy(p)) {
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
     Charge c = new Charge(a, tick);
     c.hand = e.getHand();
     c.geyser = a.type == MythicType.GUARDIAN && !p.isSneaking();
     c.summoning =
-        (a.type == MythicType.BLAZING || a.type == MythicType.SERAPH || a.type == MythicType.DIAL)
+        (a.type == MythicType.BLAZING
+                || a.type == MythicType.SERAPH
+                || a.type == MythicType.ZEPHYR
+                || a.type == MythicType.DIAL)
             && p.isSneaking();
     if (a.type == MythicType.REND) c.rend = rend;
     charges.put(p.getUniqueId(), c);
@@ -345,6 +355,7 @@ public final class Abilities implements Listener {
 
   private double chargeSeconds(Charge c) {
     if (c.geyser) return 5;
+    if (c.type == MythicType.ZEPHYR) return v(c.type, c.summoning ? "lacerate-charge" : "charge");
     if (c.type == MythicType.DIAL) return v(c.type, c.summoning ? "charge" : "barrage-charge");
     if (c.type == MythicType.SERAPH) return v(c.type, c.summoning ? "sword-charge" : "charge");
     if (c.type == MythicType.REND && c.rend.sneak())
@@ -385,7 +396,10 @@ public final class Abilities implements Listener {
   private boolean chargeMode(Player p, Charge c) {
     if (c.type == MythicType.GUARDIAN) return c.geyser != p.isSneaking();
     if (c.type == MythicType.REND) return c.rend.sneak() == p.isSneaking();
-    return c.type == MythicType.BLAZING || c.type == MythicType.SERAPH || c.type == MythicType.DIAL
+    return c.type == MythicType.BLAZING
+            || c.type == MythicType.SERAPH
+            || c.type == MythicType.ZEPHYR
+            || c.type == MythicType.DIAL
         ? c.summoning == p.isSneaking()
         : c.type != MythicType.GUARDIAN && c.type != MythicType.DIAL || p.isSneaking();
   }
@@ -496,6 +510,7 @@ public final class Abilities implements Listener {
             || c.type == MythicType.GUARDIAN
             || c.type == MythicType.BLAZING
             || c.type == MythicType.SERAPH
+            || c.type == MythicType.ZEPHYR
             || c.type == MythicType.DIAL)) suspend(e.getPlayer());
   }
 
@@ -506,6 +521,16 @@ public final class Abilities implements Listener {
 
   private void finishFixedCharge(Player p, Charge c, StateStore.Artifact a) {
     if (c.activated) return;
+    if (c.type == MythicType.ZEPHYR) {
+      if (c.work < chargeSeconds(c) * 20) return;
+      if (zephyr.start(p, a, c.summoning)) {
+        c.activated = true;
+        cooldown(a, c.ability().key, v(a.type, c.summoning ? "lacerate-cooldown" : "cooldown"));
+      }
+      cancelCharge(p);
+      p.clearActiveItem();
+      return;
+    }
     if (c.type == MythicType.DIAL && c.work < chargeSeconds(c) * 20) return;
     if (c.type == MythicType.SERAPH) {
       if (c.summoning && c.work >= chargeSeconds(c) * 20) plugin.angels.sword(p, a);
@@ -670,6 +695,8 @@ public final class Abilities implements Listener {
           world.spawnParticle(Particle.END_ROD, particle, 1, 0, 0, 0, 0);
           world.spawnParticle(Particle.TOTEM_OF_UNDYING, particle, 1, 0, 0, 0, 0);
         }
+      } else if (c.type == MythicType.ZEPHYR) {
+        zephyr.chargeFeedback(p, c.summoning, c.work / (chargeSeconds(c) * 20));
       } else if (c.type == MythicType.BLAZING) {
         world.spawnParticle(Particle.SMOKE, at, 4, .5, .5, .5, 0);
         world.spawnParticle(c.summoning ? Particle.SOUL : Particle.FLAME, at, 4, .5, .5, .5, 0);
@@ -685,6 +712,7 @@ public final class Abilities implements Listener {
           case DIAL -> "minecraft:block.beacon.power_select";
           case REND -> "minecraft:block.amethyst_block.chime";
           case GUARDIAN -> c.geyser ? "minecraft:block.potent_sulfur.geyser_eruption_active" : null;
+          case ZEPHYR -> "minecraft:entity.breeze.charge";
           case BLAZING ->
               c.summoning ? "minecraft:entity.zombie.ambient" : "minecraft:entity.wither.ambient";
           default -> null;
@@ -829,6 +857,7 @@ public final class Abilities implements Listener {
     tick++;
     absorbToggleCooldowns.values().removeIf(deadline -> deadline <= tick);
     wrath.tick();
+    zephyr.tick();
     creakingDrain.tick();
     barrage.tick();
     sculkParticles.tick();
@@ -1866,6 +1895,7 @@ public final class Abilities implements Listener {
   }
 
   void purge(MythicType type) {
+    if (type == MythicType.ZEPHYR) zephyr.purge();
     if (type == MythicType.DIAL) {
       barrage.purge();
       plugin
@@ -2079,6 +2109,7 @@ public final class Abilities implements Listener {
       case REND -> BossBar.Color.PINK;
       case TOTEM -> BossBar.Color.YELLOW;
       case SERAPH, NEPHILIM -> BossBar.Color.YELLOW;
+      case ZEPHYR -> BossBar.Color.BLUE;
       case BLAZING -> BossBar.Color.RED;
       case WITHERED -> BossBar.Color.PURPLE;
     };
@@ -2121,6 +2152,7 @@ public final class Abilities implements Listener {
   void shutdown() {
     absorbToggleCooldowns.clear();
     barrage.shutdown();
+    zephyr.clear();
     if (plugin.angels != null) plugin.angels.shutdown();
     wrath.clear();
     sculkParticles.clear();

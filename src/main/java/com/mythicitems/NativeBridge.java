@@ -107,8 +107,19 @@ interface NativeBridge {
     return true;
   }
 
+  /** Apply an impulse without clearing mace fall distance; damage listeners own landing immunity. */
   default void portalLaunch(org.bukkit.entity.Entity entity, org.bukkit.util.Vector velocity) {
     entity.setVelocity(velocity);
+  }
+
+  /** Geometry at an accepted movement endpoint; Paper uses loaded block collision shapes. */
+  default boolean supported(Player player, Location feet) {
+    return player.isOnGround();
+  }
+
+  /** Collision-clamped repositioning without Bukkit teleport events or fall-distance writes. */
+  default Location lift(org.bukkit.entity.LivingEntity entity, double y) {
+    return entity.getLocation(); // API-only test adapters provide their own movement simulation.
   }
 
   default boolean veinSupport(org.bukkit.block.Block target, org.bukkit.block.BlockFace face) {

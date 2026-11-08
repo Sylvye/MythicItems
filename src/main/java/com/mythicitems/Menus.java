@@ -32,7 +32,9 @@ final class Menus implements Listener, CommandExecutor, TabCompleter {
           MythicType.SERAPH,
           15,
           MythicType.NEPHILIM,
-          6);
+          6,
+          MythicType.ZEPHYR,
+          17);
   private final MythicItemsPlugin plugin;
   private final Map<UUID, Prompt> prompts = new java.util.concurrent.ConcurrentHashMap<>();
 

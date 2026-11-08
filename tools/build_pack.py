@@ -6,9 +6,9 @@ import json, hashlib, zipfile
 root=Path(__file__).resolve().parents[1]
 pack=root/'resource-pack'
 assets=pack/'assets'/'mythicitems'
-sources={key:root/'sprites'/f'{key}.png' for key in ['blazing','dial','totem','guardian','sculk','rend','withered','seraph','nephilim']}
+sources={key:root/'sprites'/f'{key}.png' for key in ['blazing','dial','totem','guardian','sculk','rend','withered','seraph','nephilim','zephyr']}
 def write(path,obj):
- path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps(obj,indent=2)+'\n',encoding='utf-8')
+ path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps(obj,indent=2)+'\n',encoding='utf-8',newline='\n')
 def model(name):
  write(assets/'models'/'item'/f'{name}.json',{'parent':'minecraft:item/generated','textures':{'layer0':f'mythicitems:item/{name}'}})
 def item(name):
@@ -59,7 +59,7 @@ for file in (assets/'items').glob('*.json'):check_models(json.loads(file.read_te
 for file in (assets/'models'/'item').glob('*.json'):
  for reference in json.loads(file.read_text())['textures'].values():
   assert (assets/'textures'/(reference.split(':',1)[1]+'.png')).is_file(),reference
-for name in ['guardian','sculk','dial','rend','blazing','withered','seraph','nephilim']+[f'totem_{i}' for i in range(4)]:
+for name in ['guardian','sculk','dial','rend','blazing','withered','seraph','nephilim','zephyr']+[f'totem_{i}' for i in range(4)]:
  assert (assets/'items'/f'{name}.json').is_file(),name
 dist=root/'dist';dist.mkdir(exist_ok=True)
 archive=dist/'MythicItems-ResourcePack-26.2.zip'

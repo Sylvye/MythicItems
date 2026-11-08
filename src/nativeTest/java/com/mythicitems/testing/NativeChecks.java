@@ -32,6 +32,31 @@ public final class NativeChecks extends JavaPlugin {
         .setExecutor(
             (sender, command, label, args) -> {
               try {
+                if (args.length == 1 && args[0].equals("zephyrdynamics")) {
+                  new ZephyrDynamicsChecks(this).run();
+                  sender.sendMessage("NATIVE PASS zephyrdynamics");
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("maceprotection")) {
+                  new MaceProtectionChecks(this).run();
+                  sender.sendMessage("NATIVE PASS maceprotection");
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("zephyrrevision")) {
+                  new ZephyrRevisionChecks(this).run();
+                  sender.sendMessage("Zephyr revision checks started");
+                  return true;
+                }
+                if (args.length == 1 && (args[0].equals("zephyrlocksave") || args[0].equals("zephyrlockload"))) {
+                  new ZephyrRevisionChecks(this).persistence(args[0].equals("zephyrlockload"));
+                  sender.sendMessage("NATIVE PASS " + args[0]);
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("zephyr")) {
+                  zephyrChecks();
+                  sender.sendMessage("NATIVE PASS zephyr");
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("undeadhurt")) {
                   undeadHurtChecks();
                   sender.sendMessage("NATIVE PASS undeadhurt");
@@ -1429,6 +1454,211 @@ public final class NativeChecks extends JavaPlugin {
     }
   }
 
+  private void zephyrChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    world.setPVP(true);
+    Object abilities = field(mythics, "abilities"), soul = field(abilities, "zephyr");
+    var caster = fake("ZephyrCaster", world, .5, 99, .5);
+    var victimHandle = fake("ZephyrVictim", world, 2.5, 99, .5);
+    Player owner = caster.getBukkitEntity(), victim = victimHandle.getBukkitEntity();
+    call(caster.connection, "markClientLoaded", new Class[] {});
+    call(victimHandle.connection, "markClientLoaded", new Class[] {});
+    owner.addAttachment(this, "mythicitems.use", true);
+    var observe =
+        new org.bukkit.event.Listener() {
+          int hits;
+          boolean cancel;
+
+          @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGH)
+          public void damage(org.bukkit.event.entity.EntityDamageByEntityEvent e) {
+            if (e.getDamager().equals(owner) && e.getEntity().equals(victim)) {
+              hits++;
+              if (cancel) e.setCancelled(true);
+            }
+          }
+        };
+    getServer().getPluginManager().registerEvents(observe, this);
+    try {
+      for (int x = -5; x <= 8; x++)
+        for (int z = -5; z <= 5; z++) {
+          world.getBlockAt(x, 98, z).setType(Material.STONE);
+          for (int y = 99; y <= 103; y++) world.getBlockAt(x, y, z).setType(Material.AIR);
+        }
+      grant(owner, MythicType.ZEPHYR);
+      var artifact =
+          (StateStore.Artifact)
+              call(field(mythics, "protection"), "inventory", new Class[] {Player.class}, owner);
+      for (boolean sneak : new boolean[] {false, true}) {
+        begin(owner, sneak);
+        String key = sneak ? "lacerate" : "bounce";
+        int chargeTicks = sneak ? 40 : 20;
+        for (int i = 1; i <= chargeTicks; i++) {
+          mythics.states().gameTick++;
+          call(abilities, "tick", new Class[] {});
+          require(artifact.cooldowns.containsKey(key) == (i == chargeTicks), "exact native charge boundary " + key);
+        }
+        require(artifact.cooldowns.get(key) - mythics.states().gameTick == (sneak ? 2400 : 400),
+            "native independent cooldown " + key);
+        call(soul, "clear", new Class[] {});
+      }
+      observe.hits = 0;
+      Settings zephyrSettings = (Settings) field(mythics, "settings");
+      int hitCount = zephyrSettings.integer(MythicType.ZEPHYR, "lacerate-hits");
+      int lacerateTicks = hitCount * (int) Math.max(1, Math.round(20 * zephyrSettings.value(MythicType.ZEPHYR, "lacerate-interval")));
+      victim.getAttribute(Attribute.MAX_HEALTH).setBaseValue(200);
+      victim.setHealth(200);
+      victim
+          .getInventory()
+          .setArmorContents(
+              new ItemStack[] {
+                new ItemStack(Material.DIAMOND_BOOTS), new ItemStack(Material.DIAMOND_LEGGINGS),
+                new ItemStack(Material.DIAMOND_CHESTPLATE), new ItemStack(Material.DIAMOND_HELMET)
+              });
+      victimHandle.doTick();
+      victim.setNoDamageTicks(20);
+      require(
+          (boolean)
+              call(
+                  soul,
+                  "start",
+                  new Class[] {Player.class, StateStore.Artifact.class, boolean.class},
+                  owner,
+                  artifact,
+                  true),
+          "Lacerate starts");
+      for (int i = 1; i < lacerateTicks; i++) {
+        mythics.states().gameTick++;
+        call(soul, "tick", new Class[] {});
+      }
+      require(observe.hits == hitCount, "configured native hits through hurt cooldown: " + observe.hits);
+      require(
+          victim.getHealth() > 200 - hitCount * zephyrSettings.value(MythicType.ZEPHYR, "lacerate-damage")
+              && victim.getHealth() < 200 && armorWear(victim) > 0,
+          "normal armor mitigation and wear: " + victim.getHealth());
+      var move =
+          new org.bukkit.event.player.PlayerMoveEvent(
+              victim, victim.getLocation(), victim.getLocation().add(3, 0, 0));
+      getServer().getPluginManager().callEvent(move);
+      require(move.isCancelled() && move.getFrom().distanceSquared(victim.getLocation()) < .001, "native movement lock");
+      var kb =
+          new io.papermc.paper.event.entity.EntityKnockbackEvent(
+              victim,
+              io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.ENTITY_ATTACK,
+              new org.bukkit.util.Vector(1, 1, 1));
+      getServer().getPluginManager().callEvent(kb);
+      require(kb.isCancelled(), "native knockback suppressed");
+      mythics.states().gameTick++;
+      call(soul, "tick", new Class[] {});
+      require(victim.getVelocity().getY() == 1.2, "final launch");
+      require(
+          victim.getPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS).getAmplifier() == 3,
+          "Slowness IV finisher");
+      victim.removePotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS);
+      observe.cancel = true;
+      double health = victim.getHealth();
+      call(
+          soul,
+          "start",
+          new Class[] {Player.class, StateStore.Artifact.class, boolean.class},
+          owner,
+          artifact,
+          true);
+      for (int i = 0; i < lacerateTicks; i++) {
+        mythics.states().gameTick++;
+        call(soul, "tick", new Class[] {});
+      }
+      require(
+          victim.getHealth() == health
+              && !victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS),
+          "cancelled hits do not damage or finish");
+      observe.cancel = false;
+      caster.setOnGround(true);
+      owner.setRotation(-90, 0);
+      call(
+          soul,
+          "start",
+          new Class[] {Player.class, StateStore.Artifact.class, boolean.class},
+          owner,
+          artifact,
+          false);
+      for (int i = 0; i < 4; i++) {
+        caster.move(
+            net.minecraft.world.entity.MoverType.SELF, new net.minecraft.world.phys.Vec3(.1, 1, 0));
+        caster.setOnGround(false);
+        mythics.states().gameTick++;
+        call(soul, "tick", new Class[] {});
+        caster.move(
+            net.minecraft.world.entity.MoverType.SELF, new net.minecraft.world.phys.Vec3(0, -2, 0));
+        require(caster.onGround(), "native collision detects landing");
+        mythics.states().gameTick++;
+        call(soul, "tick", new Class[] {});
+        require(
+            (boolean) call(soul, "busy", new Class[] {Player.class}, owner) == (i < 3),
+            "three native rebounds, landing " + i);
+      }
+      require(
+          (boolean) call(soul, "windLocked", new Class[] {Player.class}, victim),
+          "landing wind lockout");
+      var use =
+          new org.bukkit.event.player.PlayerInteractEvent(
+              victim,
+              org.bukkit.event.block.Action.RIGHT_CLICK_AIR,
+              new ItemStack(Material.WIND_CHARGE),
+              null,
+              org.bukkit.block.BlockFace.SELF,
+              EquipmentSlot.HAND);
+      getServer().getPluginManager().callEvent(use);
+      require(
+          use.useItemInHand() == org.bukkit.event.Event.Result.DENY,
+          "wind use blocked before consumption");
+      call(soul, "clear", new Class[] {});
+      victimHandle.setPos(5.5, 99, .5);
+      owner.setVelocity(new org.bukkit.util.Vector());
+      var plain = world.spawn(owner.getLocation().add(.5, 0, 0), WindCharge.class);
+      plain.setShooter(owner);
+      plain.explode();
+      double baseline = owner.getVelocity().length();
+      plain.remove();
+      owner.setVelocity(new org.bukkit.util.Vector());
+      var boosted = world.spawn(owner.getLocation().add(.5, 0, 0), WindCharge.class);
+      boosted.setShooter(owner);
+      getServer()
+          .getPluginManager()
+          .callEvent(new org.bukkit.event.entity.ProjectileLaunchEvent(boosted));
+      boosted.explode();
+      require(
+          baseline > 0 && Math.abs(owner.getVelocity().length() / baseline - 1.5) < .001,
+          "actual wind explosion self impulse scales 1.5x: "
+              + baseline
+              + " -> "
+              + owner.getVelocity());
+      boosted.remove();
+      var packets = packets(caster);
+      require(
+          packets.stream()
+              .anyMatch(
+                  p ->
+                      p
+                          instanceof
+                          net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket),
+          "observer-visible particle packets");
+      require(
+          packets.stream()
+              .anyMatch(
+                  p -> p instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket),
+          "observer-audible sound packets");
+      getLogger()
+          .info(
+              "NATIVE PASS zephyr: configured mitigated pulses, cancellation, lock/launch, collision"
+                  + " rebounds, wind lockout and 1.5x vanilla impulse");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(observe);
+      call(soul, "clear", new Class[] {});
+      clearFakes();
+    }
+  }
+
   private void combatChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World world = getServer().getWorlds().getFirst();
@@ -1867,7 +2097,7 @@ public final class NativeChecks extends JavaPlugin {
                   20d)
               .equals(true),
           "flight refused");
-      require(owner.getFallDistance() == 0, "flight did not reset fall distance");
+      require(owner.getFallDistance() == 18, "flight erased mace fall distance");
       mythics.states().gameTick += 15;
       call(angels, "tick", new Class[] {});
       double health = owner.getHealth();
@@ -3549,9 +3779,14 @@ public final class NativeChecks extends JavaPlugin {
 
   private net.minecraft.server.level.ServerPlayer fake(
       String name, World world, double x, double y, double z) throws Exception {
+    return fake(UUID.randomUUID(), name, world, x, y, z);
+  }
+
+  private net.minecraft.server.level.ServerPlayer fake(
+      UUID id, String name, World world, double x, double y, double z) throws Exception {
     var server = ((org.bukkit.craftbukkit.CraftServer) getServer()).getServer();
     var level = ((org.bukkit.craftbukkit.CraftWorld) world).getHandle();
-    var profile = new com.mojang.authlib.GameProfile(UUID.randomUUID(), name);
+    var profile = new com.mojang.authlib.GameProfile(id, name);
     var player =
         new net.minecraft.server.level.ServerPlayer(
             server, level, profile, net.minecraft.server.level.ClientInformation.createDefault());

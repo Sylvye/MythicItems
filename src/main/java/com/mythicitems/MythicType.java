@@ -54,7 +54,14 @@ public enum MythicType {
       Material.TOTEM_OF_UNDYING,
       Material.NETHERITE_INGOT,
       Material.NETHER_STAR),
-  NEPHILIM("nephilim", "Nephilim Heart", 0xffcf54, null, null, null);
+  NEPHILIM("nephilim", "Nephilim Heart", 0xffcf54, null, null, null),
+  ZEPHYR(
+      "zephyr",
+      "Zephyr Soul",
+      0xb9c6ff,
+      Material.FLOW_ARMOR_TRIM_SMITHING_TEMPLATE,
+      Material.GUSTER_BANNER_PATTERN,
+      Material.HEAVY_CORE);
   public final String key, title;
   public final TextColor color;
   public final Material corner, edge, center;

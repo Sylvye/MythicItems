@@ -1,6 +1,38 @@
-# MythicItems 1.4.13
+# MythicItems 1.4.17
 
 Paper 26.2 build 129 · Java 25. Includes ConfigurableCrafts 0.2.3, ItemLock 0.2.0, and a format-88.0 resource pack. Native support is bundled; no additional plugin is required.
+
+## Zephyr movement and gusts — 1.4.17
+
+Lacerate gently raises accepted targets 0.75 blocks over ten game ticks and holds them there until release. Players remain horizontally locked while aiming, attacking, and using items; mobs retain horizontal movement. Overlapping casts share one lift. Solid ceilings stop the rise, and cancellation, teleport, unload, shutdown, and stale-state recovery restore the previous gravity setting.
+
+Bounce observes accepted movement and real collision support, including slabs, stairs, and partial footprints. Small airborne legs that begin and end between ability ticks now queue one prompt rebound. Each leg measures its own peak-to-landing drop without touching Minecraft's mace fall-distance counter.
+
+Landing radius and impulse scale from 0.5× for tiny drops to 2× at 18 blocks. With the reference defaults, a six-block drop produces a four-block radius and 1.2 center horizontal impulse; an 18-block drop produces eight blocks and 2.4. Both horizontal and upward impulse diminish with three-dimensional distance, retaining 25% strength at the edge. All eligible players in the scaled radius receive the full wind-charge lockout. Launch velocities, rebound count, damage, cooldowns, and protections are unchanged.
+
+New settings: `lacerate-lift-height: 0.75`, `lacerate-lift-time: 0.5` seconds, `height-cap: 18` blocks, `height-min-scale: 0.5`, `height-max-scale: 2`, and `edge-strength: 0.25`. Existing `radius`, `knockback`, and `landing-upward` values are reference values for scaling. Explicit saved settings are preserved; missing keys receive defaults, and lore reflects tuning. Install `MythicItems-1.4.17.jar`; resource-pack assets remain unchanged.
+
+## Mace-compatible fall protection — 1.4.16
+
+Mythic landing protection now cancels fall damage without erasing the airborne fall-distance counter that powers vanilla mace smashes. Blustery Bounce preserves that counter during launch, rebounds, stomp and timeout protection; Holy Flight preserves it during and after dash tracking. Lacerate's movement lock also stops clearing its victim's counter. Minecraft still controls smash eligibility, height/Density damage, Wind Burst, successful-hit resets, and ordinary ground/water/teleport behavior. Ability durations, landing immunity, cooldowns and saved settings are unchanged. Install `MythicItems-1.4.17.jar`; the existing resource pack remains compatible.
+
+## Zephyr fixes — 1.4.15
+
+Lacerate now rejects movement through Paper's internal movement rollback instead of redirecting it through a plugin teleport. Walking or jumping no longer releases the victim; looking, attacking, and item use remain available. Blustery Bounce applies a visible vanilla wind-charge cooldown and blocks actual player launches before spawning or item consumption, in either hand. The saved tick deadline remains authoritative across logout/restart, and cleanup preserves unrelated cooldowns.
+
+The three explicit Zephyr values from the supplied test-server settings are now fresh-install/reset defaults: 20 hits, eight normal HP per hit, and a 0.1-second interval. Explicit saved settings are preserved. Missing settings inherit the new defaults; use the settings reset control to deliberately adopt them on an existing customized installation.
+
+## Zephyr Soul
+
+Zephyr Soul is a new primary mythic with one global craft. Its recipe uses Flow Armor Trim Smithing Templates in the corners, Guster Banner Patterns on the edges, and a Heavy Core in the center. Existing custody, dormant-item, grant, recovery, and recipe-editing rules apply. Its supplied static sprite is preserved unchanged.
+
+- **Blustery Bounce:** hold right-click for one second to launch upward/forward, then automatically rebound up to three times after the initial launch. Every landing repels eligible visible targets in a height-scaled radius (two to eight blocks by default), with weaker impulse toward its edge, and disables their thrown wind charges for ten seconds. Sneak in midair to stomp, ending rebounds while retaining the landing burst. The chain and final landing prevent fall damage. Independent 20-second cooldown.
+- **Lacerate:** sneak + hold right-click for two seconds to capture eligible visible targets within six blocks. Twenty hits of eight normal HP land every two ticks (ticks 0–38), bypassing hurt cooldown while retaining armor and other protections. Accepted hits raise targets 0.75 blocks over ten ticks and suspend them; players are horizontally locked without knockback; they can still look, attack, and use items. At tick 40, surviving affected players launch upward and receive Slowness IV for ten seconds. Independent 120-second cooldown; empty casts still spend it.
+- **Gathering Gusts:** while Zephyr is the functioning inventory mythic, thrown wind charges gain 1.5× vanilla explosion impulse, including self-launching. Damage, radius, and block interactions are unchanged. Eligibility is recorded when thrown.
+
+Both actives auto-cast at full charge and use shared charge suspension/decay. Damage does not interrupt charging. Active casts cannot overlap; changing hands or putting Zephyr away in the same inventory retains an active cast. Lost custody, death, departure, teleport, permission loss, and disabled actives cancel movement sequences and release victims without a finisher. Bounce tracking ends after fifteen seconds, retaining protection through the next landing. Walls block capture and landing bursts; captured targets remain selected as the caster moves. Wind-charge lockouts persist on the saved tick clock across logout/restart, clear on death, and are invalidated by Zephyr recovery/disable. Tune gameplay in `/mythics settings`.
+
+Install `MythicItems-1.4.17.jar`. The existing Zephyr resource pack, ConfigurableCrafts 0.2.3, and ItemLock 0.2.0 remain compatible. When upgrading from before 1.4.14, also merge the supplied `mythicitems` resource-pack namespace and update the hosted pack SHA-1. Existing settings, identities, and craft allowances are preserved; Zephyr defaults to enabled. Admin controls include `/mythics give <player> zephyr` and `/mythics recover zephyr`.
 
 ## Action bar update — 1.4.13
 

@@ -138,7 +138,8 @@ class DeathMessagesTest {
       "%1$s was shattered by %2$s", "%1$s was purified by %2$s",
       "%1$s perceived %2$s's true form", "%1$s was smote by %2$s",
       "%1$s was swept away by %2$s", "%1$s was shredded by %2$s",
-      "%1$s was infected by %2$s", "%1$s was overwhelmed by %2$s's haunting legion"
+      "%1$s was infected by %2$s", "%1$s was overwhelmed by %2$s's haunting legion",
+      "%1$s was torn apart by %2$s's lacerating winds"
     };
     Component killer = Component.text("Killer");
     for (var attack : MythicAttack.values()) {

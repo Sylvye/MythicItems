@@ -26,6 +26,7 @@ with zipfile.ZipFile(dist / plugin_jar) as plugin:
     assert 'com/mythicitems/NativePaper.class' in names
     assert 'com/mythicitems/AngelHearts.class' in names
     assert 'com/mythicitems/PaleBarrage.class' in names
+    assert 'com/mythicitems/ZephyrSoul.class' in names
     assert 'com/mythicitems/MythicBars.class' in names
     assert f"version: '{plugin_version}'" in plugin.read('plugin.yml').decode('utf-8')
     assert "resetdimension" in plugin.read('plugin.yml').decode('utf-8')
@@ -43,7 +44,9 @@ with zipfile.ZipFile(dist / 'MythicItems-source.zip') as source:
     assert 'MythicItems/src/test/java/com/mythicitems/AngelHeartsTest.java' in names
     assert 'MythicItems/src/main/java/com/mythicitems/PaleBarrage.java' in names
     assert 'MythicItems/src/test/java/com/mythicitems/PaleBarrageTest.java' in names
-    for name in ['seraph', 'nephilim', 'withered']:
+    assert 'MythicItems/src/main/java/com/mythicitems/ZephyrSoul.java' in names
+    assert 'MythicItems/src/test/java/com/mythicitems/ZephyrSoulTest.java' in names
+    for name in ['seraph', 'nephilim', 'withered', 'zephyr']:
         assert source.read(f'MythicItems/sprites/{name}.png') == (root / 'sprites' / f'{name}.png').read_bytes()
     for project in ['ConfigurableCrafts', 'ItemLock']:
         assert f'BountySMP/{project}/build.gradle.kts' in names
