@@ -548,6 +548,10 @@ class RevisionTest {
     assertSame(charge, charges().get(player.getUniqueId()));
     assertEquals(40, work.getDouble(charge));
     artifact.xp = 300;
+    var windup = charge.getClass().getDeclaredField("windupRemaining");
+    windup.setAccessible(true);
+    assertEquals(20, windup.getLong(charge));
+    windup.setLong(charge, 0);
     var blast =
         Abilities.class.getDeclaredMethod(
             "blast", org.bukkit.entity.Player.class, charge.getClass());

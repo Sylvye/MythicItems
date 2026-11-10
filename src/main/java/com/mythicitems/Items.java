@@ -292,7 +292,11 @@ public final class Items {
             "Charge Right Click",
             "Spend more XP for a stronger blast.",
             "Knock back enemies and spread sculk.");
-        detail(lore, "Cost: Selected XP (min. " + f(t, "minimum") + " levels)");
+        detail(
+            lore,
+            "Wind-up: " + f(t, "windup") + "s · Charge: " + f(t, "charge-rate") + " levels/s");
+        detail(
+            lore, "Cost: " + f(t, "minimum") + "–" + Settings.SCULK_BLAST_CAP + " stored levels");
         detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
       }
       case DIAL -> {

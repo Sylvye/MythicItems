@@ -6,8 +6,14 @@ import static org.mockito.Mockito.*;
 import java.lang.reflect.Method;
 import java.util.UUID;
 import org.bukkit.*;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
 import org.bukkit.event.block.*;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.util.RayTraceResult;
 import org.junit.jupiter.api.*;
 
@@ -59,6 +65,55 @@ class PocketDimensionsTest {
             .findFirst()
             .orElseThrow();
     fixture.plugin.settings.set(MythicType.REND, spec, seconds);
+  }
+
+  private PlayerInteractEvent useRend(Player player) {
+    var event =
+        new PlayerInteractEvent(
+            player, Action.RIGHT_CLICK_AIR, player.getInventory().getItemInMainHand(),
+            null, BlockFace.SELF, EquipmentSlot.HAND);
+    fixture.plugin.abilities.use(event);
+    return event;
+  }
+
+  @Test
+  void emptyBlinkBankRejectsInputAndClearsStaleProgressUntilRecharge() throws Exception {
+    var artifact = fixture.plugin.store.artifacts.get(id);
+    long interval = StateStore.ticks(fixture.plugin.settings.value(MythicType.REND, "recharge"));
+    fixture.plugin.store.gameTick = interval;
+    assertEquals(Event.Result.ALLOW, useRend(fixture.player).useItemInHand());
+    artifact.charges = 0;
+    artifact.recharge = 1;
+    assertEquals(Event.Result.DENY, useRend(fixture.player).useItemInHand());
+    var charges = Abilities.class.getDeclaredField("charges");
+    charges.setAccessible(true);
+    assertTrue(((java.util.Map<?, ?>) charges.get(fixture.plugin.abilities)).isEmpty());
+    var entityUse = new PlayerInteractEntityEvent(
+        fixture.player, fixture.server.addPlayer(), EquipmentSlot.HAND);
+    fixture.plugin.abilities.entityUse(entityUse);
+    assertFalse(entityUse.isCancelled());
+    assertFalse(fixture.player.hasActiveItem());
+    assertTrue(((java.util.Map<?, ?>) charges.get(fixture.plugin.abilities)).isEmpty());
+    fixture.plugin.store.gameTick++;
+    assertEquals(Event.Result.ALLOW, useRend(fixture.player).useItemInHand());
+    assertEquals(1, artifact.charges);
+  }
+
+  @Test
+  void emptyBlinkBankStillAllowsPortalOpenAndCloseCharges() throws Exception {
+    var artifact = fixture.plugin.store.artifacts.get(id);
+    artifact.charges = 0;
+    fixture.player.setSneaking(true);
+    assertEquals(Event.Result.ALLOW, useRend(aim()).useItemInHand());
+    fixture.plugin.abilities.purge(MythicType.REND);
+    open();
+    var portalId = pair().getClass().getDeclaredMethod("id");
+    portalId.setAccessible(true);
+    var closing = new PocketDimensions.Action(true, (UUID) portalId.invoke(pair()));
+    fixture.plugin.pockets = spy(pockets);
+    doReturn(closing).when(fixture.plugin.pockets).action(any());
+    assertEquals(Event.Result.ALLOW, useRend(fixture.player).useItemInHand());
+    assertEquals(0, artifact.charges);
   }
 
   @Test

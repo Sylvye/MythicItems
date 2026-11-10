@@ -3,15 +3,20 @@ package com.mythicitems;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
 import java.util.*;
+import net.kyori.adventure.bossbar.BossBar;
 import org.bukkit.*;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.entity.*;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.EntityEquipment;
 import org.junit.jupiter.api.*;
+import org.mockbukkit.mockbukkit.entity.LivingEntityMock;
 import org.mockbukkit.mockbukkit.world.WorldMock;
 
 class SculkRevisionTest {
@@ -25,9 +30,7 @@ class SculkRevisionTest {
     fixture = new GameplayTest();
     fixture.setup();
     plugin = fixture.plugin;
-    // Fixed selection/falloff fixtures are independent of the configurable default balance.
     for (var spec : plugin.settings.specs(MythicType.SCULK)) {
-      if (spec.key().equals("charge")) plugin.settings.set(MythicType.SCULK, spec, 5);
       if (spec.key().equals("radius-max")) plugin.settings.set(MythicType.SCULK, spec, 16);
     }
     world = (WorldMock) fixture.player.getWorld();
@@ -112,7 +115,7 @@ class SculkRevisionTest {
             .noneMatch(p -> p.particle() == Particle.SCULK_CHARGE_POP));
   }
 
-  private Object charge(StateStore.Artifact artifact, double work) throws Exception {
+  private void hold() throws Exception {
     plugin.abilities.use(
         new PlayerInteractEvent(
             fixture.player,
@@ -121,39 +124,123 @@ class SculkRevisionTest {
             null,
             BlockFace.SELF,
             EquipmentSlot.HAND));
-    var field = Abilities.class.getDeclaredField("charges");
+    // MockBukkit starts use from its internal equipment instead of the player's inventory.
+    var equipment = LivingEntityMock.class.getDeclaredField("equipment");
+    equipment.setAccessible(true);
+    ((EntityEquipment) equipment.get(fixture.player))
+        .setItemInMainHand(fixture.player.getInventory().getItemInMainHand());
+    fixture.player.startUsingItem(EquipmentSlot.HAND);
+    assertTrue(fixture.player.hasActiveItem());
+  }
+
+  private void tick(int count) {
+    for (int i = 0; i < count; i++) plugin.abilities.tick();
+  }
+
+  private void release() {
+    fixture.player.clearActiveItem();
+    plugin.abilities.stop(new PlayerStopUsingItemEvent(
+        fixture.player, fixture.player.getInventory().getItemInMainHand(), 1));
+    fixture.server.getScheduler().performOneTick();
+  }
+
+  private Object playerState(String name) throws Exception {
+    var field = Abilities.class.getDeclaredField(name);
     field.setAccessible(true);
-    Object charge = ((Map<?, ?>) field.get(plugin.abilities)).get(fixture.player.getUniqueId());
-    var progress = charge.getClass().getDeclaredField("work");
-    progress.setAccessible(true);
-    progress.setDouble(charge, work);
-    return charge;
+    return ((Map<?, ?>) field.get(plugin.abilities)).get(fixture.player.getUniqueId());
+  }
+
+  private double selectedLevels(StateStore.Artifact artifact) throws Exception {
+    Object charge = playerState("charges");
+    var method = Abilities.class.getDeclaredMethod(
+        "selectedSculkLevels", charge.getClass(), StateStore.Artifact.class);
+    method.setAccessible(true);
+    return (double) method.invoke(plugin.abilities, charge, artifact);
   }
 
   @Test
-  void radiusPreviewUsesTheOriginalBankAndClampsToRemainingXp() throws Exception {
+  void windupWarnsNearbyPlayersBeforeFlatSelectionAndReleaseAtCap() throws Exception {
     var artifact = fixture.grant(MythicType.SCULK);
     artifact.xp = StateStore.xpAtLevel(100);
-    Object charge = charge(artifact, 75);
-    artifact.xp = 300;
-    var radius =
-        Abilities.class.getDeclaredMethod(
-            "sculkRadius", charge.getClass(), StateStore.Artifact.class);
-    radius.setAccessible(true);
-    assertEquals(
-        5 + 11 * StateStore.levelAtXp(300) / 100.0,
-        (double) radius.invoke(plugin.abilities, charge, artifact),
-        .000001);
+    var observer = fixture.server.addPlayer();
+    observer.teleport(origin.clone().add(2, 0, 0));
+    hold();
+    var bar = (BossBar) playerState("bars");
+    assertTrue(bar.name().toString().contains("Wind-up"));
+    assertTrue(observer.getHeardSounds().stream()
+        .anyMatch(sound -> sound.getSound().equals("minecraft:block.sculk_shrieker.shriek")));
+    observer.teleport(origin.clone().add(32, 0, 0));
+    tick(20);
+    assertEquals(0, selectedLevels(artifact));
+    assertTrue(world.getSpawnedParticles().stream()
+        .anyMatch(particle -> particle.particle() == Particle.SCULK_CHARGE_POP));
+    assertTrue(world.getSpawnedParticles().stream()
+        .noneMatch(particle -> particle.particle() == Particle.SCULK_SOUL));
+    world.clearSpawnedParticles();
+    tick(1);
+    assertEquals(.75, selectedLevels(artifact));
+    assertTrue(world.getSpawnedParticles().stream()
+        .anyMatch(particle -> particle.particle() == Particle.SCULK_SOUL));
+    tick(19);
+    assertEquals(15, selectedLevels(artifact));
+    assertTrue(bar.name().toString().contains("Spend 15 levels"));
+    tick(100);
+    assertEquals(50, selectedLevels(artifact));
+    assertEquals(StateStore.xpAtLevel(100), artifact.xp);
+    assertTrue(artifact.cooldowns.isEmpty());
+    release();
+    assertEquals(StateStore.xpAtLevel(50), artifact.xp);
+    assertNull(playerState("charges"));
+  }
+
+  @Test
+  void interruptedWindupCannotFireAndResumedWindupPreservesSurvivingSelection() throws Exception {
+    var artifact = fixture.grant(MythicType.SCULK);
     artifact.xp = StateStore.xpAtLevel(100);
-    double current = (double) radius.invoke(plugin.abilities, charge, artifact);
-    assertTrue(current > 5 && current < 16);
+    hold();
+    tick(19);
+    release();
+    assertNull(playerState("charges"));
+    hold();
+    tick(40);
+    var charge = playerState("charges");
+    plugin.abilities.swappedHands(new PlayerSwapHandItemsEvent(
+        fixture.player, fixture.player.getInventory().getItemInMainHand(), null));
+    tick(4);
+    assertEquals(13.5, selectedLevels(artifact));
+    hold();
+    assertSame(charge, playerState("charges"));
+    tick(19);
+    assertEquals(13.5, selectedLevels(artifact));
+    release();
+    assertSame(charge, playerState("charges"));
+    assertEquals(StateStore.xpAtLevel(100), artifact.xp);
+    assertTrue(artifact.cooldowns.isEmpty());
+  }
+
+  @Test
+  void selectionUsesTheOriginalBankAndClampsToRemainingXp() throws Exception {
+    var artifact = fixture.grant(MythicType.SCULK);
+    artifact.xp = StateStore.xpAtLevel(25);
+    hold();
+    tick(90);
+    artifact.xp = 300;
+    assertEquals(StateStore.levelAtXp(300), selectedLevels(artifact));
+    artifact.xp = StateStore.xpAtLevel(100);
+    assertEquals(25, selectedLevels(artifact));
+    plugin.abilities.swappedHands(new PlayerSwapHandItemsEvent(
+        fixture.player, fixture.player.getInventory().getItemInMainHand(), null));
+    tick(4);
+    assertEquals(22.5, selectedLevels(artifact), .000001);
   }
 
   @Test
   void blastDamagesWildPassiveAndHostileMobsButSparesPetsOwnerAndTeammates() throws Exception {
     var artifact = fixture.grant(MythicType.SCULK);
     artifact.xp = StateStore.xpAtLevel(100);
-    Object charge = charge(artifact, 100);
+    hold();
+    tick(90);
+    Object charge = playerState("charges");
     var cow = world.spawn(origin.clone().add(2, 0, 0), Cow.class);
     var zombie = world.spawn(origin.clone().add(-2, 0, 0), Zombie.class);
     var wolf = world.spawn(origin.clone().add(0, 0, 2), Wolf.class);
@@ -175,14 +262,16 @@ class SculkRevisionTest {
     assertEquals(wolfHealth, wolf.getHealth());
     assertEquals(allyHealth, ally.getHealth());
     assertEquals(outsideHealth, outside.getHealth());
-    assertEquals(0, artifact.xp);
+    assertEquals(StateStore.xpAtLevel(50), artifact.xp);
   }
 
   @Test
   void blastScalesActualHitsByThreeDimensionalDistance() throws Exception {
     var artifact = fixture.grant(MythicType.SCULK);
     artifact.xp = StateStore.xpAtLevel(100);
-    Object charge = charge(artifact, 100);
+    hold();
+    tick(90);
+    Object charge = playerState("charges");
     var center = world.spawn(origin, Cow.class);
     var halfway = world.spawn(origin.clone().add(0, 8, 0), Cow.class);
     var edge = world.spawn(origin.clone().add(16, 0, 0), Cow.class);
@@ -209,12 +298,12 @@ class SculkRevisionTest {
     var blast = Abilities.class.getDeclaredMethod("blast", Player.class, charge.getClass());
     blast.setAccessible(true);
     assertEquals(true, blast.invoke(plugin.abilities, owner, charge));
-    assertEquals(200d, hits.get(center));
-    assertEquals(125d, hits.get(halfway));
-    assertEquals(50d, hits.get(edge));
+    assertEquals(150d, hits.get(center));
+    assertEquals(93.75d, hits.get(halfway));
+    assertEquals(37.5d, hits.get(edge));
     assertFalse(hits.containsKey(outside));
     assertFalse(hits.containsKey(hidden));
-    assertEquals(0, artifact.xp);
+    assertEquals(StateStore.xpAtLevel(50), artifact.xp);
   }
 
   private MultipleFacing vein(BlockFace... faces) {

@@ -11,7 +11,8 @@ guardian:
   geyser-pressure-damage: 5.0
   enabled: 1.0
 sculk:
-  charge: 6.0
+  windup: 1.0
+  charge-rate: 15.0
   cooldown: 60.0
   radius-max: 24.0
   enabled: 1.0

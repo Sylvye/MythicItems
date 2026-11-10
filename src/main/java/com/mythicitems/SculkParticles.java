@@ -26,6 +26,14 @@ final class SculkParticles {
     this.settings = settings;
   }
 
+  void windup(Location origin) {
+    for (int i = 0; i < 8; i++) {
+      double angle = i * Math.PI / 4;
+      Location point = origin.clone().add(.8 * Math.cos(angle), .9, .8 * Math.sin(angle));
+      origin.getWorld().spawnParticle(Particle.SCULK_CHARGE_POP, point, 1, 0, 0, 0, 0);
+    }
+  }
+
   void charge(Location origin, double radius) {
     var random = java.util.concurrent.ThreadLocalRandom.current();
     int count = settings.integer(MythicType.SCULK, "charge-particles");

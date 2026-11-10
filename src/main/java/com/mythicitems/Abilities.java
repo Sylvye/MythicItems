@@ -66,6 +66,7 @@ public final class Abilities implements Listener {
     boolean summoning, suspended, geyser;
     PocketDimensions.Action rend;
     final int bank;
+    long windupRemaining, windupDuration, nextSculkPreview;
     boolean firing, activated;
     long lastChargeSound = -20;
     final Map<String, Set<UUID>> soundListeners = new HashMap<>();
@@ -226,6 +227,11 @@ public final class Abilities implements Listener {
       return;
     }
     Charge existing = charges.get(p.getUniqueId());
+    if (a.type == MythicType.REND && !p.isSneaking() && !plugin.pockets.readyToBlink(p, a)) {
+      if (existing != null && existing.id.equals(a.id) && !existing.rend.sneak()) cancelCharge(p);
+      e.setUseItemInHand(Event.Result.DENY);
+      return;
+    }
     if (existing != null && existing.hand != e.getHand()) {
       suspend(p);
       existing = charges.get(p.getUniqueId());
@@ -257,6 +263,7 @@ public final class Abilities implements Listener {
       if (existing.suspended || existing.released >= 0) {
         existing.inputStart = tick;
         existing.lastChargeSound = tick - 20;
+        if (a.type == MythicType.SCULK) startSculkWindup(p, existing);
       }
       existing.hand = e.getHand();
       existing.suspended = false;
@@ -308,6 +315,7 @@ public final class Abilities implements Listener {
             && p.isSneaking();
     if (a.type == MythicType.REND) c.rend = rend;
     charges.put(p.getUniqueId(), c);
+    if (a.type == MythicType.SCULK) startSculkWindup(p, c);
     if (a.type == MythicType.GUARDIAN) {
       playChargeSound(
           c,
@@ -355,6 +363,7 @@ public final class Abilities implements Listener {
 
   private double chargeSeconds(Charge c) {
     if (c.geyser) return 5;
+    if (c.type == MythicType.SCULK) return Settings.SCULK_BLAST_CAP / v(c.type, "charge-rate");
     if (c.type == MythicType.ZEPHYR) return v(c.type, c.summoning ? "lacerate-charge" : "charge");
     if (c.type == MythicType.DIAL) return v(c.type, c.summoning ? "charge" : "barrage-charge");
     if (c.type == MythicType.SERAPH) return v(c.type, c.summoning ? "sword-charge" : "charge");
@@ -444,7 +453,9 @@ public final class Abilities implements Listener {
       cancelCharge(p);
       return;
     }
-    if (c.geyser || c.type == MythicType.GUARDIAN && c.firing) {
+    if (c.geyser
+        || c.type == MythicType.GUARDIAN && c.firing
+        || c.type == MythicType.SCULK && c.work <= 0) {
       cancelCharge(p);
       return;
     }
@@ -622,15 +633,13 @@ public final class Abilities implements Listener {
   }
 
   private boolean blast(Player p, Charge c) {
-    if (c.activated) return false;
+    if (c.activated || c.windupRemaining > 0) return false;
     var a = plugin.store.artifacts.get(c.id);
     if (a == null || plugin.protection.held(p) != a || !settings.active(c.type)) return false;
-    int selected = selectedSculkXp(c, a);
-    if (selected < StateStore.xpAtLevel(settings.integer(c.type, "minimum"))) return false;
+    double levelsSpent = selectedSculkLevels(c, a);
+    if (levelsSpent < settings.integer(c.type, "minimum")) return false;
     c.activated = true;
-    double cap = settings.integer(c.type, "cap"),
-        power = Math.min(1, StateStore.levelAtXp(selected) / cap);
-    double levelsSpent = StateStore.levelAtXp(selected);
+    double power = levelsSpent / Settings.SCULK_BLAST_CAP;
     a.xp = StateStore.spendLevels(a.xp, levelsSpent);
     cooldown(a, c.ability().key, v(c.type, "cooldown"));
     double radius = scale(c.type, "radius", power),
@@ -702,9 +711,11 @@ public final class Abilities implements Listener {
         world.spawnParticle(c.summoning ? Particle.SOUL : Particle.FLAME, at, 4, .5, .5, .5, 0);
       }
     }
-    if (c.type == MythicType.SCULK
-        && tick % Math.max(1, (int) Math.round(v(c.type, "particle-interval") * 20)) == 0)
-      sculkParticles.charge(p.getLocation(), sculkRadius(c, artifact));
+    if (c.type == MythicType.SCULK && tick >= c.nextSculkPreview) {
+      c.nextSculkPreview = tick + StateStore.ticks(v(c.type, "particle-interval"));
+      double power = selectedSculkLevels(c, artifact) / Settings.SCULK_BLAST_CAP;
+      sculkParticles.charge(p.getLocation(), scale(c.type, "radius", power));
+    }
     String sound =
         switch (c.type) {
           case TOTEM -> "minecraft:entity.evoker.prepare_attack";
@@ -776,16 +787,48 @@ public final class Abilities implements Listener {
     }
   }
 
-  private int selectedSculkXp(Charge c, StateStore.Artifact a) {
-    return Math.min(a.xp, StateStore.selectedXp(c.bank, (long) c.work, v(c.type, "charge")));
+  private double sculkLevelLimit(Charge c, StateStore.Artifact a) {
+    return Math.min(Settings.SCULK_BLAST_CAP, StateStore.levelAtXp(Math.min(c.bank, a.xp)));
   }
 
-  private double sculkRadius(Charge c, StateStore.Artifact a) {
-    double power =
-        Math.min(
-            1,
-            StateStore.levelAtXp(selectedSculkXp(c, a)) / (double) settings.integer(c.type, "cap"));
-    return scale(c.type, "radius", power);
+  private double selectedSculkLevels(Charge c, StateStore.Artifact a) {
+    double limit = sculkLevelLimit(c, a);
+    double rate = v(c.type, "charge-rate");
+    return c.work >= limit * 20 / rate ? limit : c.work * rate / 20;
+  }
+
+  private void startSculkWindup(Player p, Charge c) {
+    c.windupDuration = StateStore.ticks(v(c.type, "windup"));
+    c.windupRemaining = c.windupDuration;
+    c.nextSculkPreview = tick;
+    sculkParticles.windup(p.getLocation());
+    playChargeSound(c, p.getLocation(), "minecraft:block.sculk_shrieker.shriek", 1, 1);
+    bar(p, c.ability().title + " · Wind-up", 0, BossBar.Color.BLUE);
+  }
+
+  private void tickSculkCharge(Player p, Charge c, StateStore.Artifact a) {
+    if (!p.hasActiveItem()) return;
+    if (c.windupRemaining > 0) {
+      c.windupRemaining--;
+      long elapsed = c.windupDuration - c.windupRemaining;
+      if (c.windupRemaining > 0 && elapsed % 5 == 0) sculkParticles.windup(p.getLocation());
+      if (c.windupRemaining == 0) stopChargeSounds(c);
+      bar(
+          p,
+          c.ability().title + " · Wind-up",
+          elapsed / (double) c.windupDuration,
+          BossBar.Color.BLUE);
+      return;
+    }
+    double limitTicks = sculkLevelLimit(c, a) * 20 / v(c.type, "charge-rate");
+    c.work = Math.min(c.work + 1, limitTicks);
+    double levels = selectedSculkLevels(c, a);
+    chargeFeedback(p, c, a);
+    bar(
+        p,
+        c.ability().title + " · Spend " + Items.format(levels) + " levels",
+        levels / Settings.SCULK_BLAST_CAP,
+        BossBar.Color.BLUE);
   }
 
   private double scale(MythicType t, String key, double fraction) {
@@ -876,7 +919,13 @@ public final class Abilities implements Listener {
         var a = plugin.store.artifacts.get(c.id);
         var held = plugin.protection.held(p);
         if (!validCharge(p, c)) cancelCharge(p);
-        else {
+        else if (c.type == MythicType.REND
+            && !c.rend.sneak()
+            && a.charges <= 0
+            && !plugin.pockets.readyToBlink(p, a)) {
+          cancelCharge(p);
+          if (!c.suspended && sameHand(p, c)) p.clearActiveItem();
+        } else {
           boolean same = held != null && held.id.equals(c.id) && sameHand(p, c);
           if (!same) suspend(p);
           if (same && !c.suspended && !chargeMode(p, c)) suspend(p);
@@ -892,10 +941,11 @@ public final class Abilities implements Listener {
             } else if (c.released < 0) {
               if (tick - c.inputStart > 2 && !p.hasActiveItem()) {
                 releaseCharge(p, c);
+              } else if (c.type == MythicType.SCULK) {
+                tickSculkCharge(p, c, a);
               } else {
                 c.work++;
-                if (c.type == MythicType.SCULK || c.geyser)
-                  c.work = Math.min(c.work, chargeSeconds(c) * 20);
+                if (c.geyser) c.work = Math.min(c.work, chargeSeconds(c) * 20);
                 if (c.type == MythicType.SERAPH && !c.summoning)
                   c.work =
                       Math.min(
@@ -921,24 +971,9 @@ public final class Abilities implements Listener {
                                     ? v(c.type, "sword-cost")
                                     : c.work / 20 * v(c.type, "dash-cost"))
                             + " power";
-                  if (c.type == MythicType.SCULK)
-                    title +=
-                        " · Spend "
-                            + Items.format(
-                                StateStore.levelAtXp(
-                                    Math.min(
-                                        a.xp,
-                                        StateStore.selectedXp(
-                                            c.bank, (long) c.work, chargeSeconds(c)))))
-                            + " levels";
-                  bar(
-                      p,
-                      title,
-                      fraction,
-                      c.type == MythicType.SCULK ? BossBar.Color.BLUE : BossBar.Color.PURPLE);
-                  if (fraction >= 1
-                      && c.type != MythicType.SCULK
-                      && !(c.type == MythicType.SERAPH && !c.summoning)) finishFixedCharge(p, c, a);
+                  bar(p, title, fraction, BossBar.Color.PURPLE);
+                  if (fraction >= 1 && !(c.type == MythicType.SERAPH && !c.summoning))
+                    finishFixedCharge(p, c, a);
                 }
               }
             }

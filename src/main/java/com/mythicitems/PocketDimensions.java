@@ -110,6 +110,13 @@ final class PocketDimensions implements Listener {
     return false;
   }
 
+  boolean readyToBlink(Player p, StateStore.Artifact artifact) {
+    recharge(artifact);
+    if (artifact.charges > 0) return true;
+    tell(p, "No blink charges available.");
+    return false;
+  }
+
   void activate(Player p, UUID id, Action action) {
     var held = plugin.protection.held(p);
     if (held == null
@@ -121,19 +128,12 @@ final class PocketDimensions implements Listener {
     if (action.sneak) {
       if (action.closing == null) open(p, id, action);
       else close(p, action.closing);
-    } else {
-      recharge(held);
-      if (held.charges <= 0) {
-        tell(p, "No blink charges available.");
-        return;
-      }
-      if (blink(p)) {
-        if (held.charges == plugin.settings.integer(MythicType.REND, "cap"))
-          held.recharge = plugin.store.gameTick;
-        held.charges--;
-        plugin.store.save();
-        plugin.items.refresh(p.getInventory().getItemInMainHand());
-      }
+    } else if (readyToBlink(p, held) && blink(p)) {
+      if (held.charges == plugin.settings.integer(MythicType.REND, "cap"))
+        held.recharge = plugin.store.gameTick;
+      held.charges--;
+      plugin.store.save();
+      plugin.items.refresh(p.getInventory().getItemInMainHand());
     }
   }
 

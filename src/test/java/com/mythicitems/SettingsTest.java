@@ -105,11 +105,11 @@ class SettingsTest {
             + "sculk:\n"
             + "  damage-min: 5\n"
             + "  damage-max: 80\n"
-            + "  damage-per-level: 3\n");
+            + "  damage-per-level: 4\n");
     var settings = new Settings(folder);
     assertEquals(10, settings.value(MythicType.REND, "portal-charge"));
     assertEquals(0, settings.value(MythicType.SCULK, "base-damage"));
-    assertEquals(3, settings.value(MythicType.SCULK, "damage-per-level"));
+    assertEquals(4, settings.value(MythicType.SCULK, "damage-per-level"));
     assertFalse(
         settings.specs(MythicType.SCULK).stream()
             .anyMatch(s -> s.key().equals("damage-min") || s.key().equals("damage-max")));
@@ -127,7 +127,7 @@ class SettingsTest {
     settings.close();
     java.nio.file.Files.delete(folder.resolve("settings.yml"));
     settings = new Settings(folder);
-    assertEquals(2, settings.value(MythicType.SCULK, "damage-per-level"));
+    assertEquals(3, settings.value(MythicType.SCULK, "damage-per-level"));
     settings.close();
   }
 

@@ -1282,12 +1282,14 @@ public final class NativeChecks extends JavaPlugin {
       owner.setVelocity(new org.bukkit.util.Vector());
       begin(owner, false);
       Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
-      set(charge, "work", settings.value(MythicType.SCULK, "charge") * 20);
+      double spent = Math.min(50, StateStore.levelAtXp(artifact.xp));
+      set(charge, "windupRemaining", 0L);
+      set(charge, "work", Math.ceil(spent * 20 / settings.value(MythicType.SCULK, "charge-rate")));
       double radius = settings.value(MythicType.SCULK, "radius-max");
       double damage =
           settings.value(MythicType.SCULK, "base-damage")
               + settings.value(MythicType.SCULK, "damage-per-level")
-                  * settings.integer(MythicType.SCULK, "cap");
+                  * spent;
       var cows = new ArrayList<Cow>();
       try {
         for (double distance : new double[] {0, radius / 2, radius - .0001, radius + 1}) {
@@ -7062,7 +7064,9 @@ public final class NativeChecks extends JavaPlugin {
     cow.setAI(false);
     var zombie = world.spawn(origin.clone().add(-2, 0, 0), org.bukkit.entity.Zombie.class);
     zombie.setAI(false);
-    Cow outside = world.spawn(origin.clone().add(11, 0, 11), Cow.class);
+    var settings = (Settings) field(mythics, "settings");
+    double maxRadius = settings.value(MythicType.SCULK, "radius-max");
+    Cow outside = world.spawn(origin.clone().add(maxRadius + 1, 0, 0), Cow.class);
     outside.setAI(false);
     double outsideHealth = outside.getHealth();
     try {
@@ -7071,6 +7075,7 @@ public final class NativeChecks extends JavaPlugin {
       Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
       var work = charge.getClass().getDeclaredField("work");
       work.setAccessible(true);
+      set(charge, "windupRemaining", 0L);
       work.setDouble(charge, 75);
       packets(first);
       for (int i = 0; i < 10; i++) call(abilities, "tick", new Class[] {});
@@ -7091,7 +7096,7 @@ public final class NativeChecks extends JavaPlugin {
         require(
             new Location(world, particle.getX(), particle.getY(), particle.getZ())
                     .distanceSquared(origin)
-                <= 256.0001,
+                <= maxRadius * maxRadius + .0001,
             "charge particle escaped blast radius");
       }
       double before = cow.getHealth(), zombieBefore = zombie.getHealth();

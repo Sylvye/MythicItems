@@ -297,23 +297,18 @@ class ActiveRevisionTest {
 
   @Test
   void eligibleSculkReleaseSpendsAndAnnouncesExactlyOnce() throws Exception {
-    plugin.settings.set(
-        MythicType.SCULK,
-        plugin.settings.specs(MythicType.SCULK).stream()
-            .filter(s -> s.key().equals("charge"))
-            .findFirst()
-            .orElseThrow(),
-        5);
     Object c = begin(MythicType.SCULK, false);
-    field(c, "work", 50d);
+    field(c, "windupRemaining", 0L);
+    field(c, "work", 20d);
+    int remaining = StateStore.spendLevels(artifact.xp, 15);
     stop();
     assertNull(charge());
-    assertEquals(127, artifact.xp);
+    assertEquals(remaining, artifact.xp);
     assertTrue(artifact.cooldowns.containsKey("active"));
     WorldMock world = (WorldMock) fixture.player.getWorld();
     int particles = world.getSpawnedParticles().size();
     invoke("releaseCharge", c, false);
-    assertEquals(127, artifact.xp);
+    assertEquals(remaining, artifact.xp);
     assertEquals(particles, world.getSpawnedParticles().size());
   }
 
