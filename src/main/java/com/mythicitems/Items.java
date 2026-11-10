@@ -171,7 +171,17 @@ public final class Items {
       if (a.type == MythicType.REND) stack.setType(Material.PAPER);
       stack.setData(DataComponentTypes.CONSUMABLE, made.getData(DataComponentTypes.CONSUMABLE));
     }
-    stack.setItemMeta(made.getItemMeta());
+    var meta = stack.getItemMeta();
+    var generated = made.getItemMeta();
+    generated.getPersistentDataContainer().copyTo(meta.getPersistentDataContainer(), true);
+    meta.displayName(generated.displayName());
+    meta.lore(generated.lore());
+    meta.setItemModel(generated.getItemModel());
+    meta.setEnchantmentGlintOverride(generated.getEnchantmentGlintOverride());
+    meta.setMaxStackSize(generated.getMaxStackSize());
+    meta.setUnbreakable(generated.isUnbreakable());
+    meta.addItemFlags(ItemFlag.HIDE_UNBREAKABLE);
+    if (!meta.equals(stack.getItemMeta())) stack.setItemMeta(meta);
   }
 
   private record LoreLine(String value, TextColor color, String trigger) {
@@ -228,8 +238,8 @@ public final class Items {
             "Charge " + f(t, "lacerate-charge") + "s. Capture targets within",
             f(t, "lacerate-radius") + " blocks, striking " + f(t, "lacerate-hits") + " times",
             "for " + f(t, "lacerate-damage") + " damage through hit invulnerability.",
-            "Hit targets rise " + f(t, "lacerate-lift-height") + " blocks over "
-                + f(t, "lacerate-lift-time") + "s and hover.",
+            "Each landed hit lifts targets one step and holds them in the air.",
+            "The full combo lifts targets up to " + f(t, "lacerate-lift-height") + " blocks.",
             "Finish with an uppercut and apply Slowness "
                 + f(t, "lacerate-slow-level")
                 + " for "
@@ -242,8 +252,9 @@ public final class Items {
             lore,
             "Hydrodynamics",
             "Passive",
-            "In water: Dolphin's Grace, Water",
-            "Breathing and Strength " + f(t, "strength") + ".");
+            "In water or rain: Dolphin's Grace, Water",
+            "Breathing and Strength " + f(t, "strength") + ".",
+            "Immune to Mining Fatigue. Guardians leave you alone.");
         ability(
             lore,
             MythicAbility.BEAM.title,
@@ -360,6 +371,7 @@ public final class Items {
             MythicAbility.WRATH.title,
             "Hold Right Click",
             "Charge " + f(t, "charge") + "s; summon fangs for " + f(t, "duration") + "s.",
+            "Pull nearby enemies down and summon fangs beneath them.",
             "Slowness " + f(t, "slow-level") + " for " + f(t, "slow-time") + "s on hit.");
         detail(lore, "Radius: " + f(t, "radius") + " blocks · Cooldown: " + f(t, "cooldown") + "s");
       }

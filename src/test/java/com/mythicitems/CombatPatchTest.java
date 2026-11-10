@@ -102,6 +102,28 @@ class CombatPatchTest {
   }
 
   @Test
+  void fullyMitigatedHitsStillLandUnlessShieldBlockedOrCancelled() {
+    var damage = mock(EntityDamageEvent.class);
+    var blocking = EntityDamageEvent.DamageModifier.BLOCKING;
+    when(damage.getDamage()).thenReturn(2d);
+    when(damage.getFinalDamage()).thenReturn(0d);
+    assertTrue(p.combat.landed(damage));
+    assertFalse(p.combat.accepted(damage));
+    when(damage.getDamage(blocking)).thenReturn(-2d);
+    assertFalse(p.combat.landed(damage));
+    when(damage.getDamage(blocking)).thenReturn(0d);
+    var hurtCooldown = EntityDamageEvent.DamageModifier.INVULNERABILITY_REDUCTION;
+    when(damage.getDamage(hurtCooldown)).thenReturn(-2d);
+    assertFalse(p.combat.landed(damage));
+    when(damage.getDamage(hurtCooldown)).thenReturn(0d);
+    when(damage.isCancelled()).thenReturn(true);
+    assertFalse(p.combat.landed(damage));
+    when(damage.isCancelled()).thenReturn(false);
+    when(damage.getDamage()).thenReturn(0d);
+    assertFalse(p.combat.landed(damage));
+  }
+
+  @Test
   void revivalIsAcceptedOnceAndDeathResetsOnlyCharge() {
     var a = bind(f.player, MythicType.SERAPH);
     var bridge = mock(NativeBridge.class);

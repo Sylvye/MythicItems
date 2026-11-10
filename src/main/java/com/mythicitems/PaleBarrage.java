@@ -310,7 +310,7 @@ final class PaleBarrage {
       plugin.deaths.damage(owner, target, MythicAttack.BARRAGE,
           () -> plugin.combat.normalPulse(owner, target, tuning.damage));
       EntityDamageEvent event = attempts.get(id);
-      if (!plugin.combat.accepted(event)) return false;
+      if (!plugin.combat.landed(event)) return false;
       if (!target.isDead()) {
         drain(target, tuning.loss, tuning.recovery);
         if (tuning.blindness > 0)

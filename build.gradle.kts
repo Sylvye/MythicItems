@@ -6,6 +6,7 @@ dependencies {
     paperweight.paperDevBundle("26.2.build.129-stable")
     compileOnly(project(":ConfigurableCrafts"))
     compileOnly(project(":ItemLock"))
+    compileOnly("me.vanillabounties:VanillaBounties")
     testImplementation("io.papermc.paper:paper-api:26.2.build.129-stable")
     testImplementation(project(":ConfigurableCrafts"))
     testImplementation(project(":ItemLock"))

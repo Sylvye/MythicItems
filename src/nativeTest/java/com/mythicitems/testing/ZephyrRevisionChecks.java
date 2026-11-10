@@ -131,6 +131,7 @@ final class ZephyrRevisionChecks {
                 true),
         "Lacerate starts for packet test");
     require(observation.hits == 1, "initial accepted pulse");
+    require(Math.abs(victim.getY() - (anchor.getY() + .0375)) < 1e-8, "first hit raises one step");
     for (int i = 0; i < 39; i++) {
       acknowledge();
       anchor = victim.getLocation();
@@ -226,10 +227,18 @@ final class ZephyrRevisionChecks {
     victim.getInventory().setItemInMainHand(new ItemStack(Material.WIND_CHARGE, 64));
     victim.getInventory().setItemInOffHand(new ItemStack(Material.WIND_CHARGE, 64));
     landBurst();
+    int cooldown = victim.getCooldown(Material.WIND_CHARGE);
     for (var hand : InteractionHand.values()) {
       attempt(hand, false, false);
       attempt(hand, true, false);
     }
+    require(victim.getCooldown(Material.WIND_CHARGE) == cooldown, "denied clicks never reset countdown");
+    Object bridge = field(plugin, "nativeBridge");
+    var group = net.minecraft.resources.Identifier.withDefaultNamespace("wind_charge");
+    var reset = new net.minecraft.network.protocol.game.ClientboundCooldownPacket(group, 0);
+    var transformTypes = new Class[] {Object.class, UUID.class, Map.class};
+    require(((List<?>) call(bridge, "transform", transformTypes, reset, victim.getUniqueId(), new HashMap<>())).isEmpty(),
+        "Paper's cancellation reset is filtered while lockout is active");
     for (int i = 0; i < 100; i++) tick();
     call(soul, "lockWind", new Class[] {Player.class, long.class}, victim, 200L);
     for (int i = 0; i < 199; i++) tick();
@@ -238,6 +247,8 @@ final class ZephyrRevisionChecks {
     require(
         !(boolean) call(soul, "windLocked", new Class[] {Player.class}, victim), "exact expiry");
     require(victim.getCooldown(Material.WIND_CHARGE) == 0, "overlay expires");
+    require(((List<?>) call(bridge, "transform", transformTypes, reset, victim.getUniqueId(), new HashMap<>())).size() == 1,
+        "cooldown reset packet passes after lockout");
     for (var hand : InteractionHand.values()) {
       // A successful vanilla throw starts its own ordinary cooldown before the other-hand test.
       while (victim.getCooldown(Material.WIND_CHARGE) > 0) tick();

@@ -180,6 +180,13 @@ public class MythicItemsPlugin extends JavaPlugin {
       for (var listener :
           List.of(protection, hearts, angels, abilities, abilities.zephyr, menus, pockets, deaths))
         getServer().getPluginManager().registerEvents(listener, this);
+      if (getServer().getPluginManager().isPluginEnabled("VanillaBounties")) {
+        try {
+          BountyEscrow.connect(this);
+        } catch (LinkageError ex) {
+          getLogger().warning("This version of VanillaBounties does not provide mythic custody.");
+        }
+      }
       abilities.zephyr.restoreWind();
       Objects.requireNonNull(getCommand("mythics")).setExecutor(menus);
       Objects.requireNonNull(getCommand("mythics")).setTabCompleter(menus);

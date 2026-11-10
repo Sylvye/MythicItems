@@ -4,6 +4,7 @@ version: '${version}'
 main: com.mythicitems.MythicItemsPlugin
 api-version: '26.2'
 depend: [ConfigurableCrafts, ItemLock]
+softdepend: [VanillaBounties]
 description: Unique mythical artifacts, curses, and configurable abilities.
 commands:
   mythics:

@@ -119,7 +119,7 @@ public final class Abilities implements Listener {
     barrage = new PaleBarrage(p, this::eligibleWild);
     zephyr = new ZephyrSoul(p, this::eligibleWild);
     sculkParticles = new SculkParticles(settings);
-    geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild, p.combat::accepted, p.deaths);
+    geysers = new Geysers(settings, p.nativeBridge, this::eligibleWild, p.combat::landed, p.deaths);
     for (var world : p.getServer().getWorlds())
       for (var entity : world.getEntities()) {
         creakingDrain.adopt(entity);
@@ -800,9 +800,9 @@ public final class Abilities implements Listener {
   private void hit(Player p, LivingEntity target, double damage, double knockback) {
     var previous = target.getLastDamageCause();
     plugin.deaths.damage(p, target, MythicAttack.BLAST,
-        () -> plugin.nativeBridge.magicPulse(p, target, damage));
+        () -> plugin.nativeBridge.sculkPulse(p, target, damage));
     var last = target.getLastDamageCause();
-    if (last != previous && plugin.combat.accepted(last)) {
+    if (last != previous && plugin.combat.landed(last)) {
       Vector dir = target.getLocation().toVector().subtract(p.getLocation().toVector()).setY(0);
       if (dir.lengthSquared() > .001)
         target.setVelocity(dir.normalize().multiply(knockback).setY(.35));
@@ -819,7 +819,7 @@ public final class Abilities implements Listener {
       guardianHits.remove(target.getUniqueId());
     }
     var last = target.getLastDamageCause();
-    if (knockback <= 0 || last == null || last == previous || !plugin.combat.accepted(last)) return;
+    if (knockback <= 0 || last == previous || !plugin.combat.landed(last)) return;
     Vector direction =
         target.getLocation().toVector().subtract(owner.getLocation().toVector()).setY(0);
     if (direction.lengthSquared() > .001)
@@ -1080,7 +1080,7 @@ public final class Abilities implements Listener {
     var previous = target.getLastDamageCause();
     guardianHit(owner, target, damage, v(MythicType.GUARDIAN, "knockback"));
     var event = target.getLastDamageCause();
-    if (event != null && event != previous && plugin.combat.accepted(event))
+    if (event != previous && plugin.combat.landed(event))
       target.getWorld().playSound(target.getLocation(), "minecraft:enchant.thorns.hit", 1, 1);
   }
 
@@ -1137,11 +1137,14 @@ public final class Abilities implements Listener {
     if (a != null && settings.passive(a.type) && p.hasPermission("mythicitems.use"))
       switch (a.type) {
         case GUARDIAN -> {
-          if (p.isInWater()) {
+          if (p.isInWaterOrRain()) {
             if (settings.on(a.type, "grace")) effect(p, PotionEffectType.DOLPHINS_GRACE, 1, 1);
             if (settings.on(a.type, "breathing")) effect(p, PotionEffectType.WATER_BREATHING, 1, 1);
             effect(p, PotionEffectType.STRENGTH, settings.integer(a.type, "strength"), 1);
           }
+          p.removePotionEffect(PotionEffectType.MINING_FATIGUE);
+          for (Guardian guardian : p.getWorld().getNearbyEntitiesByType(Guardian.class, p.getLocation(), 32))
+            if (p.equals(guardian.getTarget())) guardian.setTarget(null);
         }
         case SCULK -> {
           if (settings.on(a.type, "darkness")) p.removePotionEffect(PotionEffectType.DARKNESS);
@@ -1351,6 +1354,14 @@ public final class Abilities implements Listener {
   }
 
   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+  public void guardianFatigue(EntityPotionEffectEvent e) {
+    if (e.getEntity() instanceof Player p
+        && e.getNewEffect() != null
+        && e.getNewEffect().getType() == PotionEffectType.MINING_FATIGUE
+        && passive(p, MythicType.GUARDIAN)) e.setCancelled(true);
+  }
+
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
   public void target(EntityTargetLivingEntityEvent e) {
     UUID owner = Summons.owner(e.getEntity());
     if (owner != null && e.getEntity() instanceof Mob mob) {
@@ -1364,7 +1375,8 @@ public final class Abilities implements Listener {
     if (!(e.getTarget() instanceof Player p)) return;
     boolean protect =
         e.getEntity() instanceof Warden && passive(p, MythicType.SCULK)
-            || e.getEntity() instanceof Creaking && passive(p, MythicType.DIAL);
+            || e.getEntity() instanceof Creaking && passive(p, MythicType.DIAL)
+            || e.getEntity() instanceof Guardian && passive(p, MythicType.GUARDIAN);
     if (e.getEntity() instanceof LivingEntity mob
         && Tag.ENTITY_TYPES_UNDEAD.isTagged(mob.getType())
         && undead(p)
@@ -1397,6 +1409,12 @@ public final class Abilities implements Listener {
   public void attack(EntityDamageByEntityEvent e) {
     Player source = attacker(e);
     Entity origin = damageOrigin(e.getDamager());
+    if (origin instanceof Guardian
+        && e.getEntity() instanceof Player victim
+        && passive(victim, MythicType.GUARDIAN)) {
+      e.setCancelled(true);
+      return;
+    }
     UUID owner = Summons.owner(origin);
     if (owner != null
         && !active(
@@ -1445,7 +1463,7 @@ public final class Abilities implements Listener {
 
   @EventHandler(priority = EventPriority.MONITOR)
   public void attacked(EntityDamageByEntityEvent e) {
-    if (!plugin.combat.accepted(e)) return;
+    if (!plugin.combat.landed(e)) return;
     Player source = attacker(e);
     if (source != null && e.getEntity() instanceof LivingEntity target) {
       Entity origin = damageOrigin(e.getDamager());
@@ -1505,8 +1523,7 @@ public final class Abilities implements Listener {
       summons.assist(victim, target);
     if (Summons.owner(e.getDamager()) != null
         && e.getDamager() instanceof Creaking
-        && e.getEntity() instanceof LivingEntity target
-        && plugin.combat.accepted(e)) creakingDrain.hit(target);
+        && e.getEntity() instanceof LivingEntity target) creakingDrain.hit(target);
   }
 
   static boolean isNight(World world) {

@@ -6,6 +6,7 @@ import org.bukkit.entity.*;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.*;
+import org.bukkit.util.Vector;
 
 final class EvokerWrath {
   static final NamespacedKey FANG = new NamespacedKey("mythicitems", "wrath_fang");
@@ -72,8 +73,9 @@ final class EvokerWrath {
         finishing.put(id, cast);
         continue;
       }
-      cast.age++;
       cast.fangs.removeIf(fang -> !fang.isValid());
+      targetPlayers(player, cast, cast.age % 20 == 0);
+      cast.age++;
       cast.budget += value("fang-rate") / 20;
       while (cast.budget >= 1 - 1e-9) {
         cast.budget -= 1;
@@ -81,28 +83,51 @@ final class EvokerWrath {
         double radius = Math.sqrt(random.nextDouble()) * value("radius");
         Location at =
             ground(player.getLocation().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius));
-        if (at == null) continue;
-        EvokerFangs fang =
-            player
-                .getWorld()
-                .spawn(
-                    at,
-                    EvokerFangs.class,
-                    entity -> {
-                      entity.setOwner(player);
-                      entity.setAttackDelay(0);
-                      entity
-                          .getPersistentDataContainer()
-                          .set(Summons.OWNER, PersistentDataType.STRING, id.toString());
-                      entity
-                          .getPersistentDataContainer()
-                          .set(FANG, PersistentDataType.BYTE, (byte) 1);
-                    });
-        cast.fangs.add(fang);
-        player.getWorld().spawnParticle(Particle.WITCH, at, 5, .2, .1, .2, 0);
-        player.getWorld().playSound(at, Sound.ENTITY_EVOKER_FANGS_ATTACK, .5f, 1);
+        if (at != null) spawnFang(player, cast, at);
       }
     }
+  }
+
+  private void targetPlayers(Player owner, Cast cast, boolean spawn) {
+    double radius = value("radius");
+    Location center = owner.getLocation();
+    for (Player target : owner.getWorld().getNearbyPlayers(center, radius)) {
+      Location feet = target.getLocation();
+      if (feet.distanceSquared(center) > radius * radius
+          || !plugin.abilities.eligibleWild(owner, target)) continue;
+      Location ground = below(feet, radius);
+      if (ground == null) continue;
+      if (!target.isOnGround() && feet.getY() - ground.getY() > .05) {
+        Vector velocity = target.getVelocity();
+        if (velocity.getY() > -.65) target.setVelocity(velocity.setY(-.65));
+      }
+      if (spawn) spawnFang(owner, cast, ground);
+    }
+  }
+
+  private static Location below(Location feet, double radius) {
+    World world = feet.getWorld();
+    if (!world.isChunkLoaded(feet.getBlockX() >> 4, feet.getBlockZ() >> 4)) return null;
+    var hit = world.rayTraceBlocks(feet.clone().add(0, .05, 0), new Vector(0, -1, 0),
+        radius + .05, FluidCollisionMode.NEVER, true);
+    if (hit == null || hit.getHitBlock() == null || !hit.getHitBlock().getType().isSolid()
+        || hit.getHitBlockFace() != org.bukkit.block.BlockFace.UP) return null;
+    Location at = hit.getHitPosition().toLocation(world);
+    return world.getWorldBorder().isInside(at) ? at : null;
+  }
+
+  private void spawnFang(Player player, Cast cast, Location at) {
+    World world = player.getWorld();
+    EvokerFangs fang = world.spawn(at, EvokerFangs.class, entity -> {
+      entity.setOwner(player);
+      entity.setAttackDelay(0);
+      entity.getPersistentDataContainer()
+          .set(Summons.OWNER, PersistentDataType.STRING, player.getUniqueId().toString());
+      entity.getPersistentDataContainer().set(FANG, PersistentDataType.BYTE, (byte) 1);
+    });
+    cast.fangs.add(fang);
+    world.spawnParticle(Particle.WITCH, at, 5, .2, .1, .2, 0);
+    world.playSound(at, Sound.ENTITY_EVOKER_FANGS_ATTACK, .5f, 1);
   }
 
   static Location ground(Location sample) {
@@ -131,7 +156,7 @@ final class EvokerWrath {
   }
 
   void slow(EntityDamageByEntityEvent event, LivingEntity target) {
-    if (plugin.combat.accepted(event)
+    if (plugin.combat.landed(event)
         && event.getDamager() instanceof EvokerFangs fang
         && fang.getPersistentDataContainer().has(FANG))
       target.addPotionEffect(

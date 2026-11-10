@@ -99,6 +99,12 @@ interface NativeBridge {
     guardianDamage(owner, target, damage);
   }
 
+  default void sculkPulse(Player owner, org.bukkit.entity.LivingEntity target, double damage) {
+    magicPulse(owner, target, damage);
+  }
+
+  default void windOverlay(Player player, boolean active) {}
+
   default boolean gameTicking() {
     return true;
   }

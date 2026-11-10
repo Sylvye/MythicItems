@@ -286,6 +286,26 @@ class AngelHeartsTest {
   }
 
   @Test
+  void nephilimSharesExternalAbsorptionAndKeepsRevivalAbsorptionPrivate() {
+    bind(player, MythicType.SERAPH);
+    var child = f.server.addPlayer();
+    bind(child, MythicType.NEPHILIM);
+    child.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 200, 1, false));
+    f.server.getScheduler().performOneTick();
+    var shared = player.getPotionEffect(PotionEffectType.ABSORPTION);
+    assertNotNull(shared);
+    assertEquals(1, shared.getAmplifier());
+    assertEquals(100, shared.getDuration(), 1);
+    assertTrue(child.getPotionEffect(PotionEffectType.ABSORPTION).getDuration() > 100);
+    player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 200, 2, false));
+    f.server.getScheduler().performOneTick();
+    assertEquals(2, child.getPotionEffect(PotionEffectType.ABSORPTION).getAmplifier());
+    child.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, -1, 4, true));
+    f.server.getScheduler().performOneTick();
+    assertEquals(2, player.getPotionEffect(PotionEffectType.ABSORPTION).getAmplifier());
+  }
+
+  @Test
   void instantHealingSharesHalfActualHealingWithoutRecursionOrCancelledHealing() {
     bind(player, MythicType.SERAPH);
     var child = f.server.addPlayer();

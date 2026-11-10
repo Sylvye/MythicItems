@@ -56,6 +56,16 @@ final class Combat {
         && (event.getFinalDamage() > 0 || revived.getOrDefault(event, 0d) > 0);
   }
 
+  /** Secondary effects follow landed hits even when mitigation absorbs all health damage. */
+  @SuppressWarnings("deprecation")
+  boolean landed(EntityDamageEvent event) {
+    if (event == null || event.isCancelled()) return false;
+    double impact = event.getDamage()
+        + event.getDamage(EntityDamageEvent.DamageModifier.INVULNERABILITY_REDUCTION)
+        + event.getDamage(EntityDamageEvent.DamageModifier.BLOCKING);
+    return impact > 0 || accepted(event);
+  }
+
   boolean revived(EntityDamageEvent event) {
     return revived.containsKey(event);
   }

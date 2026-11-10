@@ -19,6 +19,8 @@ public final class StateStore implements AutoCloseable {
     public int holyRecoveryTicks;
     public final Map<String, Long> nights = new HashMap<>();
     public UUID holder;
+    UUID bountyToken;
+    String bountyStack;
     public long acquisitionOrder;
     public UUID parent;
     public long rechargeDay = Long.MIN_VALUE;
@@ -131,6 +133,11 @@ public final class StateStore implements AutoCloseable {
           for (String world : nights.getKeys(false)) a.nights.put(world, nights.getLong(world));
         String holder = s.getString("holder");
         if (holder != null) a.holder = UUID.fromString(holder);
+        String bountyToken = s.getString("bounty-token");
+        if (bountyToken != null) {
+          a.bountyToken = UUID.fromString(bountyToken);
+          a.bountyStack = s.getString("bounty-stack");
+        }
         a.world = s.getString("world");
         a.x = s.getDouble("x");
         a.y = s.getDouble("y");
@@ -233,6 +240,8 @@ public final class StateStore implements AutoCloseable {
       y.set(p + "recharge-day", a.rechargeDay);
       y.set(p + "nights", a.nights);
       y.set(p + "holder", a.holder == null ? null : a.holder.toString());
+      y.set(p + "bounty-token", a.bountyToken == null ? null : a.bountyToken.toString());
+      y.set(p + "bounty-stack", a.bountyStack);
       y.set(p + "world", a.world);
       y.set(p + "x", a.x);
       y.set(p + "y", a.y);

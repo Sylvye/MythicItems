@@ -196,7 +196,7 @@ class SculkRevisionTest {
               return null;
             })
         .when(bridge)
-        .magicPulse(any(Player.class), any(LivingEntity.class), anyDouble());
+        .sculkPulse(any(Player.class), any(LivingEntity.class), anyDouble());
     plugin.nativeBridge = bridge;
     var owner = spy(fixture.player);
     doReturn(true).when(owner).hasLineOfSight(any(Entity.class));

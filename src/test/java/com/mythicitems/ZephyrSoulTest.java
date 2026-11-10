@@ -574,7 +574,7 @@ class ZephyrSoulTest {
     victim.setHealth(1000);
     soul.start(owner, artifact, true);
     ticks(10);
-    assertEquals(64.75, victim.getY(), 1e-8);
+    assertEquals(64 + 6 * .0375, victim.getY(), 1e-8);
     var second = spy(f.server.addPlayer());
     second.teleport(new Location(owner.getWorld(), -2, 64, 0));
     doReturn(true).when(second).hasLineOfSight(any(Entity.class));
@@ -583,7 +583,7 @@ class ZephyrSoulTest {
     second.getInventory().setItemInMainHand(f.plugin.items.make(other));
     assertTrue(soul.start(second, other, true));
     ticks(5);
-    assertEquals(64.75, victim.getY(), 1e-8);
+    assertEquals(64 + 8 * .0375, victim.getY(), 1e-8);
     soul.teleport(new PlayerTeleportEvent(owner, owner.getLocation(), owner.getLocation()));
     var held = new PlayerMoveEvent(victim, victim.getLocation(), victim.getLocation().add(1, 0, 0));
     soul.move(held);
@@ -599,14 +599,14 @@ class ZephyrSoulTest {
   }
 
   @Test
-  void liftRisesForTenTicksHoversAndRestoresGravityBeforeFinisher() {
+  void eachHitRaisesOneStepAndGravityReturnsBeforeFinisher() {
     var victim = target(2);
     soul.start(owner, artifact, true);
     assertFalse(victim.hasGravity());
-    assertEquals(64, victim.getY());
+    assertEquals(64.0375, victim.getY(), 1e-8);
     for (int i = 1; i <= 39; i++) {
       tick();
-      assertEquals(64 + .075 * Math.min(i, 10), victim.getY(), 1e-8);
+      assertEquals(64 + .0375 * (i / 2 + 1), victim.getY(), 1e-8);
       assertEquals(0, victim.getVelocity().getY());
     }
     tick();
@@ -620,13 +620,13 @@ class ZephyrSoulTest {
     var victim = target(2);
     ceiling = 64.3;
     soul.start(owner, artifact, true);
-    ticks(15);
+    ticks(19);
     assertEquals(64.3, victim.getY(), 1e-8);
     ceiling = Double.POSITIVE_INFINITY;
     tick();
-    assertEquals(64.375, victim.getY(), 1e-8);
+    assertEquals(64.3375, victim.getY(), 1e-8);
     ticks(6);
-    assertEquals(64.75, victim.getY(), 1e-8);
+    assertEquals(64.45, victim.getY(), 1e-8);
   }
 
   @Test
@@ -638,7 +638,7 @@ class ZephyrSoulTest {
     mob.setHealth(1000);
     soul.start(owner, artifact, true);
     ticks(10);
-    assertEquals(64.75, mob.getY(), 1e-8);
+    assertEquals(64 + 6 * .0375, mob.getY(), 1e-8);
     assertFalse(mob.hasGravity());
     mob.setVelocity(new Vector(.3, .4, .2));
     tick();

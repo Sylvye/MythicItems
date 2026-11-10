@@ -200,17 +200,29 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
 
   @Override
   public void magicPulse(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
+    magicPulse(owner, victim, damage, false);
+  }
+
+  @Override
+  public void sculkPulse(Player owner, org.bukkit.entity.LivingEntity victim, double damage) {
+    magicPulse(owner, victim, damage, true);
+  }
+
+  private void magicPulse(
+      Player owner, org.bukkit.entity.LivingEntity victim, double damage, boolean blockable) {
     var attacker = ((CraftPlayer) owner).getHandle();
     var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();
+    var magic = attacker.damageSources().indirectMagic(attacker, attacker);
+    // Shields inspect the damage holder's tags directly. Keep the magic tags for all other checks.
+    var holder = blockable ? attacker.damageSources().playerAttack(attacker).typeHolder() : magic.typeHolder();
     var source =
         new net.minecraft.world.damagesource.DamageSource(
-            attacker.damageSources().indirectMagic(attacker, attacker).typeHolder(),
-            attacker,
-            attacker) {
+            holder, attacker, attacker) {
           @Override
           public boolean is(
               net.minecraft.tags.TagKey<net.minecraft.world.damagesource.DamageType> tag) {
-            return tag == net.minecraft.tags.DamageTypeTags.BYPASSES_COOLDOWN || super.is(tag);
+            if (blockable && tag == net.minecraft.tags.DamageTypeTags.BYPASSES_SHIELD) return false;
+            return tag == net.minecraft.tags.DamageTypeTags.BYPASSES_COOLDOWN || magic.is(tag);
           }
         };
     target.hurtServer((ServerLevel) target.level(), source, (float) damage);
@@ -324,6 +336,13 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
   private final Map<UUID, Beam> beams = new HashMap<>();
   private final Map<UUID, InstalledSensor> sensors = new HashMap<>();
   private final Map<UUID, Channel> channels = new HashMap<>();
+  private final Set<UUID> windOverlays = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  @Override
+  public void windOverlay(Player player, boolean active) {
+    if (active) windOverlays.add(player.getUniqueId());
+    else windOverlays.remove(player.getUniqueId());
+  }
   private final Map<UUID, Boolean> clientWorldLoaded =
       new java.util.concurrent.ConcurrentHashMap<>();
   private final Map<UUID, EnumMap<MythicType, Set<String>>> viewerTeams = new HashMap<>();
@@ -774,6 +793,11 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
 
   private List<Object> transform(Object message, UUID viewer, Map<Integer, Long> deaths)
       throws IllegalAccessException {
+    // Paper sends this reset after a cancelled wind projectile launch.
+    if (message instanceof ClientboundCooldownPacket packet
+        && packet.duration() == 0
+        && packet.cooldownGroup().equals(Identifier.withDefaultNamespace("wind_charge"))
+        && windOverlays.contains(viewer)) return List.of();
     if (message instanceof ClientboundSetPlayerTeamPacket packet
         && !packet.getName().startsWith("mi_c_")) {
       var overlays = nameOverlays.getOrDefault(viewer, Map.of());

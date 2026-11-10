@@ -24,9 +24,10 @@ public final class Protection implements Listener {
   public StateStore.Artifact carried(Player p) {
     for (var stack : p.getInventory().getContents()) {
       var a = plugin.items.state(stack);
-      if (a != null) return a;
+      if (a != null && a.bountyToken == null) return a;
     }
-    return plugin.items.state(p.getItemOnCursor());
+    var cursor = plugin.items.state(p.getItemOnCursor());
+    return cursor != null && cursor.bountyToken == null ? cursor : null;
   }
 
   /** Cursor custody retains priority, but cannot grant abilities. */
@@ -35,11 +36,13 @@ public final class Protection implements Listener {
     for (var stack : p.getInventory().getContents()) {
       var a = plugin.items.state(stack);
       if (a != null
+          && a.bountyToken == null
           && (a.holder == null || p.getUniqueId().equals(a.holder))
           && !pendingDrops.containsKey(a.id)) all.put(a.id, a);
     }
     var cursor = plugin.items.state(p.getItemOnCursor());
-    if (cursor != null && (cursor.holder == null || p.getUniqueId().equals(cursor.holder)))
+    if (cursor != null && cursor.bountyToken == null
+        && (cursor.holder == null || p.getUniqueId().equals(cursor.holder)))
       all.put(cursor.id, cursor);
     var heart = bound(p);
     if (heart != null) all.putIfAbsent(heart.id, heart);
@@ -58,7 +61,7 @@ public final class Protection implements Listener {
     if (heart == null) {
       var owned =
           plugin.store.artifacts.values().stream()
-              .filter(a -> !a.type.child() && p.getUniqueId().equals(a.holder))
+              .filter(a -> !a.type.child() && a.bountyToken == null && p.getUniqueId().equals(a.holder))
               .toList();
       if (owned.size() == 1 && owned.getFirst().acquisitionOrder == 0) {
         owned.getFirst().acquisitionOrder = plugin.store.nextAcquisitionSequence();
@@ -81,6 +84,13 @@ public final class Protection implements Listener {
     a.holder = p.getUniqueId();
   }
 
+  boolean canEscrow(Player player, StateStore.Artifact a) {
+    return a != null && !a.type.heart() && a.bountyToken == null
+        && player.getUniqueId().equals(a.holder) && !pendingDrops.containsKey(a.id)
+        && !plugin.store.bindings.containsValue(a.id)
+        && plugin.items.state(player.getInventory().getItemInMainHand()) == a;
+  }
+
   StateStore.Artifact first(Player p) {
     initializeOrder(p);
     return carriedAll(p).stream()
@@ -92,6 +102,7 @@ public final class Protection implements Listener {
   boolean eligible(Player p, StateStore.Artifact a) {
     if (p == null
         || a == null
+        || a.bountyToken != null
         || plugin.store.artifacts.get(a.id) != a
         || a.holder != null && !p.getUniqueId().equals(a.holder)) return false;
     if (a.type.child()) return bound(p) == a;
@@ -341,6 +352,7 @@ public final class Protection implements Listener {
     var a = plugin.items.state(stack);
     if (a == null
         || a.holder != null
+        || a.bountyToken != null
         || pendingDrops.containsKey(a.id)
         || plugin.store.bindings.containsValue(a.id)) return false;
     for (Player p : plugin.getServer().getOnlinePlayers()) {
@@ -361,7 +373,8 @@ public final class Protection implements Listener {
         if (Items.type(item.getItemStack()) == null) continue;
         var a = plugin.items.state(item.getItemStack());
         if (a != null && pendingDrops.get(a.id) == item) continue;
-        if (a == null || a.holder != null || plugin.store.bindings.containsValue(a.id)) {
+        if (a == null || a.bountyToken != null || a.holder != null
+            || plugin.store.bindings.containsValue(a.id)) {
           discard(item);
           continue;
         }
@@ -525,7 +538,9 @@ public final class Protection implements Listener {
   }
 
   private boolean invalid(ItemStack stack) {
-    return Items.type(stack) != null && plugin.items.state(stack) == null;
+    if (Items.type(stack) == null) return false;
+    var a = plugin.items.state(stack);
+    return a == null || a.bountyToken != null;
   }
 
   private void cleanEntity(Entity entity) {
@@ -619,7 +634,8 @@ public final class Protection implements Listener {
       }
       if (Items.type(stack) == null) continue;
       var a = plugin.items.state(stack);
-      if (a == null || (a.holder != null && !a.holder.equals(p.getUniqueId())) || !seen.add(a.id)) {
+      if (a == null || a.bountyToken != null
+          || (a.holder != null && !a.holder.equals(p.getUniqueId())) || !seen.add(a.id)) {
         p.getInventory().setItem(slot, null);
         continue;
       }
@@ -642,6 +658,7 @@ public final class Protection implements Listener {
     var cur = plugin.items.state(cursor);
     if (Items.type(cursor) != null) {
       if (cur == null
+          || cur.bountyToken != null
           || seen.contains(cur.id)
           || (cur.holder != null && !cur.holder.equals(p.getUniqueId()))) p.setItemOnCursor(null);
       else if (bound != null && cur.type.heart() && !cur.id.equals(bound.id)) {
@@ -672,6 +689,7 @@ public final class Protection implements Listener {
     // authoritative held artifact if it vanished without a drop.
     for (var a : plugin.store.artifacts.values())
       if (p.getUniqueId().equals(a.holder)
+          && a.bountyToken == null
           && !pendingDrops.containsKey(a.id)
           && !seen.contains(a.id)
           && (cur == null || !cur.id.equals(a.id))
@@ -690,7 +708,7 @@ public final class Protection implements Listener {
       return;
     }
     var a = plugin.items.state(stack);
-    if (a == null || a.holder != null || !mayAcquire(p, a.type)) {
+    if (a == null || a.bountyToken != null || a.holder != null || !mayAcquire(p, a.type)) {
       e.setCancelled(true);
       return;
     }
@@ -711,7 +729,8 @@ public final class Protection implements Listener {
             plugin,
             () -> {
               pendingAcquisitions.remove(a.id, order);
-              if (e.isCancelled() || plugin.store.artifacts.get(a.id) != a || !p.isOnline()) return;
+              if (e.isCancelled() || plugin.store.artifacts.get(a.id) != a
+                  || a.bountyToken != null || !p.isOnline()) return;
               boolean delivered =
                   Arrays.stream(p.getInventory().getContents())
                       .anyMatch(stack -> plugin.items.state(stack) == a);
@@ -727,7 +746,7 @@ public final class Protection implements Listener {
   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
   public void spawn(ItemSpawnEvent e) {
     var a = plugin.items.state(e.getEntity().getItemStack());
-    if (a == null) {
+    if (a == null || a.bountyToken != null) {
       if (Items.type(e.getEntity().getItemStack()) != null) {
         e.setCancelled(true);
         discard(e.getEntity());
@@ -780,6 +799,10 @@ public final class Protection implements Listener {
   }
 
   private void stageDrop(StateStore.Artifact a, Item item) {
+    if (a.bountyToken != null) {
+      discard(item);
+      return;
+    }
     Item previous = pendingDrops.putIfAbsent(a.id, item);
     if (previous == item) return;
     if (previous != null) {
@@ -795,7 +818,7 @@ public final class Protection implements Listener {
   private void confirmDrop(StateStore.Artifact a, Item item) {
     if (!pendingDrops.remove(a.id, item)) return;
     if (!item.isValid() || plugin.items.state(item.getItemStack()) != a) return;
-    if (plugin.store.bindings.containsValue(a.id)) {
+    if (a.bountyToken != null || plugin.store.bindings.containsValue(a.id)) {
       discard(item);
       return;
     }
@@ -889,7 +912,10 @@ public final class Protection implements Listener {
   public void death(PlayerDeathEvent e) {
     Player p = e.getEntity();
     var b = bound(p);
-    e.getDrops().removeIf(s -> b != null && b.id.equals(Items.id(s)));
+    e.getDrops().removeIf(stack -> {
+      var a = plugin.items.state(stack);
+      return b != null && b.id.equals(Items.id(stack)) || a != null && a.bountyToken != null;
+    });
     if (!e.getKeepInventory())
       for (var s : e.getDrops()) {
         var a = plugin.items.state(s);

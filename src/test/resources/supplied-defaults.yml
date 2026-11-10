@@ -35,7 +35,6 @@ zephyr:
   lacerate-interval: 0.1
   lacerate-damage: 8
   lacerate-lift-height: 0.75
-  lacerate-lift-time: 0.5
   height-cap: 18
   height-min-scale: 0.5
   height-max-scale: 2

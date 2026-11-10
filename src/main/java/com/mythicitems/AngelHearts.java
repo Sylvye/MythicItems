@@ -28,6 +28,7 @@ final class AngelHearts implements Listener {
       new NamespacedKey("mythicitems", "holy_absorption");
   private static final Set<PotionEffectType> SHARED =
       Set.of(
+          PotionEffectType.ABSORPTION,
           PotionEffectType.STRENGTH,
           PotionEffectType.SPEED,
           PotionEffectType.REGENERATION,
@@ -941,7 +942,7 @@ final class AngelHearts implements Listener {
           false);
       if (!judgments.contains(judgment)) return;
       var result = target.getLastDamageCause();
-      if (result == null || result == before || !plugin.combat.accepted(result)) continue;
+      if (result == before || !plugin.combat.landed(result)) continue;
       Vector away = target.getLocation().toVector().subtract(judgment.center.toVector()).setY(0);
       if (away.lengthSquared() < 1e-6) away = owner.getLocation().getDirection().setY(0);
       if (away.lengthSquared() < 1e-6) away = new Vector(1, 0, 0);
@@ -1206,7 +1207,7 @@ final class AngelHearts implements Listener {
   @EventHandler(priority = EventPriority.MONITOR)
   public void criticalResult(EntityDamageByEntityEvent event) {
     var a = criticals.remove(event);
-    if (a == null || !plugin.combat.accepted(event)) return;
+    if (a == null || !plugin.combat.landed(event)) return;
     Player p = (Player) event.getDamager();
     if (!spend(p, a, v("critical-cost"))) return;
     Location at = event.getEntity().getLocation();

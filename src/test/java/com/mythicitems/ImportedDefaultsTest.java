@@ -87,7 +87,6 @@ class ImportedDefaultsTest {
     assertEquals(5, settings.value(MythicType.ZEPHYR, "lacerate-damage"));
     assertEquals(.4, settings.value(MythicType.ZEPHYR, "lacerate-lift-height"));
     assertEquals(1.5, settings.value(MythicType.ZEPHYR, "height-max-scale"));
-    assertEquals(.5, settings.value(MythicType.ZEPHYR, "lacerate-lift-time"));
     settings.close();
   }
 }

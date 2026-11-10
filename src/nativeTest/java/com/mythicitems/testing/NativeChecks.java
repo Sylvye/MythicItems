@@ -32,6 +32,11 @@ public final class NativeChecks extends JavaPlugin {
         .setExecutor(
             (sender, command, label, args) -> {
               try {
+                if (args.length == 1 && args[0].startsWith("mythicpatch")) {
+                  new MythicPatchChecks(this).run(args[0]);
+                  sender.sendMessage("NATIVE PASS " + args[0]);
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("angelarmor")) {
                   angelArmorChecks();
                   sender.sendMessage("NATIVE PASS angelarmor");

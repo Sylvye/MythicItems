@@ -39,6 +39,7 @@ final class ZephyrSoul implements Listener {
   /** Count elapsed native cooldown ticks, including player ticks while the world is frozen. */
   private static final class WindCooldown {
     int previous, observed;
+    long deadline;
 
     WindCooldown(int previous) {
       this.previous = previous;
@@ -69,16 +70,10 @@ final class ZephyrSoul implements Listener {
       double maxScale,
       double edge) {}
 
-  private record Lift(long start, double height, long ticks) {
-    double progress(long now) {
-      return height * Math.min(1, Math.max(0, (now - start) / (double) ticks));
-    }
-  }
-
   private static final class Hold {
     final LivingEntity target;
     final Location base;
-    final Map<UUID, Lift> owners = new LinkedHashMap<>();
+    final Map<UUID, Double> owners = new HashMap<>();
     Location anchor;
     double achieved;
 
@@ -128,7 +123,6 @@ final class ZephyrSoul implements Listener {
     final int count, slowLevel, slowTicks;
     final double damage, launch;
     final double liftHeight;
-    final long liftTicks;
     final List<LivingEntity> targets;
     final Set<UUID> hit = new HashSet<>();
     int fired;
@@ -144,8 +138,7 @@ final class ZephyrSoul implements Listener {
         int slowLevel,
         int slowTicks,
         List<LivingEntity> targets,
-        double liftHeight,
-        long liftTicks) {
+        double liftHeight) {
       this.owner = owner;
       this.artifact = artifact;
       world = owner.getWorld();
@@ -158,7 +151,6 @@ final class ZephyrSoul implements Listener {
       this.slowTicks = slowTicks;
       this.targets = targets;
       this.liftHeight = liftHeight;
-      this.liftTicks = liftTicks;
     }
   }
 
@@ -213,8 +205,7 @@ final class ZephyrSoul implements Listener {
               (int) v("lacerate-slow-level"),
               (int) StateStore.ticks(v("lacerate-slow-time")),
               targets,
-              v("lacerate-lift-height"),
-              Math.max(1, StateStore.ticks(v("lacerate-lift-time"))));
+              v("lacerate-lift-height"));
       casts.put(owner.getUniqueId(), cast);
       ring(owner.getLocation(), radius, 40);
       sound(owner.getLocation(), "minecraft:entity.breeze.shoot", 1, .65f);
@@ -408,7 +399,7 @@ final class ZephyrSoul implements Listener {
       } finally {
         impacts.remove(target.getUniqueId());
       }
-      if (!plugin.combat.accepted(event)
+      if (!plugin.combat.landed(event)
           || target.isDead()
           || !cast.targets.contains(target)
           || casts.get(cast.owner.getUniqueId()) != cast
@@ -465,8 +456,14 @@ final class ZephyrSoul implements Listener {
       target.setGravity(false);
       locks.put(target.getUniqueId(), held);
     }
-    held.owners.putIfAbsent(
-        cast.owner.getUniqueId(), new Lift(now(), cast.liftHeight, cast.liftTicks));
+    UUID owner = cast.owner.getUniqueId();
+    double next = held.owners.getOrDefault(owner, 0d) + cast.liftHeight / cast.count;
+    if (next > held.achieved) {
+      held.anchor = plugin.nativeBridge.lift(target, held.base.getY() + next).clone();
+      held.achieved = Math.max(held.achieved, held.anchor.getY() - held.base.getY());
+    }
+    // Hits against a ceiling do not bank motion for later.
+    held.owners.put(owner, Math.min(next, held.achieved));
     Vector velocity = target.getVelocity();
     target.setVelocity(target instanceof Player ? new Vector() : velocity.setY(0));
   }
@@ -478,17 +475,8 @@ final class ZephyrSoul implements Listener {
         depart(target.getUniqueId());
         continue;
       }
-      double desired = held.achieved;
-      double step = 0;
-      for (var lift : held.owners.values()) {
-        desired = Math.max(desired, lift.progress(now()));
-        step = Math.max(step, lift.height / lift.ticks);
-      }
-      desired = Math.min(desired, held.achieved + step);
-      Location actual = plugin.nativeBridge.lift(target, held.base.getY() + desired);
+      Location actual = plugin.nativeBridge.lift(target, held.anchor.getY());
       held.anchor = actual.clone();
-      // A blocked ceiling does not accumulate an additive lift or lower a shared suspension.
-      held.achieved = Math.max(held.achieved, Math.max(0, actual.getY() - held.base.getY()));
       Vector velocity = target.getVelocity();
       target.setVelocity(target instanceof Player ? new Vector() : velocity.setY(0));
     }
@@ -617,6 +605,7 @@ final class ZephyrSoul implements Listener {
   }
 
   private void clearWind(Player player) {
+    plugin.nativeBridge.windOverlay(player, false);
     restoreWindCooldown(player);
     player.getPersistentDataContainer().remove(LOCK);
     player.getPersistentDataContainer().remove(EPOCH);
@@ -630,11 +619,11 @@ final class ZephyrSoul implements Listener {
 
   private void syncWind(Player player) {
     if (!windLocked(player)) return;
+    plugin.nativeBridge.windOverlay(player, true);
+    long deadline = player.getPersistentDataContainer().get(LOCK, PersistentDataType.LONG);
     int remaining =
         (int)
-            Math.min(
-                Integer.MAX_VALUE,
-                player.getPersistentDataContainer().get(LOCK, PersistentDataType.LONG) - now());
+            Math.min(Integer.MAX_VALUE, deadline - now());
     int current = player.getCooldown(Material.WIND_CHARGE);
     var id = player.getUniqueId();
     var layer = windCooldowns.get(id);
@@ -649,12 +638,14 @@ final class ZephyrSoul implements Listener {
       windCooldowns.put(id, layer);
     } else layer.observe(current);
     int desired = Math.max(remaining, layer.previous);
-    if (current != desired) {
+    // The player cooldown and the world clock can tick on opposite sides of this callback.
+    if (current != desired && (fresh || layer.deadline != deadline || Math.abs(current - desired) > 1)) {
       setWindCooldown(player, desired);
       int applied = player.getCooldown(Material.WIND_CHARGE);
       if (applied > desired || fresh && applied == current) windCooldowns.remove(id);
       else layer.observed = applied;
     }
+    layer.deadline = deadline;
   }
 
   private void setWindCooldown(Player player, int ticks) {
@@ -684,7 +675,6 @@ final class ZephyrSoul implements Listener {
 
   private boolean denyWind(Player player) {
     if (!windLocked(player)) return false;
-    syncWind(player);
     player.sendActionBar(Component.text("Wind charges disabled", MythicType.ZEPHYR.color));
     return true;
   }
@@ -743,6 +733,7 @@ final class ZephyrSoul implements Listener {
 
   @EventHandler
   public void quit(PlayerQuitEvent event) {
+    plugin.nativeBridge.windOverlay(event.getPlayer(), false);
     restoreWindCooldown(event.getPlayer());
     depart(event.getPlayer().getUniqueId());
   }
@@ -797,7 +788,10 @@ final class ZephyrSoul implements Listener {
   }
 
   void clear() {
-    for (Player player : plugin.getServer().getOnlinePlayers()) restoreWindCooldown(player);
+    for (Player player : plugin.getServer().getOnlinePlayers()) {
+      plugin.nativeBridge.windOverlay(player, false);
+      restoreWindCooldown(player);
+    }
     bounces.clear();
     landings.clear();
     casts.clear();
