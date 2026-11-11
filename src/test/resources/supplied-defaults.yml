@@ -13,6 +13,8 @@ guardian:
 sculk:
   windup: 1.0
   charge-rate: 15.0
+  max-spend: 30
+  damage-per-level: 3.5
   cooldown: 60.0
   radius-max: 24.0
   enabled: 1.0

@@ -127,7 +127,7 @@ class SettingsTest {
     settings.close();
     java.nio.file.Files.delete(folder.resolve("settings.yml"));
     settings = new Settings(folder);
-    assertEquals(3, settings.value(MythicType.SCULK, "damage-per-level"));
+    assertEquals(3.5, settings.value(MythicType.SCULK, "damage-per-level"));
     settings.close();
   }
 

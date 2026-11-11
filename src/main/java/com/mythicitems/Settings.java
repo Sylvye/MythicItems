@@ -6,8 +6,6 @@ import java.util.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 public final class Settings {
-  static final int SCULK_BLAST_CAP = 50;
-
   public record Spec(
       String key,
       String label,
@@ -186,12 +184,13 @@ public final class Settings {
         1,
         false);
     n(MythicType.SCULK, "cap", "XP bank level cap", 100, 10, 200, 1, true);
-    n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, SCULK_BLAST_CAP, 1, true);
+    n(MythicType.SCULK, "minimum", "Minimum spend level", 10, 1, 200, 1, true);
+    n(MythicType.SCULK, "max-spend", "Maximum spend level", 30, 1, 200, 1, true);
     n(MythicType.SCULK, "windup", "Wind-up seconds", 1, .1, 10, .1, false);
     n(MythicType.SCULK, "charge-rate", "Charge rate (levels per second)", 15, 1, 100, .5, false);
     n(MythicType.SCULK, "cooldown", "Cooldown seconds", 60, 0, 600, 5, false);
     n(MythicType.SCULK, "base-damage", "Blast base damage (HP)", 0, 0, 1000, 1, false);
-    n(MythicType.SCULK, "damage-per-level", "Blast damage per level (HP)", 3, 0, 100, .5, false);
+    n(MythicType.SCULK, "damage-per-level", "Blast damage per level (HP)", 3.5, 0, 100, .5, false);
     for (String k : List.of("radius", "knockback")) {
       double low = k.equals("radius") ? 5 : 1, high = k.equals("radius") ? 24 : 3;
       n(
@@ -463,8 +462,6 @@ public final class Settings {
     yaml.set("sculk.damage-min", null);
     yaml.set("sculk.damage-max", null);
     yaml.set("sculk.charge", null);
-    if (yaml.getDouble("sculk.minimum") > SCULK_BLAST_CAP)
-      yaml.set("sculk.minimum", SCULK_BLAST_CAP);
     for (var t : MythicType.values())
       for (var s : specs(t)) {
         try {
@@ -501,6 +498,10 @@ public final class Settings {
 
   public int integer(MythicType t, String key) {
     return (int) Math.round(value(t, key));
+  }
+
+  int sculkMinimumSpend() {
+    return Math.min(integer(MythicType.SCULK, "minimum"), integer(MythicType.SCULK, "max-spend"));
   }
 
   public boolean on(MythicType t, String key) {

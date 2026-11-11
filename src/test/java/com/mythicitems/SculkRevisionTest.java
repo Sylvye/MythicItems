@@ -184,12 +184,15 @@ class SculkRevisionTest {
     tick(19);
     assertEquals(15, selectedLevels(artifact));
     assertTrue(bar.name().toString().contains("Spend 15 levels"));
+    tick(20);
+    assertEquals(30, selectedLevels(artifact));
+    assertEquals(1f, bar.progress());
     tick(100);
-    assertEquals(50, selectedLevels(artifact));
+    assertEquals(30, selectedLevels(artifact));
     assertEquals(StateStore.xpAtLevel(100), artifact.xp);
     assertTrue(artifact.cooldowns.isEmpty());
     release();
-    assertEquals(StateStore.xpAtLevel(50), artifact.xp);
+    assertEquals(StateStore.xpAtLevel(70), artifact.xp);
     assertNull(playerState("charges"));
   }
 
@@ -262,7 +265,7 @@ class SculkRevisionTest {
     assertEquals(wolfHealth, wolf.getHealth());
     assertEquals(allyHealth, ally.getHealth());
     assertEquals(outsideHealth, outside.getHealth());
-    assertEquals(StateStore.xpAtLevel(50), artifact.xp);
+    assertEquals(StateStore.xpAtLevel(70), artifact.xp);
   }
 
   @Test
@@ -298,12 +301,12 @@ class SculkRevisionTest {
     var blast = Abilities.class.getDeclaredMethod("blast", Player.class, charge.getClass());
     blast.setAccessible(true);
     assertEquals(true, blast.invoke(plugin.abilities, owner, charge));
-    assertEquals(150d, hits.get(center));
-    assertEquals(93.75d, hits.get(halfway));
-    assertEquals(37.5d, hits.get(edge));
+    assertEquals(105d, hits.get(center));
+    assertEquals(65.625d, hits.get(halfway));
+    assertEquals(26.25d, hits.get(edge));
     assertFalse(hits.containsKey(outside));
     assertFalse(hits.containsKey(hidden));
-    assertEquals(StateStore.xpAtLevel(50), artifact.xp);
+    assertEquals(StateStore.xpAtLevel(70), artifact.xp);
   }
 
   private MultipleFacing vein(BlockFace... faces) {

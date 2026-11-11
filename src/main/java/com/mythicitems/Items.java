@@ -295,8 +295,10 @@ public final class Items {
         detail(
             lore,
             "Wind-up: " + f(t, "windup") + "s · Charge: " + f(t, "charge-rate") + " levels/s");
-        detail(
-            lore, "Cost: " + f(t, "minimum") + "–" + Settings.SCULK_BLAST_CAP + " stored levels");
+        int minimum = settings.sculkMinimumSpend();
+        int maximum = settings.integer(t, "max-spend");
+        String cost = minimum == maximum ? Integer.toString(maximum) : minimum + "–" + maximum;
+        detail(lore, "Cost: " + cost + " stored levels");
         detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
       }
       case DIAL -> {

@@ -288,13 +288,13 @@ public final class Abilities implements Listener {
       e.setUseItemInHand(Event.Result.DENY);
       return;
     }
-    if (a.type == MythicType.SCULK
-        && a.xp < StateStore.xpAtLevel(settings.integer(a.type, "minimum"))) {
-      p.sendActionBar(
-          Items.text(
-              "Bank at least " + settings.integer(a.type, "minimum") + " levels", a.type.color));
-      e.setUseItemInHand(Event.Result.DENY);
-      return;
+    if (a.type == MythicType.SCULK) {
+      int minimum = settings.sculkMinimumSpend();
+      if (a.xp < StateStore.xpAtLevel(minimum)) {
+        p.sendActionBar(Items.text("Bank at least " + minimum + " levels", a.type.color));
+        e.setUseItemInHand(Event.Result.DENY);
+        return;
+      }
     }
     if (a.type == MythicType.DIAL && (p.isSneaking() ? !dialReady(p, a) : barrage.busy(p))) {
       e.setUseItemInHand(Event.Result.DENY);
@@ -363,7 +363,7 @@ public final class Abilities implements Listener {
 
   private double chargeSeconds(Charge c) {
     if (c.geyser) return 5;
-    if (c.type == MythicType.SCULK) return Settings.SCULK_BLAST_CAP / v(c.type, "charge-rate");
+    if (c.type == MythicType.SCULK) return v(c.type, "max-spend") / v(c.type, "charge-rate");
     if (c.type == MythicType.ZEPHYR) return v(c.type, c.summoning ? "lacerate-charge" : "charge");
     if (c.type == MythicType.DIAL) return v(c.type, c.summoning ? "charge" : "barrage-charge");
     if (c.type == MythicType.SERAPH) return v(c.type, c.summoning ? "sword-charge" : "charge");
@@ -637,9 +637,9 @@ public final class Abilities implements Listener {
     var a = plugin.store.artifacts.get(c.id);
     if (a == null || plugin.protection.held(p) != a || !settings.active(c.type)) return false;
     double levelsSpent = selectedSculkLevels(c, a);
-    if (levelsSpent < settings.integer(c.type, "minimum")) return false;
+    if (levelsSpent < settings.sculkMinimumSpend()) return false;
     c.activated = true;
-    double power = levelsSpent / Settings.SCULK_BLAST_CAP;
+    double power = levelsSpent / v(c.type, "max-spend");
     a.xp = StateStore.spendLevels(a.xp, levelsSpent);
     cooldown(a, c.ability().key, v(c.type, "cooldown"));
     double radius = scale(c.type, "radius", power),
@@ -713,7 +713,7 @@ public final class Abilities implements Listener {
     }
     if (c.type == MythicType.SCULK && tick >= c.nextSculkPreview) {
       c.nextSculkPreview = tick + StateStore.ticks(v(c.type, "particle-interval"));
-      double power = selectedSculkLevels(c, artifact) / Settings.SCULK_BLAST_CAP;
+      double power = selectedSculkLevels(c, artifact) / v(c.type, "max-spend");
       sculkParticles.charge(p.getLocation(), scale(c.type, "radius", power));
     }
     String sound =
@@ -788,7 +788,7 @@ public final class Abilities implements Listener {
   }
 
   private double sculkLevelLimit(Charge c, StateStore.Artifact a) {
-    return Math.min(Settings.SCULK_BLAST_CAP, StateStore.levelAtXp(Math.min(c.bank, a.xp)));
+    return Math.min(v(c.type, "max-spend"), StateStore.levelAtXp(Math.min(c.bank, a.xp)));
   }
 
   private double selectedSculkLevels(Charge c, StateStore.Artifact a) {
@@ -827,7 +827,7 @@ public final class Abilities implements Listener {
     bar(
         p,
         c.ability().title + " · Spend " + Items.format(levels) + " levels",
-        levels / Settings.SCULK_BLAST_CAP,
+        levels / v(c.type, "max-spend"),
         BossBar.Color.BLUE);
   }
 

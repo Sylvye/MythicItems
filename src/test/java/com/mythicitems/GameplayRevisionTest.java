@@ -114,20 +114,21 @@ class GameplayRevisionTest {
     doReturn(List.of(target)).when(world).getNearbyLivingEntities(any(Location.class), anyDouble());
     doReturn(world).when(player).getWorld();
     call(plugin.abilities, "blast", new Class<?>[] {Player.class, c.getClass()}, player, c);
-    assertEquals(StateStore.xpAtLevel(50), a.xp);
-    verify(target).damage(150.0 * (1 - .75 * 2 / 16), player);
+    assertEquals(StateStore.xpAtLevel(70), a.xp);
+    verify(target).damage(105.0 * (1 - .75 * 2 / 16), player);
     assertTrue(a.cooldowns.containsKey("active"));
     assertEquals(a.xp, new StateStore(plugin.getDataFolder().toPath()).artifacts.get(a.id).xp);
   }
 
   @Test
-  void sculkCustomDamageAndFullSpend() throws Exception {
+  void sculkCustomCapAndDamageApplyWhenCapIsBelowConfiguredMinimum() throws Exception {
     setting(MythicType.SCULK, "radius-max", 16);
+    setting(MythicType.SCULK, "max-spend", 8);
     setting(MythicType.SCULK, "charge-rate", 10);
     setting(MythicType.SCULK, "base-damage", 5);
     setting(MythicType.SCULK, "damage-per-level", .5);
     var a = fixture.grant(MythicType.SCULK);
-    a.xp = StateStore.xpAtLevel(20);
+    a.xp = StateStore.xpAtLevel(9);
     var c = charge(a);
     field(c, "windupRemaining", 0L);
     field(c, "work", 40d);
@@ -135,8 +136,8 @@ class GameplayRevisionTest {
     doReturn(true).when(owner).hasLineOfSight(any(Entity.class));
     var target = owner.getWorld().spawn(owner.getLocation().add(2, 0, 0), Cow.class);
     call(plugin.abilities, "blast", new Class<?>[] {Player.class, c.getClass()}, owner, c);
-    assertEquals(20 - 15 * (1 - .75 * 2 / 9.4), target.getHealth(), .00001);
-    assertEquals(0, a.xp);
+    assertEquals(20 - 9 * (1 - .75 * 2 / 16), target.getHealth(), .00001);
+    assertEquals(StateStore.xpAtLevel(1), a.xp);
   }
 
   @ParameterizedTest

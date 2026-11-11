@@ -80,9 +80,10 @@ class ImportedDefaultsTest {
     assertEquals(16, settings.value(MythicType.SCULK, "radius-max"));
     assertEquals(1, settings.value(MythicType.SCULK, "windup"));
     assertEquals(15, settings.value(MythicType.SCULK, "charge-rate"));
-    assertEquals(50, settings.integer(MythicType.SCULK, "minimum"));
+    assertEquals(30, settings.sculkMinimumSpend());
     var saved = YamlConfiguration.loadConfiguration(folder.resolve("settings.yml").toFile());
     assertFalse(saved.isSet("sculk.charge"));
+    assertEquals(90, saved.getInt("sculk.minimum"));
     assertEquals(5, settings.value(MythicType.SCULK, "cooldown"));
     assertEquals(25, settings.value(MythicType.BLAZING, "damage"));
     assertEquals(1, settings.value(MythicType.BLAZING, "charge"));

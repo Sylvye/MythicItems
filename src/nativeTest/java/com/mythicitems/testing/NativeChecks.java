@@ -1282,10 +1282,13 @@ public final class NativeChecks extends JavaPlugin {
       owner.setVelocity(new org.bukkit.util.Vector());
       begin(owner, false);
       Object charge = ((Map<?, ?>) field(abilities, "charges")).get(owner.getUniqueId());
-      double spent = Math.min(50, StateStore.levelAtXp(artifact.xp));
+      double cap = settings.value(MythicType.SCULK, "max-spend");
+      double spent = Math.min(cap, StateStore.levelAtXp(artifact.xp));
       set(charge, "windupRemaining", 0L);
       set(charge, "work", Math.ceil(spent * 20 / settings.value(MythicType.SCULK, "charge-rate")));
-      double radius = settings.value(MythicType.SCULK, "radius-max");
+      double minRadius = settings.value(MythicType.SCULK, "radius-min");
+      double maxRadius = settings.value(MythicType.SCULK, "radius-max");
+      double radius = minRadius + (maxRadius - minRadius) * spent / cap;
       double damage =
           settings.value(MythicType.SCULK, "base-damage")
               + settings.value(MythicType.SCULK, "damage-per-level")
@@ -7076,7 +7079,8 @@ public final class NativeChecks extends JavaPlugin {
       var work = charge.getClass().getDeclaredField("work");
       work.setAccessible(true);
       set(charge, "windupRemaining", 0L);
-      work.setDouble(charge, 75);
+      work.setDouble(charge, settings.value(MythicType.SCULK, "max-spend") * 20
+          / settings.value(MythicType.SCULK, "charge-rate"));
       packets(first);
       for (int i = 0; i < 10; i++) call(abilities, "tick", new Class[] {});
       var preview =
