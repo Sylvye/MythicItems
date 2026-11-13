@@ -3,6 +3,17 @@ package com.mythicitems.testing;
 import com.mythicitems.*;
 import java.lang.reflect.*;
 import java.util.*;
+import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
+import net.minecraft.network.protocol.game.ServerboundAttackPacket;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.phys.Vec3;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.data.BlockData;
@@ -951,26 +962,44 @@ public final class NativeChecks extends JavaPlugin {
       victim.getInventory().setItemInOffHand(null);
       // A wall wins over the entity beyond it, including a high-speed segment.
       world.getBlockAt(0, 100, 3).setType(Material.STONE, false);
+      Class<?>[] collisionParameters = {
+        Player.class, Location.class, org.bukkit.util.Vector.class, double.class, double.class
+      };
+      var forward = new org.bukkit.util.Vector(0, 0, 1);
       Object collision =
           call(
               barrage,
               "collision",
-              new Class[] {
-                Player.class,
-                Location.class,
-                org.bukkit.util.Vector.class,
-                double.class,
-                double.class
-              },
+              collisionParameters,
               owner,
               owner.getEyeLocation(),
-              new org.bukkit.util.Vector(0, 0, 1),
+              forward,
               10d,
               .75d);
       require(
-          collision != null && call(collision, "target", new Class[] {}) == null,
-          "projectile tunneled through wall");
+          collision != null
+              && call(collision, "target", new Class[] {}) == null
+              && Math.abs((double) call(collision, "distance", new Class[] {}) - 2.5) < 1e-6,
+          "projectile did not stop at the block face");
       world.getBlockAt(0, 100, 3).setType(Material.AIR, false);
+      world.getBlockAt(1, 100, 3).setType(Material.STONE, false);
+      try {
+        collision =
+            call(
+                barrage,
+                "collision",
+                collisionParameters,
+                owner,
+                owner.getEyeLocation().add(.4, 0, 0),
+                forward,
+                10d,
+                .75d);
+        require(
+            collision != null && victim.equals(call(collision, "target", new Class[] {})),
+            "grazing a block stopped a projectile that should hit the player's expanded bounds");
+      } finally {
+        world.getBlockAt(1, 100, 3).setType(Material.AIR, false);
+      }
       victim.setGameMode(GameMode.CREATIVE);
       require(
           call(
@@ -3589,6 +3618,7 @@ public final class NativeChecks extends JavaPlugin {
       }
       require(
           teamIndex >= 0 && spawnIndex > teamIndex, "collision membership sent before beam spawn");
+      guardianPickBounds(holder, firstPackets);
       require(target.getHealth() == 96, "initial beam pulse damage");
       long fired = (long) field(charge, "fired");
       int pulses = 1;
@@ -3707,6 +3737,7 @@ public final class NativeChecks extends JavaPlugin {
       } finally {
         org.bukkit.event.HandlerList.unregisterAll(canceller);
       }
+      guardianInterruption(abilities, artifact, holder, victimHandle);
       victim.teleport(new Location(world, 15, 99, .5));
 
       // All five payloads and actual native airborne gravity/drag, with launch-only team
@@ -3849,6 +3880,121 @@ public final class NativeChecks extends JavaPlugin {
     }
   }
 
+  private void guardianPickBounds(ServerPlayer holder, List<Object> packets) {
+    var spawn = packets.stream()
+        .filter(ClientboundBundlePacket.class::isInstance)
+        .map(ClientboundBundlePacket.class::cast)
+        .filter(bundle -> bundle.subPackets().iterator().next() instanceof ClientboundAddEntityPacket add
+            && add.getType() == EntityTypes.GUARDIAN)
+        .findFirst().orElseThrow();
+    var contents = spawn.subPackets().iterator();
+    var guardian = (ClientboundAddEntityPacket) contents.next();
+    var scale = (ClientboundUpdateAttributesPacket) contents.next();
+    var metadata = (ClientboundSetEntityDataPacket) contents.next();
+    var attribute = scale.getValues().getFirst();
+    require(scale.getEntityId() == guardian.getId() && attribute.attribute() == Attributes.SCALE
+        && attribute.base() == .0625, "minimum scale is sent with the Guardian spawn");
+    require(metadata.id() == guardian.getId()
+        && metadata.packedItems().stream().anyMatch(value -> value.value() == Pose.SWIMMING),
+        "spawn applies pose after scale to refresh the client hitbox immediately");
+    var center = new Vec3(guardian.getX(), guardian.getY(), guardian.getZ());
+    var ghost = EntityTypes.GUARDIAN.getDimensions().scale((float) attribute.base()).makeBoundingBox(center);
+    var caster = holder.getBoundingBox();
+    require(caster.contains(ghost.getMinPosition()) && caster.contains(ghost.getMaxPosition()),
+        "beam source hitbox is enclosed by caster hitbox");
+    Vec3 end = ghost.getCenter();
+    for (var offset : List.of(new Vec3(2, 0, 0), new Vec3(-2, 0, 0), new Vec3(0, 0, 2),
+        new Vec3(0, 0, -2), new Vec3(0, 2, 0))) {
+      var start = end.add(offset);
+      require(caster.clip(start, end).orElseThrow().distanceToSqr(start)
+          < ghost.clip(start, end).orElseThrow().distanceToSqr(start),
+          "incoming attack ray picks caster before beam source");
+    }
+  }
+
+  private void guardianInterruption(
+      Object abilities, StateStore.Artifact artifact, ServerPlayer holder, ServerPlayer attacker)
+      throws Exception {
+    Player owner = holder.getBukkitEntity();
+    var charges = (Map<?, ?>) field(abilities, "charges");
+    var wall = owner.getWorld().getBlockAt(0, 100, 8);
+    wall.setType(Material.OAK_PLANKS);
+    artifact.cooldowns.clear();
+    owner.setRotation(0, 0);
+    holder.setYHeadRot(0);
+    attacker.getBukkitEntity().teleport(new Location(owner.getWorld(), .5, 99, 2.5, 180, 0));
+    acceptTeleport(attacker);
+    begin(owner, true);
+    Object charge = charges.get(owner.getUniqueId());
+    var beamTypes = new Class<?>[] {Player.class, charge.getClass(), StateStore.Artifact.class};
+    set(charge, "work", 60d);
+    call(abilities, "beam", beamTypes, owner, charge, artifact);
+    require(field(charge, "block") != null, "firing beam tracks a mining crack");
+    var cooldowns = Map.copyOf(artifact.cooldowns);
+    var attack = new ServerboundAttackPacket(holder.getId());
+    double health = owner.getHealth();
+
+    var canceller = new org.bukkit.event.Listener() {};
+    getServer().getPluginManager().registerEvent(
+        org.bukkit.event.entity.EntityDamageByEntityEvent.class, canceller,
+        org.bukkit.event.EventPriority.HIGHEST,
+        (listener, event) -> ((org.bukkit.event.entity.EntityDamageByEntityEvent) event).setCancelled(true),
+        this);
+    try {
+      attacker.connection.handleAttack(attack);
+      require(charges.get(owner.getUniqueId()) == charge && owner.getHealth() == health,
+          "cancelled melee leaves beam firing");
+    } finally {
+      org.bukkit.event.HandlerList.unregisterAll(canceller);
+    }
+
+    owner.clearActiveItem();
+    owner.getInventory().setItemInOffHand(new ItemStack(Material.SHIELD));
+    owner.startUsingItem(EquipmentSlot.OFF_HAND);
+    for (int i = 0; i < 10; i++) holder.doTick();
+    require(holder.isBlocking(), "caster shield test has an active shield");
+    attacker.connection.handleAttack(attack);
+    require(charges.get(owner.getUniqueId()) == charge && owner.getHealth() == health,
+        "fully blocked melee leaves beam firing");
+
+    owner.clearActiveItem();
+    owner.getInventory().setItemInOffHand(null);
+    owner.startUsingItem(EquipmentSlot.HAND);
+    holder.invulnerableTime = 0;
+    packets(attacker);
+    attacker.connection.handleAttack(attack);
+    require(owner.getHealth() < health, "incoming native melee hits caster during beam");
+    require(charges.isEmpty() && !owner.hasActiveItem() && field(charge, "block") == null
+        && packets(attacker).stream().anyMatch(ClientboundRemoveEntitiesPacket.class::isInstance),
+        "melee immediately clears beam visuals, crack and active item");
+    require(artifact.cooldowns.equals(cooldowns), "interruption retains spent cooldown");
+
+    artifact.cooldowns.clear();
+    begin(owner, true);
+    Object released = charges.get(owner.getUniqueId());
+    set(released, "work", 60d);
+    call(abilities, "beam", beamTypes, owner, released, artifact);
+    packets(attacker);
+    holder.releaseUsingItem();
+    require(charges.isEmpty() && !owner.hasActiveItem() && field(released, "block") == null
+        && packets(attacker).stream().anyMatch(ClientboundRemoveEntitiesPacket.class::isInstance),
+        "native release clears the beam before the next tick");
+
+    artifact.cooldowns.clear();
+    begin(owner, true);
+    Object charging = charges.get(owner.getUniqueId());
+    set(charging, "work", 30d);
+    holder.invulnerableTime = 0;
+    attacker.connection.handleAttack(attack);
+    require(charges.get(owner.getUniqueId()) == charging && (boolean) field(charging, "suspended"),
+        "melee suspends an incomplete beam charge");
+    for (int i = 0; i < 20; i++) call(abilities, "tick", new Class[] {});
+    require((double) field(charging, "work") == 15, "interrupted charge decays as before");
+    call(abilities, "cancelCharge", new Class[] {Player.class}, owner);
+    owner.clearActiveItem();
+    wall.setType(Material.AIR);
+  }
+
   void gardenBenchmark(String label) throws Exception {
     require(
         getServer().getOnlinePlayers().isEmpty(), "benchmark requires an empty isolated server");
@@ -3989,7 +4135,7 @@ public final class NativeChecks extends JavaPlugin {
     return player;
   }
 
-  private static List<Object> packets(net.minecraft.server.level.ServerPlayer player) {
+  static List<Object> packets(net.minecraft.server.level.ServerPlayer player) {
     var channel = (io.netty.channel.embedded.EmbeddedChannel) player.connection.connection.channel;
     channel.runPendingTasks();
     channel.flushOutbound();
@@ -5797,9 +5943,13 @@ public final class NativeChecks extends JavaPlugin {
           new Class[] {Player.class, Location.class},
           p,
           p.getEyeLocation().add(0, 0, 8));
-      var beamPackets = packets(first);
+      var beamPackets = packets(first).stream().flatMap(packet -> {
+        if (packet instanceof net.minecraft.network.protocol.game.ClientboundBundlePacket bundle)
+          return java.util.stream.StreamSupport.stream(bundle.subPackets().spliterator(), false);
+        return java.util.stream.Stream.of(packet);
+      });
       require(
-          beamPackets.stream()
+          beamPackets
                   .filter(
                       packet ->
                           packet

@@ -399,13 +399,22 @@ final class ZephyrSoul implements Listener {
       } finally {
         impacts.remove(target.getUniqueId());
       }
-      if (!plugin.combat.landed(event)
-          || target.isDead()
+      if (event == null || event.isCancelled()) continue;
+      boolean landed = plugin.combat.landed(event);
+      boolean blocked = !landed && event.getDamage(EntityDamageEvent.DamageModifier.BLOCKING) < 0;
+      if (!landed && !blocked) continue;
+      target.getWorld().spawnParticle(
+          Particle.SWEEP_ATTACK, target.getLocation().add(0, target.getHeight() * .5, 0), 1);
+      if (target.isDead()
           || !cast.targets.contains(target)
           || casts.get(cast.owner.getUniqueId()) != cast
           || !valid(cast.owner, cast.artifact, cast.world)
           || !target.getWorld().equals(cast.world)
           || !eligible.test(cast.owner, target)) continue;
+      if (blocked) {
+        plugin.nativeBridge.disableShield(cast.owner, target);
+        continue;
+      }
       cast.hit.add(target.getUniqueId());
       hold(cast, target);
       Location at = target.getLocation().add(0, target.getHeight() * .5, 0);
@@ -415,22 +424,27 @@ final class ZephyrSoul implements Listener {
   }
 
   private void stopCast(Lacerate cast, boolean finish) {
-    casts.remove(cast.owner.getUniqueId(), cast);
+    if (!casts.remove(cast.owner.getUniqueId(), cast)) return;
+    Vector origin = cast.owner.getLocation().toVector();
     for (LivingEntity target : List.copyOf(cast.targets)) {
       unlock(target.getUniqueId(), cast.owner.getUniqueId());
       if (finish
-          && target instanceof Player player
           && cast.hit.contains(target.getUniqueId())
-          && player.isOnline()
-          && !player.isDead()
-          && player.getWorld().equals(cast.world)
-          && eligible.test(cast.owner, player)) {
-        if (!locks.containsKey(player.getUniqueId()))
-          player.setVelocity(new Vector(0, cast.launch, 0));
-        player.addPotionEffect(
+          && target.isValid()
+          && !target.isDead()
+          && target.getWorld().equals(cast.world)
+          && eligible.test(cast.owner, target)) {
+        Location at = target.getLocation();
+        if (!locks.containsKey(target.getUniqueId())) {
+          Vector away = at.toVector().subtract(origin).setY(0);
+          if (away.lengthSquared() > 1e-8) away.normalize().multiply(cast.launch);
+          else away.zero();
+          target.setVelocity(away.setY(cast.launch));
+        }
+        target.addPotionEffect(
             new PotionEffect(PotionEffectType.SLOWNESS, cast.slowTicks, cast.slowLevel - 1));
-        gust(player.getLocation());
-        sound(player.getLocation(), "minecraft:entity.breeze.wind_burst", 1, 1.2f);
+        gust(at);
+        sound(at, "minecraft:entity.breeze.wind_burst", 1, 1.2f);
       }
     }
   }
@@ -700,6 +714,15 @@ final class ZephyrSoul implements Listener {
   }
 
   @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void pearlLaunch(com.destroystokyo.paper.event.player.PlayerLaunchProjectileEvent event) {
+    if (event.getProjectile() instanceof EnderPearl
+        && locks.containsKey(event.getPlayer().getUniqueId())) {
+      event.setShouldConsume(false);
+      event.setCancelled(true);
+    }
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
   public void windLaunch(ProjectileLaunchEvent event) {
     if (event.getEntity() instanceof WindCharge charge
         && charge.getShooter() instanceof Player player
@@ -719,6 +742,12 @@ final class ZephyrSoul implements Listener {
       charge
           .getPersistentDataContainer()
           .set(WIND, PersistentDataType.DOUBLE, v("wind-multiplier"));
+  }
+
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+  public void pearlTeleport(PlayerTeleportEvent event) {
+    if (event.getCause() == PlayerTeleportEvent.TeleportCause.ENDER_PEARL
+        && locks.containsKey(event.getPlayer().getUniqueId())) event.setCancelled(true);
   }
 
   @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

@@ -13,7 +13,7 @@ import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-/** Straight, swept-volume projectiles and their independent temporary health-capacity loss. */
+/** Straight projectiles with block ray traces, swept entity hits, and temporary health loss. */
 final class PaleBarrage {
   static final NamespacedKey LOSS = new NamespacedKey("mythicitems", "barrage_health_loss"),
       UNTIL = new NamespacedKey("mythicitems", "barrage_health_until"),
@@ -244,19 +244,10 @@ final class PaleBarrage {
     BoundingBox swept = box(start, half).union(box(end, half));
     World world = origin.getWorld();
     if (!loaded(world, swept)) return new Impact(0, null);
-    double first = Double.POSITIVE_INFINITY;
+    var blockHit = world.rayTraceBlocks(origin, direction, distance, FluidCollisionMode.NEVER, true);
+    double first =
+        blockHit == null ? Double.POSITIVE_INFINITY : blockHit.getHitPosition().distance(start);
     LivingEntity victim = null;
-    for (int x = (int) Math.floor(swept.getMinX()); x <= (int) Math.floor(swept.getMaxX()); x++)
-      for (int y = Math.max(world.getMinHeight(), (int) Math.floor(swept.getMinY()));
-          y <= Math.min(world.getMaxHeight() - 1, (int) Math.floor(swept.getMaxY()));
-          y++)
-        for (int z = (int) Math.floor(swept.getMinZ()); z <= (int) Math.floor(swept.getMaxZ()); z++)
-          for (BoundingBox shape :
-              world.getBlockAt(x, y, z).getCollisionShape().getBoundingBoxes()) {
-            double d =
-                intersection(shape.clone().shift(x, y, z).expand(half), start, direction, distance);
-            if (d < first) first = d;
-          }
     for (Entity entity : world.getNearbyEntities(swept)) {
       if (!(entity instanceof LivingEntity living) || !eligible.test(owner, living)) continue;
       double d =

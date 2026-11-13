@@ -374,8 +374,17 @@ public final class Abilities implements Listener {
 
   @EventHandler
   public void stop(PlayerStopUsingItemEvent e) {
-    Charge c = charges.get(e.getPlayer().getUniqueId());
+    Player p = e.getPlayer();
+    Charge c = charges.get(p.getUniqueId());
     if (c == null || c.suspended || c.released >= 0) return;
+    if (c.firing) {
+      if (c.id.equals(Items.id(e.getItem()))) {
+        // The native release is already clearing this item.
+        c.released = tick;
+        cancelCharge(p);
+      }
+      return;
+    }
     stopChargeSounds(c);
     c.released = tick;
     plugin
@@ -384,7 +393,6 @@ public final class Abilities implements Listener {
         .runTask(
             plugin,
             () -> {
-              Player p = e.getPlayer();
               if (charges.get(p.getUniqueId()) != c || c.suspended || c.released < 0) return;
               releaseCharge(p, c);
             });
@@ -1016,7 +1024,6 @@ public final class Abilities implements Listener {
     }
     if (tick - c.fired >= v(c.type, "duration") * 20) {
       cancelCharge(p);
-      p.clearActiveItem();
       return;
     }
     bar(
@@ -1039,6 +1046,7 @@ public final class Abilities implements Listener {
     c.pulseIndex = pulseIndex;
     if (impact != null && (pulse || (tick - c.fired) % 4 == 0)) guardianImpactParticles(impact);
     if (pulse) guardianPulse(p, eye, dir, distance, impact);
+    if (charges.get(p.getUniqueId()) != c) return;
     if (block == null || !settings.on(c.type, "mining") || !Terrain.mineable(block)) {
       clearCrack(c);
       return;
@@ -1158,10 +1166,14 @@ public final class Abilities implements Listener {
     if (c != null) {
       stopChargeSounds(c);
       clearCrack(c);
-    }
-    if (c != null) {
       hideBar(p);
-      if (c.geyser) p.clearActiveItem();
+      if (c.geyser
+          || c.firing
+              && c.released < 0
+              && p.hasActiveItem()
+              && p.getActiveItemHand() == c.hand
+              && c.id.equals(Items.id(p.getActiveItem())))
+        p.clearActiveItem();
     }
     plugin.nativeBridge.endBeam(p);
   }
@@ -1595,7 +1607,8 @@ public final class Abilities implements Listener {
   public void damaged(EntityDamageEvent e) {
     if (e.getEntity() instanceof Player p) {
       Charge c = charges.get(p.getUniqueId());
-      if (plugin.combat.accepted(e) && c != null && c.type == MythicType.GUARDIAN) suspend(p);
+      if (c != null && c.type == MythicType.GUARDIAN
+          && (c.geyser ? plugin.combat.accepted(e) : plugin.combat.landed(e))) suspend(p);
       if (!(e instanceof EntityDamageByEntityEvent)
           && e.getCause() != EntityDamageEvent.DamageCause.WITHER) cureHits.remove(p.getUniqueId());
     }

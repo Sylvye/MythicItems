@@ -92,7 +92,7 @@ public final class Settings {
         2,
         .05,
         false);
-    n(MythicType.ZEPHYR, "lacerate-launch", "Lacerate final upward velocity", 1.2, 0, 4, .1, false);
+    n(MythicType.ZEPHYR, "lacerate-launch", "Lacerate final outward and upward speed", 1.2, 0, 4, .1, false);
     n(MythicType.ZEPHYR, "lacerate-lift-height", "Lacerate hover height blocks", .75, 0, 3, .05, false);
     n(MythicType.ZEPHYR, "lacerate-slow-level", "Lacerate slowness level", 4, 1, 10, 1, true);
     n(MythicType.ZEPHYR, "lacerate-slow-time", "Lacerate slowness seconds", 10, .1, 120, 1, false);

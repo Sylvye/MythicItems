@@ -11,6 +11,7 @@ import org.bukkit.event.entity.*;
 import org.bukkit.event.player.*;
 import org.bukkit.potion.*;
 import org.bukkit.util.BoundingBox;
+import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 import org.junit.jupiter.api.*;
 
@@ -62,6 +63,28 @@ class PaleBarrageTest {
         Double.POSITIVE_INFINITY,
         PaleBarrage.intersection(wall, new Vector(0, 1, 2), new Vector(1, 0, 0), 10));
     assertEquals(0, PaleBarrage.intersection(wall, new Vector(5, 1, .5), new Vector(1, 0, 0), 10));
+  }
+
+  @Test
+  void blockRayAndExpandedEntityBoundsCompeteByImpactDistance() {
+    World world = mock(World.class);
+    when(world.getMinHeight()).thenReturn(-64);
+    when(world.getMaxHeight()).thenReturn(320);
+    when(world.isChunkLoaded(0, 0)).thenReturn(true);
+    Player target = mock(Player.class);
+    when(target.getBoundingBox()).thenReturn(new BoundingBox(.2, 0, 6, .8, 1.8, 6.6));
+    when(world.getNearbyEntities(any(BoundingBox.class))).thenReturn(java.util.List.of(target));
+    var collisions = new PaleBarrage(p, (owner, entity) -> entity == target);
+    var origin = new Location(world, .9, 1.6, .5);
+    var direction = new Vector(0, 0, 1);
+
+    assertEquals(target, collisions.collision(f.player, origin, direction, 10, .75).target());
+
+    when(world.rayTraceBlocks(origin, direction, 10, FluidCollisionMode.NEVER, true))
+        .thenReturn(new RayTraceResult(new Vector(.9, 1.6, 3)));
+    var impact = collisions.collision(f.player, origin, direction, 10, .75);
+    assertNull(impact.target());
+    assertEquals(2.5, impact.distance());
   }
 
   @Test

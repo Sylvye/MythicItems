@@ -240,7 +240,9 @@ public final class Items {
             "for " + f(t, "lacerate-damage") + " damage through hit invulnerability.",
             "Each landed hit lifts targets one step and holds them in the air.",
             "The full combo lifts targets up to " + f(t, "lacerate-lift-height") + " blocks.",
-            "Finish with an uppercut and apply Slowness "
+            "One blocked hit disables a raised shield for five seconds.",
+            "Held players cannot throw or teleport with ender pearls.",
+            "Launch hit enemies up and away, applying Slowness "
                 + f(t, "lacerate-slow-level")
                 + " for "
                 + f(t, "lacerate-slow-time")
@@ -261,7 +263,7 @@ public final class Items {
             "Sneak + Hold Right Click",
             "Charge " + f(t, "charge") + "s. Break blocks and",
             "damage enemies caught in your path.",
-            "Interrupted by taking damage.");
+            "A landed hit or releasing use ends the beam.");
         detail(lore, "Cooldown: " + f(t, "cooldown") + "s");
         ability(
             lore,

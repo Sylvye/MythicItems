@@ -89,6 +89,8 @@ interface NativeBridge {
     guardianDamage(owner, target, damage);
   }
 
+  default void disableShield(Player owner, org.bukkit.entity.LivingEntity target) {}
+
   /** Attributed normal magic damage, used when the undead curse inverts pool healing. */
   default void magicDamage(Player owner, org.bukkit.entity.LivingEntity target, double damage) {
     target.damage(damage, owner);

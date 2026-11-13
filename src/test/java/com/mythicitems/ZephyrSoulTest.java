@@ -578,21 +578,28 @@ class ZephyrSoulTest {
     var second = spy(f.server.addPlayer());
     second.teleport(new Location(owner.getWorld(), -2, 64, 0));
     doReturn(true).when(second).hasLineOfSight(any(Entity.class));
+    var team = owner.getScoreboard().registerNewTeam("zephyr-casters");
+    team.addEntry(owner.getName());
+    team.addEntry(second.getName());
     var other = f.plugin.store.create(MythicType.ZEPHYR);
     other.holder = second.getUniqueId();
     second.getInventory().setItemInMainHand(f.plugin.items.make(other));
     assertTrue(soul.start(second, other, true));
     ticks(5);
     assertEquals(64 + 8 * .0375, victim.getY(), 1e-8);
-    soul.teleport(new PlayerTeleportEvent(owner, owner.getLocation(), owner.getLocation()));
+    ticks(25);
+    assertFalse(soul.busy(owner));
+    assertEquals(new Vector(), victim.getVelocity());
     var held = new PlayerMoveEvent(victim, victim.getLocation(), victim.getLocation().add(1, 0, 0));
     soul.move(held);
     assertTrue(held.isCancelled());
-    ticks(34);
+    ticks(9);
     assertFalse(victim.hasGravity());
+    assertEquals(new Vector(), victim.getVelocity());
     assertEquals(64.75, victim.getY(), 1e-8);
     tick();
     assertTrue(victim.hasGravity());
+    assertEquals(1.2, victim.getVelocity().getX(), 1e-9);
     var free = new PlayerMoveEvent(victim, victim.getLocation(), victim.getLocation().add(1, 0, 0));
     soul.move(free);
     assertFalse(free.isCancelled());
@@ -630,7 +637,7 @@ class ZephyrSoulTest {
   }
 
   @Test
-  void mobsHoverWithoutHorizontalStunOrPlayerFinisher() {
+  void mobsHoverWithoutHorizontalStunAndReceiveFinisher() {
     var mob =
         (LivingEntity)
             owner.getWorld().spawnEntity(new Location(owner.getWorld(), 2, 64, 0), EntityType.COW);
@@ -652,8 +659,9 @@ class ZephyrSoulTest {
     assertFalse(knock.isCancelled());
     ticks(29);
     assertTrue(mob.hasGravity());
-    assertEquals(0, mob.getVelocity().getY());
-    assertFalse(mob.hasPotionEffect(PotionEffectType.SLOWNESS));
+    assertEquals(1.2, mob.getVelocity().getY(), 1e-9);
+    assertEquals(1.2, mob.getVelocity().getX(), 1e-9);
+    assertEquals(3, mob.getPotionEffect(PotionEffectType.SLOWNESS).getAmplifier());
   }
 
   @ParameterizedTest

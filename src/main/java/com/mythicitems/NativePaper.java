@@ -15,8 +15,10 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.ai.Brain;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.sensing.PlayerSensor;
 import net.minecraft.world.entity.ai.sensing.SensorType;
@@ -157,6 +159,17 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
     var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();
     var source = new ArmorDamageSource(attacker, armorWearMultiplier);
     target.hurtServer((ServerLevel) target.level(), source, (float) damage);
+  }
+
+  @Override
+  public void disableShield(Player owner, org.bukkit.entity.LivingEntity victim) {
+    var target = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) victim).getHandle();
+    var shield = target.getItemBlockingWith();
+    if (shield != null) {
+      var blocking = shield.get(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS);
+      blocking.disable(
+          (ServerLevel) target.level(), target, 5, shield, ((CraftPlayer) owner).getHandle());
+    }
   }
 
   @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
@@ -419,6 +432,10 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
       guardian.setInvisible(true);
       guardian.setSilent(true);
       guardian.setNoAi(true);
+      guardian.setNoGravity(true);
+      guardian.getAttribute(Attributes.SCALE).setBaseValue(.0625);
+      // Pose metadata refreshes the client's hitbox as soon as the spawn bundle is applied.
+      guardian.setPose(Pose.SWIMMING);
       endpoint.setInvisible(true);
       endpoint.setSilent(true);
       endpoint.setMarker(true);
@@ -524,7 +541,14 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
       beams.put(owner.getUniqueId(), beam);
     }
     Location eye = owner.getEyeLocation();
-    beam.guardian.setPos(eye.getX(), eye.getY() - beam.guardian.getEyeHeight(), eye.getZ());
+    var bounds = owner.getBoundingBox();
+    // Collision teams prevent pushing, but the client still picks invisible entities.
+    // Nest the miniature Guardian inside the caster so incoming rays pick the player first.
+    double y = Math.max(
+        bounds.getMinY(),
+        Math.min(eye.getY() - beam.guardian.getEyeHeight(),
+            bounds.getMaxY() - beam.guardian.getBbHeight()));
+    beam.guardian.setPos(eye.getX(), y, eye.getZ());
     beam.endpoint.setPos(endpoint.getX(), endpoint.getY(), endpoint.getZ());
     Set<UUID> visible = new HashSet<>();
     for (Player viewer : owner.getWorld().getPlayers()) {
@@ -536,8 +560,15 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
             ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(beam.collisionTeam, true));
         send(viewer, add(beam.endpoint));
         metadata(viewer, beam.endpoint);
-        send(viewer, add(beam.guardian));
-        metadata(viewer, beam.guardian);
+        send(
+            viewer,
+            new ClientboundBundlePacket(
+                List.of(
+                    add(beam.guardian),
+                    new ClientboundUpdateAttributesPacket(
+                        beam.guardian.getId(), List.of(beam.guardian.getAttribute(Attributes.SCALE))),
+                    new ClientboundSetEntityDataPacket(
+                        beam.guardian.getId(), beam.guardian.getEntityData().getNonDefaultValues()))));
       } else {
         send(
             viewer,
@@ -570,11 +601,12 @@ final class NativePaper implements NativeBridge, org.bukkit.event.Listener {
     if (beam == null) return;
     for (UUID id : beam.viewers) {
       Player viewer = plugin.getServer().getPlayer(id);
-      if (viewer != null)
+      if (viewer != null) {
         send(
             viewer,
             new ClientboundRemoveEntitiesPacket(beam.guardian.getId(), beam.endpoint.getId()));
-      send(viewer, ClientboundSetPlayerTeamPacket.createRemovePacket(beam.collisionTeam));
+        send(viewer, ClientboundSetPlayerTeamPacket.createRemovePacket(beam.collisionTeam));
+      }
     }
   }
 

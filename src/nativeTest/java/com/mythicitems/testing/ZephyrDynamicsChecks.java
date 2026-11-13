@@ -4,8 +4,16 @@ import static com.mythicitems.testing.NativeChecks.*;
 
 import com.mythicitems.*;
 import java.util.*;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.*;
@@ -13,7 +21,10 @@ import org.bukkit.event.*;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.player.*;
 import org.bukkit.event.world.*;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffectType;
 
 /** Packet-level contacts and collision-clamped suspension on the isolated Paper server. */
 final class ZephyrDynamicsChecks {
@@ -69,13 +80,17 @@ final class ZephyrDynamicsChecks {
       suspension();
       close();
       setup("flat");
+      shieldAndPearls();
+      close();
+      setup("flat");
       ceilingAndLifecycle();
       suite
           .getLogger()
           .info(
               "NATIVE PASS zephyrdynamics: sub-tick small-fall packets, stale ground flags,"
                   + " flat/slab/stair/partial support, duplicate and cancelled movement, three"
-                  + " rebounds, stomp, 10-tick player/mob lift, hover, ceiling collision, aim,"
+                  + " rebounds, stomp, player/mob lift, hover, ceiling collision, aim,"
+                  + " shield-breaking pulses, pearl denial, radial player/mob finisher,"
                   + " gravity ownership and unload/load cleanup");
     } finally {
       HandlerList.unregisterAll(observer);
@@ -224,7 +239,7 @@ final class ZephyrDynamicsChecks {
       double beforeFall = target.fallDistance;
       tick();
       require(target.fallDistance == beforeFall, "lift must not reset mace distance");
-      double expected = 99 + .075 * Math.min(i, 10);
+      double expected = 99 + .0375 * (1 + i / 2);
       require(
           Math.abs(target.getY() - expected) < 1e-7,
           "player lift tick " + i + ": " + target.getY());
@@ -241,11 +256,75 @@ final class ZephyrDynamicsChecks {
       }
     }
     require(hits == 20 && teleports == 0, "all pulses survive lift without plugin teleports");
+    caster.setPos(4.5, caster.getY(), caster.getZ());
     tick();
     require(victim.hasGravity() && mob.hasGravity(), "gravity restored on finish");
-    require(
-        victim.getVelocity().getY() == 1.2 && mob.getVelocity().getY() == 0,
-        "player-only finisher");
+    for (var enemy : List.of(victim, mob)) {
+      require(enemy.getVelocity().getY() == 1.2 && enemy.getVelocity().getX() == -1.2,
+          "finisher pushes players and mobs away from the caster's final position");
+      require(enemy.getPotionEffect(PotionEffectType.SLOWNESS).getAmplifier() == 3,
+          "players and mobs receive Slowness IV");
+    }
+  }
+
+  void shieldAndPearls() throws Exception {
+    victim.getInventory().clear();
+    victim.getInventory().setItemInMainHand(new ItemStack(Material.ENDER_PEARL, 8));
+    var stack = target.getItemInHand(InteractionHand.MAIN_HAND);
+    stack.use(target.level(), target, InteractionHand.MAIN_HAND);
+    var pearl = (EnderPearl) world.getEntities().stream()
+        .filter(e -> e instanceof EnderPearl thrown && victim.equals(thrown.getShooter()))
+        .findFirst().orElseThrow();
+    victim.setCooldown(Material.ENDER_PEARL, 0);
+    victim.getInventory().setItemInOffHand(new ItemStack(Material.SHIELD));
+    victim.setRotation(90, 0);
+    target.setYHeadRot(90);
+    victim.startUsingItem(EquipmentSlot.OFF_HAND);
+    for (int i = 0; i < 10; i++) target.doTick();
+    require(target.isBlocking(), "victim shields toward caster");
+    packets(target);
+    start(true);
+    require(victim.getHealth() == 1000 && victim.hasGravity(), "blocked pulse does no damage or lift");
+    require(!target.isBlocking() && victim.getCooldown(Material.SHIELD) == 100,
+        "blocked pulse applies native five-second shield disable");
+    require(sweepParticles() == 1, "blocked pulse shows a sweep");
+    tick();
+    tick();
+    require(victim.getHealth() == 992 && !victim.hasGravity(), "next pulse lands and starts hold");
+    require(sweepParticles() == 1, "landed pulse shows a sweep");
+    ack(target);
+
+    victim.getInventory().setItemInOffHand(new ItemStack(Material.ENDER_PEARL, 8));
+    long count = world.getEntitiesByClass(EnderPearl.class).size();
+    for (var hand : InteractionHand.values()) {
+      var held = target.getItemInHand(hand);
+      int amount = held.getCount();
+      target.gameMode.useItem(target, target.level(), held, hand);
+      held.use(target.level(), target, hand);
+      require(held.getCount() == amount && world.getEntitiesByClass(EnderPearl.class).size() == count,
+          "held victim's pearl denied without consumption in " + hand);
+    }
+    Location anchor = victim.getLocation();
+    var handle = (ThrownEnderpearl) ((org.bukkit.craftbukkit.entity.CraftEntity) pearl).getHandle();
+    handle.setPos(5.5, 99, .5);
+    handle.preHitTargetOrDeflectSelf(
+        new BlockHitResult(new Vec3(5.5, 99, .5), Direction.UP, new BlockPos(5, 98, 0), false));
+    require(victim.getLocation().equals(anchor) && victim.getHealth() == 992 && !victim.hasGravity(),
+        "in-flight pearl impact preserves the hold without teleport or pearl damage");
+
+    for (int i = 2; i < 40; i++) {
+      tick();
+      ack(target);
+    }
+    require(hits == 20 && teleports == 0 && victim.getHealth() == 848 && victim.hasGravity(),
+        "exactly 19 damaging pulses after shield block and pearl attempts");
+  }
+
+  long sweepParticles() {
+    return packets(target).stream()
+        .filter(packet -> packet instanceof ClientboundLevelParticlesPacket particles
+            && particles.getParticle() == ParticleTypes.SWEEP_ATTACK)
+        .count();
   }
 
   void ceilingAndLifecycle() throws Exception {
