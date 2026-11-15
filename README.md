@@ -14,7 +14,7 @@ Bounce observes accepted movement and real collision support, including slabs, s
 
 Landing radius and impulse scale from 0.5× for tiny drops to 2× at 18 blocks. With the reference defaults, a six-block drop produces a four-block radius and 1.2 center horizontal impulse; an 18-block drop produces eight blocks and 2.4. Both horizontal and upward impulse diminish with three-dimensional distance, retaining 25% strength at the edge. All eligible players in the scaled radius receive the full wind-charge lockout. Launch velocities, rebound count, damage, cooldowns, and protections are unchanged.
 
-`lacerate-lift-height` defaults to 0.75 blocks across the full combo. Bounce defaults include an 18-block `height-cap`, a 0.5 `height-min-scale`, a 2 `height-max-scale`, and 0.25 `edge-strength`. Existing `radius`, `knockback`, and `landing-upward` values are reference values for scaling.
+`lacerate-lift-height` defaults to 3 blocks across the full combo. Bounce defaults include an 18-block `height-cap`, a 0.5 `height-min-scale`, a 2 `height-max-scale`, and 0.25 `edge-strength`. Existing `radius`, `knockback`, and `landing-upward` values are reference values for scaling.
 
 ## Mace-compatible fall protection — 1.4.16
 

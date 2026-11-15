@@ -1536,13 +1536,13 @@ public final class NativeChecks extends JavaPlugin {
       for (boolean sneak : new boolean[] {false, true}) {
         begin(owner, sneak);
         String key = sneak ? "lacerate" : "bounce";
-        int chargeTicks = sneak ? 40 : 20;
+        int chargeTicks = sneak ? 30 : 20;
         for (int i = 1; i <= chargeTicks; i++) {
           mythics.states().gameTick++;
           call(abilities, "tick", new Class[] {});
           require(artifact.cooldowns.containsKey(key) == (i == chargeTicks), "exact native charge boundary " + key);
         }
-        require(artifact.cooldowns.get(key) - mythics.states().gameTick == (sneak ? 2400 : 400),
+        require(artifact.cooldowns.get(key) - mythics.states().gameTick == (sneak ? 2400 : 800),
             "native independent cooldown " + key);
         call(soul, "clear", new Class[] {});
       }
@@ -1617,6 +1617,7 @@ public final class NativeChecks extends JavaPlugin {
               && !victim.hasPotionEffect(org.bukkit.potion.PotionEffectType.SLOWNESS),
           "cancelled hits do not damage or finish");
       observe.cancel = false;
+      victimHandle.setPos(2.5, 99, .5);
       caster.setOnGround(true);
       owner.setRotation(-90, 0);
       call(

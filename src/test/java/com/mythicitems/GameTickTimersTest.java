@@ -37,13 +37,13 @@ class GameTickTimersTest {
     assertEquals(1300L, loaded.artifacts.get(a.id).cooldowns.get("active"));
     f.plugin.pockets.recharge(a);
     assertEquals(0, a.charges);
-    f.plugin.store.gameTick = 699;
+    f.plugin.store.gameTick = 599;
     f.plugin.pockets.recharge(a);
     assertEquals(0, a.charges);
-    f.plugin.store.gameTick = 700;
+    f.plugin.store.gameTick = 600;
     f.plugin.pockets.recharge(a);
     assertEquals(1, a.charges);
-    f.plugin.store.gameTick = 1900;
+    f.plugin.store.gameTick = 1600;
     f.plugin.pockets.recharge(a);
     assertEquals(3, a.charges);
   }

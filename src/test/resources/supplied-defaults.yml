@@ -1,6 +1,6 @@
 guardian:
   cooldown: 15.0
-  damage: 5.0
+  damage: 6.0
   mine-max: 2.0
   range: 32.0
   mine-min: 0.10000000000000003
@@ -8,11 +8,13 @@ guardian:
   knockback: 0.15
   pulse: 0.24999999999999997
   geyser-damage: 35.0
+  geyser-cooldown: 60.0
   geyser-pressure-damage: 5.0
   enabled: 1.0
 sculk:
   windup: 1.0
   charge-rate: 15.0
+  charge-particles: 64
   max-spend: 30
   damage-per-level: 3.5
   cooldown: 60.0
@@ -20,7 +22,7 @@ sculk:
   enabled: 1.0
 totem:
   recharge: 1
-  fang-rate: 12.0
+  fang-rate: 24.0
   enabled: 1.0
 blazing:
   damage: 50.0
@@ -34,10 +36,13 @@ blazing:
   cone: 20
 revision: 11
 zephyr:
-  lacerate-hits: 20
+  cooldown: 40
+  upward: 1.5
+  lacerate-charge: 1.5
+  lacerate-hits: 30
   lacerate-interval: 0.1
-  lacerate-damage: 8
-  lacerate-lift-height: 0.75
+  lacerate-damage: 5
+  lacerate-lift-height: 3
   height-cap: 18
   height-min-scale: 0.5
   height-max-scale: 2
@@ -47,11 +52,12 @@ dial:
   health-loss: 2.0
   count: 16.0
   barrage-count: 5.0
+  barrage-speed: 2.5
   enabled: 1.0
 rend:
   damage: 6.0
   distance: 8.0
-  recharge: 30.0
+  recharge: 25.0
   portal-charge: 10
   border-radius: 32
   enabled: 0.0

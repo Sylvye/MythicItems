@@ -49,9 +49,9 @@ class SculkRevisionTest {
   void chargeSoulParticlesStaySparseAndInsideItsRadius() {
     plugin.abilities.sculkParticles.charge(origin, 7);
     var particles = world.getSpawnedParticles();
-    assertEquals(48, particles.size());
+    assertEquals(64, particles.size());
     assertEquals(
-        24,
+        32,
         particles.stream()
             .filter(
                 p ->

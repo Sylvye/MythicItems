@@ -54,9 +54,9 @@ public final class Settings {
     }
     add(MythicType.SERAPH, "decay", "Suspended charge decay seconds", 2, .1, 10, .1, false);
     n(MythicType.ZEPHYR, "charge", "Bounce charge seconds", 1, .1, 30, .1, false);
-    n(MythicType.ZEPHYR, "cooldown", "Bounce cooldown seconds", 20, 0, 600, 1, false);
+    n(MythicType.ZEPHYR, "cooldown", "Bounce cooldown seconds", 40, 0, 600, 1, false);
     n(MythicType.ZEPHYR, "forward", "Bounce horizontal velocity", 1.2, 0, 4, .1, false);
-    n(MythicType.ZEPHYR, "upward", "Bounce upward velocity", 1, .1, 4, .1, false);
+    n(MythicType.ZEPHYR, "upward", "Bounce upward velocity", 1.5, .1, 4, .1, false);
     n(MythicType.ZEPHYR, "rebounds", "Maximum landing rebounds", 3, 0, 10, 1, true);
     n(MythicType.ZEPHYR, "duration", "Bounce tracking seconds", 15, 1, 60, 1, false);
     n(MythicType.ZEPHYR, "radius", "Landing burst radius blocks", 4, 1, 16, 1, false);
@@ -78,11 +78,11 @@ public final class Settings {
         4,
         .1,
         false);
-    n(MythicType.ZEPHYR, "lacerate-charge", "Lacerate charge seconds", 2, .1, 30, .1, false);
+    n(MythicType.ZEPHYR, "lacerate-charge", "Lacerate charge seconds", 1.5, .1, 30, .1, false);
     n(MythicType.ZEPHYR, "lacerate-cooldown", "Lacerate cooldown seconds", 120, 0, 600, 5, false);
     n(MythicType.ZEPHYR, "lacerate-radius", "Lacerate radius blocks", 6, 1, 24, 1, false);
-    n(MythicType.ZEPHYR, "lacerate-damage", "Lacerate normal damage per hit", 8, 0, 100, .5, false);
-    n(MythicType.ZEPHYR, "lacerate-hits", "Lacerate hit count", 20, 1, 40, 1, true);
+    n(MythicType.ZEPHYR, "lacerate-damage", "Lacerate normal damage per hit", 5, 0, 100, .5, false);
+    n(MythicType.ZEPHYR, "lacerate-hits", "Lacerate hit count", 30, 1, 40, 1, true);
     n(
         MythicType.ZEPHYR,
         "lacerate-interval",
@@ -93,7 +93,7 @@ public final class Settings {
         .05,
         false);
     n(MythicType.ZEPHYR, "lacerate-launch", "Lacerate final outward and upward speed", 1.2, 0, 4, .1, false);
-    n(MythicType.ZEPHYR, "lacerate-lift-height", "Lacerate hover height blocks", .75, 0, 3, .05, false);
+    n(MythicType.ZEPHYR, "lacerate-lift-height", "Lacerate hover height blocks", 3, 0, 3, .05, false);
     n(MythicType.ZEPHYR, "lacerate-slow-level", "Lacerate slowness level", 4, 1, 10, 1, true);
     n(MythicType.ZEPHYR, "lacerate-slow-time", "Lacerate slowness seconds", 10, .1, 120, 1, false);
     for (var t : List.of(MythicType.SERAPH, MythicType.NEPHILIM)) {
@@ -158,7 +158,7 @@ public final class Settings {
     n(MythicType.GUARDIAN, "charge", "Charge seconds", 3, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "duration", "Beam seconds", 5, .1, 60, .5, false);
     n(MythicType.GUARDIAN, "range", "Beam range", 32, 1, 128, 1, false);
-    n(MythicType.GUARDIAN, "damage", "Damage per pulse", 5, 0, 100, 1, false);
+    n(MythicType.GUARDIAN, "damage", "Damage per pulse", 6, 0, 100, 1, false);
     n(MythicType.GUARDIAN, "pulse", "Pulse interval seconds", .25, .1, 5, .1, false);
     n(MythicType.GUARDIAN, "knockback", "Knockback", .15, 0, 4, .05, false);
     n(MythicType.GUARDIAN, "cooldown", "Cooldown seconds", 15, 0, 600, 5, false);
@@ -172,7 +172,7 @@ public final class Settings {
     n(MythicType.GUARDIAN, "impact-damage", "Splash damage per pulse", 4, 0, 100, 1, false);
     n(MythicType.GUARDIAN, "impact-particles", "Splash particles per burst", 48, 0, 200, 8, true);
     n(MythicType.GUARDIAN, "geyser-range", "Geyser range", 64, 1, 128, 1, false);
-    n(MythicType.GUARDIAN, "geyser-cooldown", "Geyser cooldown seconds", 30, 0, 600, 5, false);
+    n(MythicType.GUARDIAN, "geyser-cooldown", "Geyser cooldown seconds", 60, 0, 600, 5, false);
     n(MythicType.GUARDIAN, "geyser-damage", "Geyser base damage", 35, 0, 100, 1, false);
     n(
         MythicType.GUARDIAN,
@@ -225,7 +225,7 @@ public final class Settings {
     n(MythicType.SCULK, "wardens", "Generated shriekers can summon Wardens", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "spread", "Sculk spread enabled", 1, 0, 1, 1, true);
     n(MythicType.SCULK, "darkness", "Darkness immunity", 1, 0, 1, 1, true);
-    n(MythicType.SCULK, "charge-particles", "Charge soul particles per pulse", 48, 0, 64, 1, true);
+    n(MythicType.SCULK, "charge-particles", "Charge soul particles per pulse", 64, 0, 64, 1, true);
     n(
         MythicType.SCULK,
         "particle-interval",
@@ -258,7 +258,7 @@ public final class Settings {
         4,
         0.05,
         false);
-    n(MythicType.DIAL, "barrage-speed", "Barrage speed blocks per tick", 1.5, 0.1, 10, 0.1, false);
+    n(MythicType.DIAL, "barrage-speed", "Barrage speed blocks per tick", 2.5, 0.1, 10, 0.1, false);
     n(MythicType.DIAL, "barrage-range", "Barrage maximum range blocks", 32, 1, 128, 1, false);
     n(MythicType.DIAL, "barrage-damage", "Barrage damage per hit", 10, 0, 200, 0.5, false);
     n(
@@ -328,7 +328,7 @@ public final class Settings {
     n(MythicType.REND, "damage", "Blink true damage (HP)", 6, 0, 100, .5, false);
     n(MythicType.REND, "blindness", "Blink blindness seconds", 3, 0, 60, .5, false);
     n(MythicType.REND, "cap", "Maximum blink charges", 3, 1, 10, 1, true);
-    n(MythicType.REND, "recharge", "Sequential blink recharge seconds", 30, 1, 600, 1, false);
+    n(MythicType.REND, "recharge", "Sequential blink recharge seconds", 25, 1, 600, 1, false);
     n(MythicType.REND, "range", "Portal targeting range", 32, 1, 128, 1, false);
     n(
         MythicType.REND,
@@ -348,7 +348,7 @@ public final class Settings {
     n(MythicType.TOTEM, "charge", "Fang charge seconds", 3, 0.1, 30, 0.1, false);
     n(MythicType.TOTEM, "duration", "Fang casting seconds", 10, 1, 60, 1, false);
     n(MythicType.TOTEM, "radius", "Fang radius", 8, 1, 32, 1, false);
-    n(MythicType.TOTEM, "fang-rate", "Fangs per second", 12, 1, 40, 1, true);
+    n(MythicType.TOTEM, "fang-rate", "Fangs per second", 24, 1, 40, 1, true);
     n(MythicType.TOTEM, "cooldown", "Fang cooldown seconds", 60, 0, 600, 5, false);
     n(MythicType.TOTEM, "slow-level", "Fang slowness level", 4, 1, 10, 1, true);
     n(MythicType.TOTEM, "slow-time", "Fang slowness seconds", 3, 0.1, 30, 0.1, false);

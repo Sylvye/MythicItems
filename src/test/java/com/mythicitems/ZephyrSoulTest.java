@@ -118,7 +118,7 @@ class ZephyrSoulTest {
         .setItemInMainHand(f.player.getInventory().getItemInMainHand());
     f.player.startUsingItem(EquipmentSlot.HAND);
     assertTrue(f.player.hasActiveItem(), "held use starts");
-    int duration = sneak ? 40 : 20;
+    int duration = sneak ? 30 : 20;
     for (int i = 1; i < duration; i++) {
       f.plugin.store.gameTick++;
       f.plugin.abilities.tick();
@@ -127,7 +127,7 @@ class ZephyrSoulTest {
     f.plugin.store.gameTick++;
     f.plugin.abilities.tick();
     String key = sneak ? "lacerate" : "bounce";
-    long cooldown = sneak ? 2400 : 400;
+    long cooldown = sneak ? 2400 : 800;
     assertEquals(f.plugin.store.gameTick + cooldown, artifact.cooldowns.get(key));
     assertEquals(cooldown, artifact.cooldownDurations.get(key));
     assertEquals(1, artifact.cooldowns.size());
@@ -194,7 +194,7 @@ class ZephyrSoulTest {
     victim.setFallDistance(12);
     soul.start(owner, artifact, true);
     assertEquals(12, victim.getFallDistance());
-    ticks(39);
+    ticks(59);
     assertEquals(12, victim.getFallDistance());
     var move = new PlayerMoveEvent(victim, victim.getLocation(), victim.getLocation().add(1, 0, 0));
     soul.move(move);
@@ -209,7 +209,7 @@ class ZephyrSoulTest {
   void bounceHasExactlyThreeReboundsAndFourLandingBursts() {
     var target = target(2);
     assertTrue(soul.start(owner, artifact, false));
-    assertEquals(1, owner.getVelocity().getY(), 1e-9);
+    assertEquals(1.5, owner.getVelocity().getY(), 1e-9);
     assertEquals(1.2, owner.getVelocity().clone().setY(0).length(), 1e-9);
     assertFalse(soul.start(owner, artifact, true));
     for (int i = 0; i < 4; i++) {
@@ -263,20 +263,20 @@ class ZephyrSoulTest {
   }
 
   @Test
-  void lacerateCapturesOnceHitsTwentyTimesAndFinishesAtFortyTicks() {
+  void lacerateCapturesOnceHitsThirtyTimesAndFinishesAtSixtyTicks() {
     var target = target(2);
     soul.start(owner, artifact, true);
-    assertEquals(192, target.getHealth());
+    assertEquals(195, target.getHealth());
     var late = target(3);
-    ticks(37);
-    assertEquals(48, target.getHealth());
+    ticks(57);
+    assertEquals(55, target.getHealth());
     tick();
-    assertEquals(40, target.getHealth());
+    assertEquals(50, target.getHealth());
     tick();
     assertTrue(soul.busy(owner));
     tick();
     assertFalse(soul.busy(owner));
-    assertEquals(40, target.getHealth());
+    assertEquals(50, target.getHealth());
     assertEquals(200, late.getHealth());
     assertEquals(1.2, target.getVelocity().getY(), 1e-9);
     assertEquals(3, target.getPotionEffect(PotionEffectType.SLOWNESS).getAmplifier());
@@ -314,7 +314,7 @@ class ZephyrSoulTest {
     soul.teleport(
         new PlayerTeleportEvent(target, target.getLocation(), target.getLocation().add(1, 0, 0)));
     ticks(50);
-    assertEquals(192, target.getHealth());
+    assertEquals(195, target.getHealth());
     assertFalse(target.hasPotionEffect(PotionEffectType.SLOWNESS));
     var move = new PlayerMoveEvent(target, target.getLocation(), target.getLocation().add(2, 0, 0));
     soul.move(move);
@@ -502,17 +502,17 @@ class ZephyrSoulTest {
     team.addEntry(owner.getName());
     team.addEntry(target.getName());
     soul.start(owner, artifact, true);
-    ticks(50);
+    ticks(60);
     assertEquals(200, target.getHealth());
     team.unregister();
     target.setGameMode(GameMode.CREATIVE);
     soul.start(owner, artifact, true);
-    ticks(50);
+    ticks(60);
     assertEquals(200, target.getHealth());
     target.setGameMode(GameMode.SURVIVAL);
     owner.getWorld().setPVP(false);
     soul.start(owner, artifact, true);
-    ticks(50);
+    ticks(60);
     assertEquals(200, target.getHealth());
   }
 
@@ -540,7 +540,7 @@ class ZephyrSoulTest {
   void rotationOnlyIsAllowedAndRepeatedWalkingJumpingDoesNotReleaseTheLock() {
     var target = target(2);
     soul.start(owner, artifact, true);
-    for (int i = 0; i < 39; i++) {
+    for (int i = 0; i < 59; i++) {
       Location turn = target.getLocation();
       turn.setYaw(i * 3);
       turn.setPitch(20);
@@ -559,7 +559,7 @@ class ZephyrSoulTest {
       assertTrue(soul.busy(owner));
     }
     tick();
-    assertEquals(40, target.getHealth());
+    assertEquals(50, target.getHealth());
     var free =
         new PlayerMoveEvent(target, target.getLocation(), target.getLocation().add(.2, 0, 0));
     soul.move(free);
@@ -574,7 +574,7 @@ class ZephyrSoulTest {
     victim.setHealth(1000);
     soul.start(owner, artifact, true);
     ticks(10);
-    assertEquals(64 + 6 * .0375, victim.getY(), 1e-8);
+    assertEquals(64.6, victim.getY(), 1e-8);
     var second = spy(f.server.addPlayer());
     second.teleport(new Location(owner.getWorld(), -2, 64, 0));
     doReturn(true).when(second).hasLineOfSight(any(Entity.class));
@@ -586,8 +586,8 @@ class ZephyrSoulTest {
     second.getInventory().setItemInMainHand(f.plugin.items.make(other));
     assertTrue(soul.start(second, other, true));
     ticks(5);
-    assertEquals(64 + 8 * .0375, victim.getY(), 1e-8);
-    ticks(25);
+    assertEquals(64.8, victim.getY(), 1e-8);
+    ticks(45);
     assertFalse(soul.busy(owner));
     assertEquals(new Vector(), victim.getVelocity());
     var held = new PlayerMoveEvent(victim, victim.getLocation(), victim.getLocation().add(1, 0, 0));
@@ -596,7 +596,7 @@ class ZephyrSoulTest {
     ticks(9);
     assertFalse(victim.hasGravity());
     assertEquals(new Vector(), victim.getVelocity());
-    assertEquals(64.75, victim.getY(), 1e-8);
+    assertEquals(67, victim.getY(), 1e-8);
     tick();
     assertTrue(victim.hasGravity());
     assertEquals(1.2, victim.getVelocity().getX(), 1e-9);
@@ -610,10 +610,10 @@ class ZephyrSoulTest {
     var victim = target(2);
     soul.start(owner, artifact, true);
     assertFalse(victim.hasGravity());
-    assertEquals(64.0375, victim.getY(), 1e-8);
-    for (int i = 1; i <= 39; i++) {
+    assertEquals(64.1, victim.getY(), 1e-8);
+    for (int i = 1; i <= 59; i++) {
       tick();
-      assertEquals(64 + .0375 * (i / 2 + 1), victim.getY(), 1e-8);
+      assertEquals(64 + .1 * (i / 2 + 1), victim.getY(), 1e-8);
       assertEquals(0, victim.getVelocity().getY());
     }
     tick();
@@ -631,9 +631,9 @@ class ZephyrSoulTest {
     assertEquals(64.3, victim.getY(), 1e-8);
     ceiling = Double.POSITIVE_INFINITY;
     tick();
-    assertEquals(64.3375, victim.getY(), 1e-8);
+    assertEquals(64.4, victim.getY(), 1e-8);
     ticks(6);
-    assertEquals(64.45, victim.getY(), 1e-8);
+    assertEquals(64.7, victim.getY(), 1e-8);
   }
 
   @Test
@@ -645,7 +645,7 @@ class ZephyrSoulTest {
     mob.setHealth(1000);
     soul.start(owner, artifact, true);
     ticks(10);
-    assertEquals(64 + 6 * .0375, mob.getY(), 1e-8);
+    assertEquals(64.6, mob.getY(), 1e-8);
     assertFalse(mob.hasGravity());
     mob.setVelocity(new Vector(.3, .4, .2));
     tick();
@@ -657,7 +657,7 @@ class ZephyrSoulTest {
             new Vector(1, 1, 0));
     soul.knockback(knock);
     assertFalse(knock.isCancelled());
-    ticks(29);
+    ticks(49);
     assertTrue(mob.hasGravity());
     assertEquals(1.2, mob.getVelocity().getY(), 1e-9);
     assertEquals(1.2, mob.getVelocity().getX(), 1e-9);

@@ -131,11 +131,11 @@ final class ZephyrRevisionChecks {
                 true),
         "Lacerate starts for packet test");
     require(observation.hits == 1, "initial accepted pulse");
-    require(Math.abs(victim.getY() - (anchor.getY() + .0375)) < 1e-8, "first hit raises one step");
-    for (int i = 0; i < 39; i++) {
+    require(Math.abs(victim.getY() - (anchor.getY() + .1)) < 1e-8, "first hit raises one step");
+    for (int i = 0; i < 59; i++) {
       acknowledge();
       anchor = victim.getLocation();
-      float yaw = i * 3 + 15;
+      float yaw = i * 2 + 15;
       target.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Rot(yaw, 20, true, false));
       require(Math.abs(victim.getLocation().getYaw() - yaw) < .01, "rotation remains available");
       target.connection.handleMovePlayer(
@@ -158,8 +158,8 @@ final class ZephyrRevisionChecks {
           "movement must not end Lacerate");
     }
     require(
-        observation.hits == 20 && victim.getHealth() == 840,
-        "all 20 x 8 HP pulses survive movement");
+        observation.hits == 30 && victim.getHealth() == 850,
+        "all 30 x 5 HP pulses survive movement");
     tick();
     require(victim.getVelocity().getY() == 1.2, "movement lock released before final launch");
     require(
@@ -175,7 +175,7 @@ final class ZephyrRevisionChecks {
     suite
         .getLogger()
         .info(
-            "NATIVE PASS zephyr real move/rotation/jump packets, acknowledgements, 20 pulses and"
+            "NATIVE PASS zephyr real move/rotation/jump packets, acknowledgements, 30 pulses and"
                 + " finisher");
   }
 

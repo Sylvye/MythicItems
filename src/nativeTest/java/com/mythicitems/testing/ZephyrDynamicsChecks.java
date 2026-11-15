@@ -215,7 +215,7 @@ final class ZephyrDynamicsChecks {
         suite.getServer().getPluginManager().callEvent(new PlayerToggleSneakEvent(owner, true));
       tick();
       require((bounce() != null) == (leg < 3), surface + " one rebound per contact");
-      if (leg < 3) require(owner.getVelocity().getY() == 1, "prompt native rebound impulse");
+      if (leg < 3) require(owner.getVelocity().getY() == 1.5, "prompt native rebound impulse");
     }
   }
 
@@ -225,7 +225,7 @@ final class ZephyrDynamicsChecks {
     mob.setHealth(1000);
     start(true);
     require(!victim.hasGravity() && !mob.hasGravity(), "accepted player/mob hit owns gravity");
-    for (int i = 1; i <= 39; i++) {
+    for (int i = 1; i <= 59; i++) {
       ack(target);
       float yaw = i * 2;
       target.connection.handleMovePlayer(
@@ -239,7 +239,7 @@ final class ZephyrDynamicsChecks {
       double beforeFall = target.fallDistance;
       tick();
       require(target.fallDistance == beforeFall, "lift must not reset mace distance");
-      double expected = 99 + .0375 * (1 + i / 2);
+      double expected = 99 + .1 * (1 + i / 2);
       require(
           Math.abs(target.getY() - expected) < 1e-7,
           "player lift tick " + i + ": " + target.getY());
@@ -255,7 +255,7 @@ final class ZephyrDynamicsChecks {
             "mob keeps horizontal movement with vertical suspension");
       }
     }
-    require(hits == 20 && teleports == 0, "all pulses survive lift without plugin teleports");
+    require(hits == 30 && teleports == 0, "all pulses survive lift without plugin teleports");
     caster.setPos(4.5, caster.getY(), caster.getZ());
     tick();
     require(victim.hasGravity() && mob.hasGravity(), "gravity restored on finish");
@@ -290,7 +290,7 @@ final class ZephyrDynamicsChecks {
     require(sweepParticles() == 1, "blocked pulse shows a sweep");
     tick();
     tick();
-    require(victim.getHealth() == 992 && !victim.hasGravity(), "next pulse lands and starts hold");
+    require(victim.getHealth() == 995 && !victim.hasGravity(), "next pulse lands and starts hold");
     require(sweepParticles() == 1, "landed pulse shows a sweep");
     ack(target);
 
@@ -309,15 +309,15 @@ final class ZephyrDynamicsChecks {
     handle.setPos(5.5, 99, .5);
     handle.preHitTargetOrDeflectSelf(
         new BlockHitResult(new Vec3(5.5, 99, .5), Direction.UP, new BlockPos(5, 98, 0), false));
-    require(victim.getLocation().equals(anchor) && victim.getHealth() == 992 && !victim.hasGravity(),
+    require(victim.getLocation().equals(anchor) && victim.getHealth() == 995 && !victim.hasGravity(),
         "in-flight pearl impact preserves the hold without teleport or pearl damage");
 
-    for (int i = 2; i < 40; i++) {
+    for (int i = 2; i < 60; i++) {
       tick();
       ack(target);
     }
-    require(hits == 20 && teleports == 0 && victim.getHealth() == 848 && victim.hasGravity(),
-        "exactly 19 damaging pulses after shield block and pearl attempts");
+    require(hits == 30 && teleports == 0 && victim.getHealth() == 855 && victim.hasGravity(),
+        "exactly 29 damaging pulses after shield block and pearl attempts");
   }
 
   long sweepParticles() {

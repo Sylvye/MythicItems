@@ -66,7 +66,7 @@ class SettingsTest {
     var s = new Settings(folder);
     var guardian =
         java.util.Map.ofEntries(
-            java.util.Map.entry("cooldown", 15d), java.util.Map.entry("damage", 5d),
+            java.util.Map.entry("cooldown", 15d), java.util.Map.entry("damage", 6d),
             java.util.Map.entry("mine-max", 2d), java.util.Map.entry("range", 32d),
             java.util.Map.entry("mine-min", .1), java.util.Map.entry("hardness", .1),
             java.util.Map.entry("knockback", .15), java.util.Map.entry("pulse", .25),
@@ -207,7 +207,7 @@ class SettingsTest {
     assertEquals(8.25, restored.value(MythicType.GUARDIAN, "damage"));
     restored.close();
     settings.reset(MythicType.GUARDIAN);
-    assertEquals(5, settings.value(MythicType.GUARDIAN, "damage"));
+    assertEquals(6, settings.value(MythicType.GUARDIAN, "damage"));
     settings.close();
   }
 
@@ -274,7 +274,7 @@ class SettingsTest {
     var settings = new Settings(folder);
     assertEquals(.25, settings.value(MythicType.GUARDIAN, "pulse"));
     assertEquals(64, settings.value(MythicType.GUARDIAN, "geyser-range"));
-    assertEquals(30, settings.value(MythicType.GUARDIAN, "geyser-cooldown"));
+    assertEquals(60, settings.value(MythicType.GUARDIAN, "geyser-cooldown"));
     assertEquals(35, settings.value(MythicType.GUARDIAN, "geyser-damage"));
     assertEquals(5, settings.value(MythicType.GUARDIAN, "geyser-pressure-damage"));
     settings.close();
@@ -366,7 +366,7 @@ class SettingsTest {
             java.util.Map.entry("damage", 6d),
             java.util.Map.entry("blindness", 3d),
             java.util.Map.entry("cap", 3d),
-            java.util.Map.entry("recharge", 30d),
+            java.util.Map.entry("recharge", 25d),
             java.util.Map.entry("decay", 2d),
             java.util.Map.entry("range", 32d),
             java.util.Map.entry("portal-cooldown", 3d),
