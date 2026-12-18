@@ -161,10 +161,10 @@ class CombatPatchTest {
   }
 
   @Test
-  void smiteCommitsOnRevivalButCannotLeaveAnAxeCureMarker() {
+  void smiteCommitsOnRevivalAndKeepsTheVictimBound() {
     var seraph = bind(f.player, MythicType.SERAPH);
     var victim = f.server.addPlayer();
-    bind(victim, MythicType.BLAZING);
+    var heart = bind(victim, MythicType.BLAZING);
     f.player.setSneaking(true);
     f.player
         .getInventory()
@@ -177,7 +177,7 @@ class CombatPatchTest {
     assertEquals(95, seraph.holyPower);
     assertTrue(p.combat.accepted(event));
     p.abilities.attacked(event);
-    assertFalse(((Set<?>) field(p.abilities, "cureHits")).contains(victim.getUniqueId()));
+    assertSame(heart, p.protection.bound(victim));
   }
 
   @Test

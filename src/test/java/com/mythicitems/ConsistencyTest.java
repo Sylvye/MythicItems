@@ -439,7 +439,7 @@ class ConsistencyTest {
     p.protection.bind(f.player, angel);
     angel.charges = 0;
     assertFalse(bars().containsKey("world:angel-dawn"));
-    p.protection.cure(f.player);
+    GameplayTest.die(f.player);
     var child = p.store.create(MythicType.NEPHILIM);
     p.protection.bind(f.player, child);
     child.charges = 0;

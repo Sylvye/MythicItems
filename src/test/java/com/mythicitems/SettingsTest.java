@@ -84,6 +84,7 @@ class SettingsTest {
         folder.resolve("settings.yml"),
         "revision: 6\nrend:\n  border-radius: 500\nguardian:\n  damage: 7\n  pulse: 0.25\n");
     s = new Settings(folder);
+    assertTrue(s.hardcoreBans());
     assertEquals(32, s.value(MythicType.REND, "border-radius"));
     assertEquals(7, s.value(MythicType.GUARDIAN, "damage"));
     assertEquals(.25, s.value(MythicType.GUARDIAN, "pulse"));

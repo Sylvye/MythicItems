@@ -1173,7 +1173,7 @@ final class AngelHearts implements Listener {
     return grace > 0 && released != null && now() - released >= 0 && now() - released < grace;
   }
 
-  @EventHandler(priority = EventPriority.MONITOR)
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
   public void death(PlayerDeathEvent event) {
     Player p = event.getEntity();
     sneakInput.remove(p.getUniqueId());

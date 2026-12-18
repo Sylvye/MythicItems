@@ -4,7 +4,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.bountysmp.configurablecrafts.ConfigurableCraftsPlugin;
 import com.bountysmp.itemlock.ItemLockPlugin;
+import io.papermc.paper.ban.BanListType;
+import java.util.ArrayList;
+import java.util.List;
+import net.kyori.adventure.text.Component;
 import org.bukkit.*;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
+import org.bukkit.entity.Player;
 import org.bukkit.event.entity.*;
 import org.bukkit.event.player.*;
 import org.bukkit.inventory.ItemStack;
@@ -53,6 +60,13 @@ class GameplayTest {
               public org.bukkit.potion.PotionBrewer getPotionBrewer() {
                 return brewer;
               }
+
+              @Override
+              @SuppressWarnings("unchecked")
+              public <B extends BanList<E>, E> B getBanList(BanListType<B> type) {
+                if (type.equals(BanListType.PROFILE)) return (B) getPlayerList().getProfileBans();
+                return super.getBanList(type);
+              }
             });
     MockBukkit.load(ConfigurableCraftsPlugin.class);
     MockBukkit.load(ItemLockPlugin.class);
@@ -71,6 +85,15 @@ class GameplayTest {
     a.holder = player.getUniqueId();
     player.getInventory().setItem(0, plugin.items.make(a));
     return a;
+  }
+
+  static PlayerDeathEvent deathEvent(Player player, ItemStack... drops) {
+    return new PlayerDeathEvent(player, DamageSource.builder(DamageType.GENERIC).build(),
+        new ArrayList<>(List.of(drops)), 0, Component.text("test death"), false);
+  }
+
+  static void die(Player player) {
+    player.getServer().getPluginManager().callEvent(deathEvent(player));
   }
 
   @Test
@@ -139,13 +162,12 @@ class GameplayTest {
   }
 
   @Test
-  void childCureDeletesBindingAndIdentity() {
+  void childDeathPreservesBindingAndIdentity() {
     var a = grant(MythicType.WITHERED);
     plugin.protection.bind(player, a);
-    plugin.protection.cure(player);
-    assertNull(plugin.protection.bound(player));
-    assertNull(plugin.store.artifacts.get(a.id));
-    assertNull(Items.type(player.getInventory().getItemInOffHand()));
+    die(player);
+    assertSame(a, plugin.protection.bound(player));
+    assertSame(a, plugin.store.artifacts.get(a.id));
   }
 
   @Test
@@ -292,15 +314,16 @@ class GameplayTest {
   }
 
   @Test
-  void parentCureDropsSameIdentityAndKeepsCraftExhausted() {
+  void parentDeathDestroysIdentityAndRecoveryReopensRecipe() {
     var a = grant(MythicType.BLAZING);
     plugin.store.crafted.add(a.type);
     plugin.protection.bind(player, a);
-    plugin.protection.cure(player);
+    die(player);
     assertNull(plugin.protection.bound(player));
-    assertSame(a, plugin.store.artifacts.get(a.id));
-    assertNull(a.holder);
+    assertNull(plugin.store.artifacts.get(a.id));
     assertTrue(plugin.store.crafted.contains(a.type));
+    plugin.protection.recover(a.type);
+    assertTrue(plugin.crafts.registry().owner("mythic_blazing").available());
   }
 
   private org.bukkit.entity.Arrow summonedArrow() {
@@ -395,7 +418,7 @@ class GameplayTest {
   }
 
   @Test
-  void failedTotemAttemptDoesNotEraseLethalSmiteCure() {
+  void failedTotemAttemptStillAllowsTerminalDeath() {
     var heart = grant(MythicType.BLAZING);
     plugin.protection.bind(player, heart);
     player.addPotionEffect(
@@ -415,14 +438,11 @@ class GameplayTest {
     resurrection.setCancelled(true);
     plugin.abilities.resurrect(resurrection);
     assertTrue(resurrection.isCancelled());
-    var death = org.mockito.Mockito.mock(PlayerDeathEvent.class);
-    org.mockito.Mockito.when(death.getEntity()).thenReturn(player);
-    org.mockito.Mockito.when(death.getDrops())
-        .thenReturn(new java.util.ArrayList<>(java.util.List.of(plugin.items.make(heart))));
-    plugin.abilities.death(death);
+    var death = deathEvent(player, plugin.items.make(heart));
+    server.getPluginManager().callEvent(death);
     assertNull(plugin.protection.bound(player));
     assertTrue(death.getDrops().isEmpty());
-    assertNull(heart.holder);
+    assertFalse(plugin.store.artifacts.containsKey(heart.id));
   }
 
   private org.bukkit.event.inventory.CraftItemEvent craftEvent(boolean shift) {

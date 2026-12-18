@@ -6,6 +6,8 @@ import java.util.*;
 import org.bukkit.configuration.file.YamlConfiguration;
 
 public final class Settings {
+  private static final String HARDCORE_BANS = "hardcore.ban-infected";
+
   public record Spec(
       String key,
       String label,
@@ -400,6 +402,7 @@ public final class Settings {
       n(t, "ambient", "Zombie ambience interval seconds", 15, 2, 120, 1, false);
     }
     yaml = YamlConfiguration.loadConfiguration(file.toFile());
+    if (!yaml.isBoolean(HARDCORE_BANS)) yaml.set(HARDCORE_BANS, true);
     // Historical migrations apply only to existing saves, never to a fresh install.
     if (!Files.exists(file)) yaml.set("revision", 11);
     yaml.set("spyglass", null);
@@ -506,6 +509,10 @@ public final class Settings {
 
   public boolean on(MythicType t, String key) {
     return value(key.equals("enabled") ? t.parentType() : t, key) > 0;
+  }
+
+  boolean hardcoreBans() {
+    return yaml.getBoolean(HARDCORE_BANS);
   }
 
   public boolean passive(MythicType t) {

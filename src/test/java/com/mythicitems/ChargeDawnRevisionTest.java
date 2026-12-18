@@ -299,8 +299,8 @@ class ChargeDawnRevisionTest {
   }
 
   @Test
-  void HeartBarHidesOnDeathCureRemovalLogoutAndShutdown() throws Exception {
-    var heart = f.grant(MythicType.BLAZING);
+  void heartBarHidesOnDeathRecoveryLogoutAndShutdown() throws Exception {
+    var heart = f.grant(MythicType.WITHERED);
     f.plugin.protection.bind(f.player, heart);
     heart.healthDeficit = 4;
     assertNotNull(timerBar("Next maximum heart"));
@@ -316,7 +316,7 @@ class ChargeDawnRevisionTest {
     f.plugin.abilities.shutdown();
     assertTrue(((Map<?, ?>) field(f.plugin.abilities, "cooldownBars")).isEmpty());
     assertNotNull(timerBar("Next maximum heart"));
-    f.plugin.protection.cure(f.player);
+    f.plugin.protection.recover(MythicType.WITHERED);
     assertNull(timerBar("Next maximum heart"));
   }
 

@@ -47,7 +47,6 @@ public final class Abilities implements Listener {
   private final Map<UUID, Long> creditTime = new HashMap<>();
   private final Map<UUID, Long> heartUses = new HashMap<>();
   private final Set<UUID> guardianHits = new HashSet<>();
-  private final Set<UUID> cureHits = new HashSet<>();
   private final Set<UUID> swapped = new HashSet<>();
   private final Map<UUID, PotionEffectType> instantEffects = new HashMap<>();
   private static final NamespacedKey ATTACK = new NamespacedKey("mythicitems", "undead_attack"),
@@ -1543,28 +1542,6 @@ public final class Abilities implements Listener {
                 PotionEffectType.WITHER,
                 (int) (v(MythicType.BLAZING, "wither-time") * 20),
                 settings.integer(MythicType.BLAZING, "wither-level") - 1)));
-      if (target instanceof Player victim) {
-        cureHits.remove(victim.getUniqueId());
-        var victimHeart = plugin.protection.bound(victim);
-        if (!plugin.combat.revived(e)
-            && victimHeart != null
-            && victimHeart.type.undead()
-            && !(plugin.angels.abilityHit(e) || plugin.combat.abilityHit(e))
-            && e.getDamager() instanceof Player
-            && source.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.SMITE) > 0
-            && victim.hasPotionEffect(PotionEffectType.WEAKNESS)
-            && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
-        if (!plugin.combat.revived(e)
-            && victimHeart != null
-            && victimHeart.type.angel()
-            && plugin.protection.bound(source) == null
-            && e.getDamager() instanceof Player
-            && e.getCause() == EntityDamageEvent.DamageCause.ENTITY_ATTACK
-            && e.isCritical()
-            && !plugin.combat.abilityHit(e)
-            && source.getInventory().getItemInMainHand().getType().name().endsWith("_AXE")
-            && e.getFinalDamage() >= victim.getHealth()) cureHits.add(victim.getUniqueId());
-      }
     }
     if (e.getEntity() instanceof Player victim && e.getDamager() instanceof LivingEntity target)
       summons.assist(victim, target);
@@ -1609,8 +1586,6 @@ public final class Abilities implements Listener {
       Charge c = charges.get(p.getUniqueId());
       if (c != null && c.type == MythicType.GUARDIAN
           && (c.geyser ? plugin.combat.accepted(e) : plugin.combat.landed(e))) suspend(p);
-      if (!(e instanceof EntityDamageByEntityEvent)
-          && e.getCause() != EntityDamageEvent.DamageCause.WITHER) cureHits.remove(p.getUniqueId());
     }
   }
 
@@ -1728,20 +1703,14 @@ public final class Abilities implements Listener {
             });
   }
 
-  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-  public void resurrected(EntityResurrectEvent e) {
-    if (e.getEntity() instanceof Player p) cureHits.remove(p.getUniqueId());
-  }
-
   void cancelHeartDeath(Player player) {
-    cureHits.remove(player.getUniqueId());
     credit.remove(player.getUniqueId());
     creditTime.remove(player.getUniqueId());
     cancelCharge(player);
     player.clearActiveItem();
   }
 
-  @EventHandler(priority = EventPriority.HIGH)
+  @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
   public void death(PlayerDeathEvent e) {
     wrath.stop(e.getEntity().getUniqueId());
     Player victim = e.getEntity();
@@ -1754,12 +1723,6 @@ public final class Abilities implements Listener {
     hideBar(victim);
     clearRage(victim);
     var heart = plugin.protection.bound(victim);
-    if (cureHits.remove(victim.getUniqueId()) && heart != null) {
-      e.getDrops().removeIf(s -> heart.id.equals(Items.id(s)));
-      plugin.protection.cure(victim);
-
-      return;
-    }
     UUID owner = credit.remove(victim.getUniqueId());
     long last = creditTime.getOrDefault(victim.getUniqueId(), Long.MIN_VALUE);
     creditTime.remove(victim.getUniqueId());

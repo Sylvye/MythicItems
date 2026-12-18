@@ -271,7 +271,7 @@ class HeartRevivalTest {
 
   @Test
   void offlineAndDeadTimeDoNotAdvanceRecovery() {
-    var heart = bind(MythicType.BLAZING);
+    var heart = bind(MythicType.WITHERED);
     lethal();
     heart.healthRecoveryTicks = 123;
     f.server.getPlayerList().disconnectPlayer(player);
@@ -295,7 +295,8 @@ class HeartRevivalTest {
     var second = f.server.addPlayer();
     plugin.protection.curse(second, heart);
     assertEquals(20, max());
-    plugin.protection.cure(child);
+    var opponent = plugin.store.create(MythicType.SERAPH);
+    plugin.protection.convert(child, opponent);
     assertEquals(18, max());
     heart.healthRecoveryTicks = 500;
     plugin.hearts.respawn(new PlayerRespawnEvent(player, player.getLocation(), false));
@@ -323,9 +324,9 @@ class HeartRevivalTest {
     assertEquals(32, max());
     assertEquals(bonus, attribute.getModifier(bonus.getKey()));
     assertEquals(scalar, attribute.getModifier(scalar.getKey()));
-    plugin.protection.cure(player);
+    plugin.protection.recover(MythicType.WITHERED);
     assertEquals(36, max());
-    assertEquals(0, heart.healthDeficit);
+    assertFalse(plugin.store.artifacts.containsKey(heart.id));
   }
 
   @Test
@@ -378,7 +379,7 @@ class HeartRevivalTest {
   }
 
   @Test
-  void smiteWithWeaknessRevivesBeforeTerminalCure() {
+  void smiteWithWeaknessRevivesBeforeTerminalDeath() {
     var heart = bind(MythicType.BLAZING);
     var killer = f.server.addPlayer();
     var sword = new ItemStack(Material.DIAMOND_SWORD);
@@ -394,11 +395,8 @@ class HeartRevivalTest {
       assertEquals(i < 4, plugin.combat.revived(hit));
     }
     assertSame(heart, plugin.protection.bound(player));
-    var death = mock(PlayerDeathEvent.class);
-    when(death.getEntity()).thenReturn(player);
-    when(death.getDrops()).thenReturn(new ArrayList<>(List.of(plugin.items.make(heart))));
-    plugin.abilities.death(death);
+    GameplayTest.die(player);
     assertNull(plugin.protection.bound(player));
-    assertEquals(0, heart.healthDeficit);
+    assertFalse(plugin.store.artifacts.containsKey(heart.id));
   }
 }

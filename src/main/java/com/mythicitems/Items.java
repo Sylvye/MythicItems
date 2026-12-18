@@ -469,7 +469,6 @@ public final class Items {
                   + f(t, "critical-damage")
                   + " bonus damage.");
         }
-        ability(lore, "Cure", "Die to a critical axe hit", "Break the curse.");
       }
       case BLAZING, WITHERED -> {
         ability(
@@ -514,8 +513,16 @@ public final class Items {
               "Summons copy your armor.");
           detail(lore, "Cooldown: " + f(t, "summon-cooldown") + "s");
         }
-        ability(lore, "Cure", "Die to Smite + Weakness", "Break the curse.");
       }
+    }
+    if (t.heart() && !t.child()) {
+      lore.add(new LoreLine("", NamedTextColor.GRAY));
+      lore.add(new LoreLine("Hardcore", NamedTextColor.GOLD));
+      detail(lore, "When you fall, the heart turns to ash.");
+      if (settings.hardcoreBans())
+        detail(lore, t.angel()
+            ? "Your Nephilim are banished forever."
+            : "Your undead are banished forever.");
     }
     return List.copyOf(lore);
   }

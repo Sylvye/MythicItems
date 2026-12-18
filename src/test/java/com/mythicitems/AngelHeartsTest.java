@@ -79,14 +79,7 @@ class AngelHeartsTest {
   }
 
   void die(Player p) {
-    plugin.abilities.death(
-        new PlayerDeathEvent(
-            p,
-            DamageSource.builder(DamageType.GENERIC).build(),
-            new ArrayList<>(),
-            0,
-            net.kyori.adventure.text.Component.text("test"),
-            false));
+    GameplayTest.die(p);
   }
 
   @Test
@@ -174,7 +167,8 @@ class AngelHeartsTest {
     assertEquals(1, a.charges);
     plugin.angels.depart(player);
     assertEquals(40, player.getAbsorptionAmount());
-    plugin.protection.cure(player);
+    when(bridge.removeOfflineItems(anySet())).thenReturn(new NativeBridge.OfflineCleanup(0, 0, 0));
+    plugin.protection.recover(type);
     assertFalse(player.hasPotionEffect(PotionEffectType.ABSORPTION));
   }
 
@@ -203,7 +197,7 @@ class AngelHeartsTest {
   }
 
   @Test
-  void revivalMakesExistingAbsorptionInfiniteWithoutStackingAndRestoresExternalBuffOnCure() {
+  void revivalMakesExistingAbsorptionInfiniteWithoutStackingAndRestoresExternalBuffOnDeath() {
     bind(player, MythicType.SERAPH);
     player.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 400, 14));
     player.setAbsorptionAmount(12);
@@ -214,7 +208,7 @@ class AngelHeartsTest {
     assertEquals(40, player.getAbsorptionAmount());
     assertTrue(player.getPotionEffect(PotionEffectType.ABSORPTION).isInfinite());
     assertEquals(14, player.getPotionEffect(PotionEffectType.ABSORPTION).getAmplifier());
-    plugin.protection.cure(player);
+    die(player);
     assertFalse(player.getPotionEffect(PotionEffectType.ABSORPTION).isInfinite());
     assertEquals(14, player.getPotionEffect(PotionEffectType.ABSORPTION).getAmplifier());
   }
@@ -404,7 +398,7 @@ class AngelHeartsTest {
   }
 
   @Test
-  void conversionAndCureUseRealKillCreditAndPreserveParents() {
+  void conversionUsesRealKillCreditAndPrimaryDeathClearsTheFaction() {
     var seraph = bind(player, MythicType.SERAPH);
     var undead = f.server.addPlayer();
     var blazing = bind(undead, MythicType.BLAZING);
@@ -426,17 +420,10 @@ class AngelHeartsTest {
     assertEquals(0, plugin.store.infected(blazing.id));
     plugin.abilities.attacked(melee(undead, player, false));
     die(player);
-    assertEquals(seraph, plugin.protection.bound(player));
-    var human = f.server.addPlayer();
-    human.getInventory().setItemInMainHand(new ItemStack(Material.NETHERITE_AXE));
-    seraph.charges = 0;
-    plugin.abilities.attacked(melee(human, player, false));
-    die(player);
-    assertEquals(seraph, plugin.protection.bound(player));
-    plugin.abilities.attacked(melee(human, player, true));
-    die(player);
     assertNull(plugin.protection.bound(player));
-    assertNull(seraph.holder);
+    assertNull(plugin.protection.bound(child));
+    assertFalse(plugin.store.artifacts.containsKey(seraph.id));
+    assertSame(blazing, plugin.protection.bound(undead));
   }
 
   @Test
@@ -486,7 +473,7 @@ class AngelHeartsTest {
   }
 
   @Test
-  void childAxeCureWaitsForRevivalAndChildKillsInfectHumans() {
+  void criticalAxeDeathKeepsChildBoundAndChildKillsInfectHumans() {
     var parent = bind(player, MythicType.SERAPH);
     var child = f.server.addPlayer();
     plugin.protection.curse(child, parent);
@@ -503,15 +490,16 @@ class AngelHeartsTest {
     die(human);
     assertEquals(MythicType.NEPHILIM, plugin.protection.bound(human).type);
     assertEquals(parent.id, plugin.protection.bound(human).parent);
-    plugin.protection.cure(human);
-    plugin.abilities.attacked(melee(human, child, true));
+    var unbound = f.server.addPlayer();
+    unbound.getInventory().setItemInMainHand(new ItemStack(Material.IRON_AXE));
+    plugin.abilities.attacked(melee(unbound, child, true));
     die(child);
-    assertNull(plugin.protection.bound(child));
-    assertFalse(plugin.store.artifacts.containsKey(heart.id));
+    assertSame(heart, plugin.protection.bound(child));
+    assertSame(heart, plugin.store.artifacts.get(heart.id));
   }
 
   @Test
-  void holyFireCannotInheritSmiteDamageOrMeleeCures() throws Exception {
+  void holyFireCannotInheritSmiteDamage() throws Exception {
     bind(player, MythicType.SERAPH);
     var target = f.server.addPlayer();
     bind(target, MythicType.WITHERED);

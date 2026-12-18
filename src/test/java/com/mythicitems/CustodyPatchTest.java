@@ -3,9 +3,11 @@ package com.mythicitems;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import io.papermc.paper.ban.BanListType;
 import java.util.*;
 import org.bukkit.*;
 import org.bukkit.block.BlockFace;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.*;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.*;
@@ -283,25 +285,59 @@ class CustodyPatchTest {
     assertSame(first, p.protection.bound(f.player));
   }
 
-  @Test
-  void curingParentInvalidatesOnlineOfflineAndOpposingChildrenOnly() {
-    var parent = p.store.create(MythicType.SERAPH);
+  @ParameterizedTest
+  @CsvSource({"BLAZING, true", "SERAPH, true", "SERAPH, false"})
+  void hardcoreDeathDestroysTheHeartAndOnlyItsFaction(MythicType type, boolean bansEnabled)
+      throws Exception {
+    var settingsFile = p.getDataFolder().toPath().resolve("settings.yml").toFile();
+    var config = YamlConfiguration.loadConfiguration(settingsFile);
+    assertTrue(config.getBoolean("hardcore.ban-infected"));
+    if (!bansEnabled) {
+      p.settings.close();
+      config.set("hardcore.ban-infected", false);
+      config.save(settingsFile);
+      p.settings = new Settings(p.getDataFolder().toPath());
+      p.items = new Items(p.store, p.settings);
+    }
+    assertEquals(bansEnabled, p.settings.hardcoreBans());
+
+    var parent = p.store.create(type);
     p.protection.bind(f.player, parent);
     var follower = f.server.addPlayer();
     p.protection.curse(follower, parent);
     var online = p.protection.bound(follower);
-    var offline = p.store.create(MythicType.WITHERED);
-    offline.parent = parent.id;
-    offline.holder = UUID.randomUUID();
-    p.store.bindings.put(offline.holder, offline.id);
+    var offlinePlayer = f.server.addPlayer();
+    p.protection.curse(offlinePlayer, parent);
+    var offline = p.protection.bound(offlinePlayer);
+    f.server.getPlayerList().disconnectPlayer(offlinePlayer);
     var unrelatedPlayer = f.server.addPlayer();
     p.protection.curse(unrelatedPlayer);
     var unrelated = p.protection.bound(unrelatedPlayer);
     p.protection.tick();
     p.angels.tick();
-    assertTrue(follower.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE));
+    if (type.angel()) assertTrue(follower.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE));
     var stale = p.items.make(offline);
-    p.protection.cure(f.player);
+    var heartItem = p.items.make(parent);
+
+    parent.charges = 0;
+    var cancelled = GameplayTest.deathEvent(f.player, heartItem);
+    cancelled.setCancelled(true);
+    f.server.getPluginManager().callEvent(cancelled);
+    assertSame(parent, p.protection.bound(f.player));
+    assertEquals(0, parent.charges);
+    assertSame(online, p.protection.bound(follower));
+    assertTrue(follower.isOnline());
+
+    var death = GameplayTest.deathEvent(f.player, heartItem);
+    death.setKeepInventory(true);
+    death.getItemsToKeep().add(heartItem);
+    f.server.getPluginManager().callEvent(death);
+    assertTrue(death.getKeepInventory());
+    assertTrue(death.getDrops().isEmpty());
+    assertTrue(death.getItemsToKeep().isEmpty());
+    assertNull(Items.id(f.player.getInventory().getItemInOffHand()));
+    assertNull(p.items.state(heartItem));
+    assertNull(p.protection.bound(f.player));
     assertNull(p.protection.bound(follower));
     assertFalse(follower.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE));
     assertFalse(p.store.artifacts.containsKey(online.id));
@@ -309,16 +345,31 @@ class CustodyPatchTest {
     assertFalse(p.store.bindings.containsKey(offline.holder));
     assertNull(p.items.state(stale));
     assertSame(unrelated, p.protection.bound(unrelatedPlayer));
-    assertSame(parent, p.store.artifacts.get(parent.id));
-    assertNull(parent.holder);
-    assertTrue(p.protection.mayAcquire(follower, MythicType.SERAPH));
+    assertFalse(p.store.artifacts.containsKey(parent.id));
+    var bans = f.server.getBanList(BanListType.PROFILE);
+    assertFalse(bans.isBanned(f.player.getPlayerProfile()));
+    assertFalse(bans.isBanned(unrelatedPlayer.getPlayerProfile()));
+    assertEquals(!bansEnabled, follower.isOnline());
+    for (var infected : List.of(follower, offlinePlayer)) {
+      var entry = bans.getBanEntry(infected.getPlayerProfile());
+      if (bansEnabled) {
+        assertNotNull(entry);
+        assertNull(entry.getExpiration());
+        assertEquals(infected.getUniqueId(), entry.getBanTarget().getId());
+        assertTrue(entry.getReason().contains(f.player.getName()));
+        assertTrue(entry.getReason().contains(type.angel() ? "Nephilim" : "undead"));
+      } else assertNull(entry);
+    }
+    var lore = p.items.description(type);
+    assertTrue(lore.contains("Hardcore"));
+    assertEquals(bansEnabled, lore.stream().anyMatch(line -> line.contains("banished")));
+    for (var heartType : List.of(type, type.childType()))
+      assertTrue(p.items.description(heartType).stream().noneMatch(line -> line.contains("Cure")));
+
     var saved = new StateStore(p.getDataFolder().toPath());
     assertFalse(saved.artifacts.containsKey(offline.id));
     assertFalse(saved.bindings.containsKey(offline.holder));
-    follower.getInventory().setItemInOffHand(stale);
-    p.protection.join(new PlayerJoinEvent(follower, net.kyori.adventure.text.Component.empty()));
-    f.server.getScheduler().performTicks(1);
-    assertNull(Items.id(follower.getInventory().getItemInOffHand()));
+    saved.close();
   }
 
   @ParameterizedTest
@@ -428,9 +479,6 @@ class CustodyPatchTest {
                 s ->
                     s.getSound().equals("minecraft:ui.toast.challenge_complete")
                         && s.getPitch() == 1.5f));
-    var cures = Abilities.class.getDeclaredField("cureHits");
-    cures.setAccessible(true);
-    ((Set<UUID>) cures.get(p.abilities)).add(f.player.getUniqueId());
     var death =
         new PlayerDeathEvent(
             f.player,

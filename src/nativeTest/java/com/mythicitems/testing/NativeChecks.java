@@ -1,7 +1,9 @@
 package com.mythicitems.testing;
 
 import com.mythicitems.*;
+import io.papermc.paper.ban.BanListType;
 import java.lang.reflect.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
@@ -213,6 +215,17 @@ public final class NativeChecks extends JavaPlugin {
                   sender.sendMessage("NATIVE PASS custodypatch");
                   return true;
                 }
+                if (args.length == 1 && args[0].equals("hardcore")) {
+                  hardcoreChecks();
+                  sender.sendMessage("NATIVE PASS hardcore");
+                  return true;
+                }
+                if (args.length == 1 && args[0].equals("hardcorerestart")) {
+                  for (var type : List.of(MythicType.BLAZING, MythicType.SERAPH))
+                    checkOfflineHardcoreBan(type);
+                  sender.sendMessage("NATIVE PASS hardcorerestart");
+                  return true;
+                }
                 if (args.length == 1 && args[0].equals("blazingtargets")) {
                   blazingTargetChecks();
                   sender.sendMessage("NATIVE PASS blazingtargets");
@@ -235,7 +248,7 @@ public final class NativeChecks extends JavaPlugin {
                 }
                 if (args.length < 2)
                   throw new IllegalArgumentException(
-                      "nativechecks <grant|features|summons|gaze|dupe|infect|cure|pop|skulls>"
+                      "nativechecks <grant|features|summons|gaze|dupe|infect|pop|skulls>"
                           + " <player> [item]");
                 Player p = getServer().getPlayerExact(args[1]);
                 require(p != null, "online player");
@@ -246,8 +259,6 @@ public final class NativeChecks extends JavaPlugin {
                   case "gaze" -> gaze(p);
                   case "dupe" -> dupe(p);
                   case "infect" -> infect(p);
-                  case "cure" ->
-                      call(field(mythics, "protection"), "cure", new Class[] {Player.class}, p);
                   case "pop" -> pop(p);
                   case "skulls" -> skulls(p);
                   default -> throw new IllegalArgumentException("Unknown check");
@@ -308,7 +319,6 @@ public final class NativeChecks extends JavaPlugin {
     boolean pvp = world.getPVP();
     world.setPVP(true);
     Object bridge = field(mythics, "nativeBridge");
-    Object protection = field(mythics, "protection");
     var events = new org.bukkit.event.Listener() {
       boolean cancel;
       @org.bukkit.event.EventHandler(priority = org.bukkit.event.EventPriority.HIGHEST)
@@ -318,7 +328,6 @@ public final class NativeChecks extends JavaPlugin {
     };
     getServer().getPluginManager().registerEvents(events, this);
     try {
-      purge(MythicType.BLAZING);
       var owner = fake("HurtAttacker", world, 20, 99, 20);
       var target = fake("HurtUndead", world, 22, 99, 20);
       var observer = fake("HurtObserver", world, 24, 99, 20);
@@ -326,7 +335,7 @@ public final class NativeChecks extends JavaPlugin {
         call(handle.connection, "markClientLoaded", new Class[] {});
       Player victim = target.getBukkitEntity();
       for (MythicType type : List.of(MythicType.BLAZING, MythicType.WITHERED)) {
-        call(protection, "cure", new Class[] {Player.class}, victim);
+        purge(MythicType.BLAZING);
         victim.getInventory().clear();
         grant(victim, type);
         call(bridge, "tick", new Class[] {});
@@ -1041,19 +1050,7 @@ public final class NativeChecks extends JavaPlugin {
         purge(MythicType.BLAZING);
         purge(MythicType.SERAPH);
         victim.getInventory().clear();
-        if (type.child()) {
-          grant(victim, type == MythicType.WITHERED ? MythicType.BLAZING : MythicType.SERAPH);
-          var primary =
-              (StateStore.Artifact)
-                  call(field(mythics, "protection"), "bound", new Class[] {Player.class}, victim);
-          call(field(mythics, "protection"), "cure", new Class[] {Player.class}, victim);
-          call(
-              field(mythics, "protection"),
-              "curse",
-              new Class[] {Player.class, StateStore.Artifact.class},
-              victim,
-              primary);
-        } else grant(victim, type);
+        grant(victim, type);
         victim.removePotionEffect(org.bukkit.potion.PotionEffectType.ABSORPTION);
         victim.removePotionEffect(org.bukkit.potion.PotionEffectType.RESISTANCE);
         victim.setAbsorptionAmount(0);
@@ -2099,6 +2096,63 @@ public final class NativeChecks extends JavaPlugin {
     }
   }
 
+  private static UUID offlineHardcoreId(MythicType type) {
+    return UUID.nameUUIDFromBytes(("hardcore-fixture-" + type.key).getBytes(StandardCharsets.UTF_8));
+  }
+
+  private void checkOfflineHardcoreBan(MythicType type) {
+    UUID id = offlineHardcoreId(type);
+    var profile = getServer().createProfileExact(id, null);
+    var ban = getServer().getBanList(BanListType.PROFILE).getBanEntry(profile);
+    require(ban != null && ban.getExpiration() == null, "missing permanent offline ban for " + type);
+    require(ban.getReason().contains(type.angel() ? "Nephilim" : "undead"), "wrong ban reason");
+    require(!mythics.states().bindings.containsKey(id), "offline follower still bound");
+  }
+
+  private void hardcoreChecks() throws Exception {
+    require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
+    World world = getServer().getWorlds().getFirst();
+    boolean keepInventory = world.getGameRuleValue(GameRule.KEEP_INVENTORY);
+    var protection = field(mythics, "protection");
+    var bans = getServer().getBanList(BanListType.PROFILE);
+    world.setGameRule(GameRule.KEEP_INVENTORY, true);
+    try {
+      for (var type : List.of(MythicType.BLAZING, MythicType.SERAPH)) {
+        purge(type);
+        Player bearer = fake("HardcoreBearer", world, 20, 99, 20).getBukkitEntity();
+        var followerHandle = fake("HardcoreFollower", world, 24, 99, 20);
+        call(followerHandle.connection, "markClientLoaded", new Class[] {});
+        Player follower = followerHandle.getBukkitEntity();
+        grant(bearer, type);
+        var heart = mythics.states().artifacts.get(mythics.states().bindings.get(bearer.getUniqueId()));
+        call(protection, "curse", new Class[] {Player.class, StateStore.Artifact.class}, follower, heart);
+        var offline = mythics.states().create(type.childType());
+        offline.parent = heart.id;
+        offline.holder = offlineHardcoreId(type);
+        mythics.states().bindings.put(offline.holder, offline.id);
+        bearer.getInventory().setItemInMainHand(new ItemStack(Material.BREAD));
+        bearer.setHealth(0);
+
+        require(bearer.isDead() && !bans.isBanned(bearer.getPlayerProfile()), "bearer was banned");
+        require(Items.id(bearer.getInventory().getItemInOffHand()) == null, "heart survived keepInventory");
+        require(bearer.getInventory().getItemInMainHand().getType() == Material.BREAD,
+            "ordinary inventory did not survive keepInventory");
+        require(!mythics.states().artifacts.containsKey(heart.id), "primary identity survived");
+        var onlineBan = bans.getBanEntry(follower.getPlayerProfile());
+        require(onlineBan != null && onlineBan.getReason().contains(bearer.getName()), "missing online ban");
+        require(packets(followerHandle).stream().anyMatch(packet -> packet instanceof
+            net.minecraft.network.protocol.common.ClientboundDisconnectPacket disconnect
+            && disconnect.reason().getString().equals(onlineBan.getReason())), "wrong kick message");
+        bans.pardon(follower.getPlayerProfile());
+        checkOfflineHardcoreBan(type);
+        clearFakes();
+      }
+    } finally {
+      world.setGameRule(GameRule.KEEP_INVENTORY, keepInventory);
+      clearFakes();
+    }
+  }
+
   private void custodyPatchChecks() throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World world = getServer().getWorlds().getFirst();
@@ -2174,7 +2228,7 @@ public final class NativeChecks extends JavaPlugin {
       require(
           Items.type(owner.getInventory().getItemInOffHand()) == MythicType.NEPHILIM,
           "Legendary child not bound");
-      call(protection, "cure", new Class[] {Player.class}, owner);
+      purge(MythicType.NEPHILIM);
       call(
           protection, "bind", new Class[] {Player.class, StateStore.Artifact.class}, owner, parent);
       call(
@@ -2185,16 +2239,16 @@ public final class NativeChecks extends JavaPlugin {
           parent);
       var onlineChild =
           (StateStore.Artifact) call(protection, "bound", new Class[] {Player.class}, follower);
-      var offlineChild = mythics.states().create(MythicType.WITHERED);
+      var offlineChild = mythics.states().create(MythicType.NEPHILIM);
       offlineChild.parent = parent.id;
       offlineChild.holder = UUID.randomUUID();
       mythics.states().bindings.put(offlineChild.holder, offlineChild.id);
-      call(protection, "cure", new Class[] {Player.class}, owner);
+      purge(MythicType.SERAPH);
       require(
           !mythics.states().artifacts.containsKey(onlineChild.id)
               && !mythics.states().artifacts.containsKey(offlineChild.id)
               && !mythics.states().bindings.containsKey(offlineChild.holder),
-          "parent cure retained linked children");
+          "parent recovery retained linked children");
       require(
           call(
                   protection,
@@ -2296,7 +2350,6 @@ public final class NativeChecks extends JavaPlugin {
           7);
       require(owner.getHealth() < health, "flight protected a subsequent fall");
       packets(handle);
-      ((Set<UUID>) field(abilities, "cureHits")).add(owner.getUniqueId());
       owner.setHealth(0);
       var sounds =
           packets(handle).stream()
@@ -2313,10 +2366,10 @@ public final class NativeChecks extends JavaPlugin {
                               .equals("minecraft:item.trident.thunder")
                           && sound.getPitch() == 0)
               .count();
-      require(sounds == 1, "actual curing death thunder must play once at pitch zero: " + sounds);
+      require(sounds == 1, "actual death thunder must play once at pitch zero: " + sounds);
       require(
           call(protection, "bound", new Class[] {Player.class}, owner) == null,
-          "terminal fixture death did not cure heart");
+          "terminal fixture death retained the heart binding");
     } finally {
       for (var type : MythicType.values()) if (!type.child()) purge(type);
       clearFakes();
@@ -2802,13 +2855,13 @@ public final class NativeChecks extends JavaPlugin {
       require(
           owner.isDead()
               && call(protection, "bound", new Class[] {Player.class}, owner) == null
-              && heart.holder == null,
-          "real human fatal critical axe cure");
+              && !mythics.states().artifacts.containsKey(heart.id),
+          "real fatal hit destroys Seraph after its revival is spent");
       getLogger()
           .info(
               "NATIVE PASS angels: holy health, nametags, normal flight, true"
                   + " fire/overlap/protections, sword/falloff/shockwave, revival, sharing,"
-                  + " criticals, axe cure and cleanup");
+                  + " criticals, terminal death and cleanup");
     } finally {
       org.bukkit.event.HandlerList.unregisterAll(listener);
       mobs.forEach(Entity::remove);
@@ -6022,12 +6075,12 @@ public final class NativeChecks extends JavaPlugin {
                               net.minecraft.network.protocol.game.ClientboundEntityEventPacket event
                           && event.getEventId() == 3),
           "native player death sound still triggered");
-      call(field(mythics, "protection"), "cure", new Class[] {Player.class}, victim);
+      purge(MythicType.WITHERED);
       require(
           p.getAttribute(Attribute.MAX_HEALTH).getValue() == 20,
-          "cure did not subtract bonus heart");
+          "child recovery did not subtract bonus heart");
       summons(p);
-      getLogger().info("NATIVE PASS infection-health-cure-and-armored-summons");
+      getLogger().info("NATIVE PASS infection-health-recovery-and-armored-summons");
       purge(MythicType.BLAZING);
       grant(p, MythicType.DIAL);
       dialFeedback(first);

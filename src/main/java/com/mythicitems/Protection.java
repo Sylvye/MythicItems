@@ -1,6 +1,9 @@
 package com.mythicitems;
 
+import io.papermc.paper.ban.BanListType;
 import java.util.*;
+import java.util.logging.Level;
+import net.kyori.adventure.text.Component;
 import org.bukkit.*;
 import org.bukkit.entity.*;
 import org.bukkit.event.*;
@@ -259,64 +262,75 @@ public final class Protection implements Listener {
     plugin.abilities.refreshInfections();
   }
 
-  public void cure(Player p) {
-    var a = bound(p);
-    if (a == null) return;
-    if (!a.type.child()) freeChildren(a);
-    HeartRevival.reset(a);
-    plugin.store.bindings.remove(p.getUniqueId());
-    remove(p, a.id);
-    if (a.type.child()) plugin.store.artifacts.remove(a.id);
-    else drop(p.getLocation(), a);
-    plugin.store.save();
-    plugin.abilities.clearUndead(p);
-    plugin.angels.clear(p);
-    p.getWorld()
-        .playSound(
-            p.getLocation(),
-            a.type.angel()
-                ? "minecraft:block.beacon.deactivate"
-                : "minecraft:entity.zombie_villager.cure",
-            1,
-            1);
-    p.sendMessage(
-        Items.text(
-            "You are free of " + (a.type.angel() ? "Angel's Curse." : "the withered curse."),
-            a.type.color));
-    plugin.abilities.refreshInfections();
-  }
+  @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+  public void primaryDeath(PlayerDeathEvent event) {
+    Player bearer = event.getEntity();
+    var parent = bound(bearer);
+    if (parent == null || !parent.type.heart() || parent.type.child()) return;
 
-  private void freeChildren(StateStore.Artifact parent) {
-    Map<UUID, StateStore.Artifact> children = new LinkedHashMap<>();
+    Map<UUID, StateStore.Artifact> destroyed = new LinkedHashMap<>();
+    destroyed.put(parent.id, parent);
     for (var a : plugin.store.artifacts.values())
-      if (a.type.child() && parent.id.equals(a.parent)) children.put(a.id, a);
+      if (a.type.child() && parent.id.equals(a.parent)) destroyed.put(a.id, a);
     Map<UUID, UUID> removedBindings = new HashMap<>();
     plugin.store.bindings.forEach(
         (player, id) -> {
-          if (children.containsKey(id)) removedBindings.put(player, id);
+          if (destroyed.containsKey(id)) removedBindings.put(player, id);
         });
-    plugin.store.artifacts.keySet().removeAll(children.keySet());
+    plugin.store.artifacts.keySet().removeAll(destroyed.keySet());
     plugin.store.bindings.keySet().removeAll(removedBindings.keySet());
     try {
       plugin.store.save();
     } catch (RuntimeException ex) {
-      plugin.store.artifacts.putAll(children);
+      plugin.store.artifacts.putAll(destroyed);
       plugin.store.bindings.putAll(removedBindings);
       throw ex;
     }
-    for (Player player : plugin.getServer().getOnlinePlayers()) {
-      for (UUID id : children.keySet()) remove(player, id);
-      cleanInventory(player.getInventory());
-      cleanInventory(player.getEnderChest());
-      if (removedBindings.containsKey(player.getUniqueId())) {
-        plugin.abilities.clearUndead(player);
-        plugin.angels.clear(player);
-        player.sendMessage(Items.text("Your curse has been removed.", parent.type.color));
-      }
+
+    pendingDrops.keySet().removeAll(destroyed.keySet());
+    dropped.keySet().removeAll(destroyed.keySet());
+    clearDestroyedHeart(bearer);
+    removedBindings.remove(bearer.getUniqueId());
+    for (UUID id : removedBindings.keySet()) {
+      Player follower = plugin.getServer().getPlayer(id);
+      if (follower != null) clearDestroyedHeart(follower);
+    }
+    if (plugin.settings.hardcoreBans() && !removedBindings.isEmpty()) {
+      String reason = "When " + bearer.getName() + " fell, "
+          + (parent.type.angel()
+              ? "heaven sealed its gates on their Nephilim."
+              : "the grave claimed their undead.");
+      banFollowers(removedBindings.keySet(), reason);
     }
     // Invalidated offline/unloaded copies are scrubbed by the normal join/load paths.
     for (World world : plugin.getServer().getWorlds())
       for (Entity entity : world.getEntities()) cleanEntity(entity);
+    plugin.abilities.refreshInfections();
+  }
+
+  private void clearDestroyedHeart(Player player) {
+    cleanInventory(player.getInventory());
+    cleanInventory(player.getEnderChest());
+    player.setItemOnCursor(scrub(player.getItemOnCursor(), this::invalid));
+    plugin.abilities.clearUndead(player);
+    plugin.angels.clear(player);
+  }
+
+  private void banFollowers(Set<UUID> followers, String reason) {
+    var server = plugin.getServer();
+    var bans = server.getBanList(BanListType.PROFILE);
+    for (UUID id : followers) {
+      try {
+        var profile = server.createProfileExact(id, server.getOfflinePlayer(id).getName());
+        var existing = bans.getBanEntry(profile);
+        if (existing == null || existing.getExpiration() != null)
+          bans.addBan(profile, reason, (Date) null, plugin.getName());
+        Player online = server.getPlayer(id);
+        if (online != null) online.kick(Component.text(reason), PlayerKickEvent.Cause.BANNED);
+      } catch (RuntimeException ex) {
+        plugin.getLogger().log(Level.SEVERE, "Could not apply the Hardcore ban to " + id, ex);
+      }
+    }
   }
 
   void remove(Player p, UUID id) {
@@ -908,7 +922,7 @@ public final class Protection implements Listener {
     if (Items.type(e.getItem()) != null) e.setCancelled(true);
   }
 
-  @EventHandler(priority = EventPriority.HIGHEST)
+  @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
   public void death(PlayerDeathEvent e) {
     Player p = e.getEntity();
     var b = bound(p);
@@ -916,6 +930,8 @@ public final class Protection implements Listener {
       var a = plugin.items.state(stack);
       return b != null && b.id.equals(Items.id(stack)) || a != null && a.bountyToken != null;
     });
+    if (b != null && !b.type.child())
+      e.getItemsToKeep().removeIf(stack -> b.id.equals(Items.id(stack)));
     if (!e.getKeepInventory())
       for (var s : e.getDrops()) {
         var a = plugin.items.state(s);
