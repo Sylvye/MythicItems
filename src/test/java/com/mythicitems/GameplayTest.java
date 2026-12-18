@@ -322,6 +322,9 @@ class GameplayTest {
     assertNull(plugin.protection.bound(player));
     assertNull(plugin.store.artifacts.get(a.id));
     assertTrue(plugin.store.crafted.contains(a.type));
+    var ban = server.getBanList(BanListType.PROFILE).getBanEntry(player.getPlayerProfile());
+    assertNotNull(ban);
+    assertEquals("You failed to prove yourself worthy.", ban.getReason());
     plugin.protection.recover(a.type);
     assertTrue(plugin.crafts.registry().owner("mythic_blazing").available());
   }

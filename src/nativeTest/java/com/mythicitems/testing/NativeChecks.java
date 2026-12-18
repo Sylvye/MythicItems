@@ -216,8 +216,7 @@ public final class NativeChecks extends JavaPlugin {
                   return true;
                 }
                 if (args.length == 1 && args[0].equals("hardcore")) {
-                  hardcoreChecks();
-                  sender.sendMessage("NATIVE PASS hardcore");
+                  hardcoreChecks(sender);
                   return true;
                 }
                 if (args.length == 1 && args[0].equals("hardcorerestart")) {
@@ -1235,7 +1234,10 @@ public final class NativeChecks extends JavaPlugin {
           victim.setAbsorptionAmount(0);
           for (var effect : victim.getActivePotionEffects())
             victim.removePotionEffect(effect.getType());
-          if (type.angel()) heart.charges = 1;
+          if (type.angel()) {
+            heart.charges = 1;
+            heart.revivalTicksRemaining = 0;
+          }
           listener.cancel = true;
           caster.fallDistance = mace ? 12 : 0;
           attackTicker.setInt(caster, 100);
@@ -1805,6 +1807,7 @@ public final class NativeChecks extends JavaPlugin {
       world.getBlockAt(0, 99, 4).setType(Material.WATER);
       var flames = (List<?>) field(angels, "flames");
       heart.charges = 1;
+      heart.revivalTicksRemaining = 0;
       var cancelled = new org.bukkit.event.entity.EntityDamageEvent(victim, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 100);
       cancelled.setCancelled(true);
       call(angels, "revival", new Class[] {org.bukkit.event.entity.EntityDamageEvent.class}, cancelled);
@@ -1815,6 +1818,7 @@ public final class NativeChecks extends JavaPlugin {
       require(heart.charges == 1 && flames.isEmpty(), "nonfatal hit created fire");
       for (String mode : List.of("ignite", "place", "success")) {
         heart.charges = 1;
+        heart.revivalTicksRemaining = 0;
         observe.cancelIgnite = mode.equals("ignite");
         observe.cancelPlace = mode.equals("place");
         call(angels, "revival", new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
@@ -1826,8 +1830,17 @@ public final class NativeChecks extends JavaPlugin {
       call(angels, "revival", new Class[] {org.bukkit.event.entity.EntityDamageEvent.class},
           new org.bukkit.event.entity.EntityDamageEvent(victim, org.bukkit.event.entity.EntityDamageEvent.DamageCause.CUSTOM, 100));
       require(flames.size() == 2, "exhausted revival duplicated fire");
+      mythics.states().gameTick++;
+      call(angels, "tickFlames", new Class[] {});
+      require(flames.size() == 2 && world.getBlockAt(-1, 99, 3).getType() == Material.FIRE,
+          "Nephilim rebirth fire vanished on the next tick");
+      var settings = (Settings) field(mythics, "settings");
+      long fireTicks = Math.round(settings.value(MythicType.SERAPH, "fire-time") * 20);
+      mythics.states().gameTick += fireTicks - 2;
+      call(angels, "tickFlames", new Class[] {});
+      require(flames.size() == 2, "Nephilim rebirth fire expired early");
       world.getBlockAt(1, 97, 3).setType(Material.DIAMOND_BLOCK);
-      mythics.states().gameTick += 200;
+      mythics.states().gameTick++;
       call(angels, "tickFlames", new Class[] {});
       require(flames.isEmpty() && world.getBlockAt(-1, 99, 3).getType() == Material.AIR
           && world.getBlockAt(1, 97, 3).getType() == Material.DIAMOND_BLOCK, "expiration/changed block cleanup");
@@ -2100,27 +2113,38 @@ public final class NativeChecks extends JavaPlugin {
     return UUID.nameUUIDFromBytes(("hardcore-fixture-" + type.key).getBytes(StandardCharsets.UTF_8));
   }
 
+  private static String hardcoreBearerName(MythicType type) {
+    return type.angel() ? "HardcoreSeraph" : "HardcoreBlazing";
+  }
+
+  private static String hardcoreFollowerReason(MythicType type) {
+    return "You failed to protect " + hardcoreBearerName(type) + ". Your season is over.";
+  }
+
   private void checkOfflineHardcoreBan(MythicType type) {
     UUID id = offlineHardcoreId(type);
     var profile = getServer().createProfileExact(id, null);
     var ban = getServer().getBanList(BanListType.PROFILE).getBanEntry(profile);
     require(ban != null && ban.getExpiration() == null, "missing permanent offline ban for " + type);
-    require(ban.getReason().contains(type.angel() ? "Nephilim" : "undead"), "wrong ban reason");
+    require(ban.getReason().equals(hardcoreFollowerReason(type)), "wrong offline ban reason");
     require(!mythics.states().bindings.containsKey(id), "offline follower still bound");
   }
 
-  private void hardcoreChecks() throws Exception {
+  private void hardcoreChecks(CommandSender sender) throws Exception {
     require(getServer().getOnlinePlayers().isEmpty(), "empty isolated server required");
     World world = getServer().getWorlds().getFirst();
     boolean keepInventory = world.getGameRuleValue(GameRule.KEEP_INVENTORY);
     var protection = field(mythics, "protection");
     var bans = getServer().getBanList(BanListType.PROFILE);
+    Map<ServerPlayer, String> expectedKicks = new LinkedHashMap<>();
     world.setGameRule(GameRule.KEEP_INVENTORY, true);
     try {
       for (var type : List.of(MythicType.BLAZING, MythicType.SERAPH)) {
         purge(type);
-        Player bearer = fake("HardcoreBearer", world, 20, 99, 20).getBukkitEntity();
-        var followerHandle = fake("HardcoreFollower", world, 24, 99, 20);
+        var bearerHandle = fake(hardcoreBearerName(type), world, 20, 99, 20);
+        Player bearer = bearerHandle.getBukkitEntity();
+        var followerHandle = fake(type.angel() ? "NephilimFixture" : "WitheredFixture", world, 24, 99, 20);
+        call(bearerHandle.connection, "markClientLoaded", new Class[] {});
         call(followerHandle.connection, "markClientLoaded", new Class[] {});
         Player follower = followerHandle.getBukkitEntity();
         grant(bearer, type);
@@ -2129,28 +2153,51 @@ public final class NativeChecks extends JavaPlugin {
         var offline = mythics.states().create(type.childType());
         offline.parent = heart.id;
         offline.holder = offlineHardcoreId(type);
+        bans.pardon(getServer().createProfileExact(offline.holder, null));
         mythics.states().bindings.put(offline.holder, offline.id);
         bearer.getInventory().setItemInMainHand(new ItemStack(Material.BREAD));
         bearer.setHealth(0);
 
-        require(bearer.isDead() && !bans.isBanned(bearer.getPlayerProfile()), "bearer was banned");
+        var bearerBan = bans.getBanEntry(bearer.getPlayerProfile());
+        require(bearer.isDead() && bearerBan != null && bearerBan.getExpiration() == null,
+            "bearer did not die and receive a permanent ban");
+        String bearerReason = "You failed to prove yourself worthy.";
+        require(bearerReason.equals(bearerBan.getReason()), "wrong bearer ban reason");
         require(Items.id(bearer.getInventory().getItemInOffHand()) == null, "heart survived keepInventory");
         require(bearer.getInventory().getItemInMainHand().getType() == Material.BREAD,
             "ordinary inventory did not survive keepInventory");
         require(!mythics.states().artifacts.containsKey(heart.id), "primary identity survived");
         var onlineBan = bans.getBanEntry(follower.getPlayerProfile());
-        require(onlineBan != null && onlineBan.getReason().contains(bearer.getName()), "missing online ban");
-        require(packets(followerHandle).stream().anyMatch(packet -> packet instanceof
-            net.minecraft.network.protocol.common.ClientboundDisconnectPacket disconnect
-            && disconnect.reason().getString().equals(onlineBan.getReason())), "wrong kick message");
-        bans.pardon(follower.getPlayerProfile());
+        require(onlineBan != null && hardcoreFollowerReason(type).equals(onlineBan.getReason()),
+            "missing or incorrect online follower ban");
+        expectedKicks.put(bearerHandle, bearerReason);
+        expectedKicks.put(followerHandle, onlineBan.getReason());
         checkOfflineHardcoreBan(type);
-        clearFakes();
       }
+    } catch (Exception | AssertionError ex) {
+      clearFakes();
+      throw ex;
     } finally {
       world.setGameRule(GameRule.KEEP_INVENTORY, keepInventory);
-      clearFakes();
     }
+    getServer().getScheduler().runTask(this, () -> {
+      try {
+        for (var expected : expectedKicks.entrySet())
+          require(packets(expected.getKey()).stream().anyMatch(packet -> packet instanceof
+              net.minecraft.network.protocol.common.ClientboundDisconnectPacket disconnect
+              && disconnect.reason().getString().equals(expected.getValue())), "wrong kick message");
+        sender.sendMessage("NATIVE PASS hardcore");
+      } catch (AssertionError ex) {
+        getLogger().log(java.util.logging.Level.SEVERE, "NATIVE FAIL hardcore", ex);
+      } finally {
+        for (var handle : expectedKicks.keySet()) bans.pardon(handle.getBukkitEntity().getPlayerProfile());
+        try {
+          clearFakes();
+        } catch (Exception ex) {
+          getLogger().log(java.util.logging.Level.SEVERE, "Could not clear Hardcore fixtures", ex);
+        }
+      }
+    });
   }
 
   private void custodyPatchChecks() throws Exception {

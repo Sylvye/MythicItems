@@ -437,13 +437,20 @@ class ConsistencyTest {
     f.player.getInventory().setItem(20, p.items.make(first));
     var angel = f.grant(MythicType.SERAPH);
     p.protection.bind(f.player, angel);
-    angel.charges = 0;
-    assertFalse(bars().containsKey("world:angel-dawn"));
+    angel.revivalTicksRemaining = AngelHearts.REVIVAL_COOLDOWN_TICKS;
+    String timer = "recovery:angel-revival";
+    assertFalse(bars().containsKey(timer));
     GameplayTest.die(f.player);
     var child = p.store.create(MythicType.NEPHILIM);
     p.protection.bind(f.player, child);
-    child.charges = 0;
-    assertTrue(bars().containsKey("world:angel-dawn"));
+    child.revivalTicksRemaining = AngelHearts.REVIVAL_COOLDOWN_TICKS / 2;
+    var bar = bars().get(timer);
+    assertNotNull(bar);
+    assertEquals(BossBar.Color.YELLOW, bar.color());
+    assertEquals(.5f, bar.progress());
+    assertTrue(bar.name().toString().contains("300s"));
+    child.revivalTicksRemaining = 0;
+    assertFalse(bars().containsKey(timer));
     assertSame(first, p.protection.first(f.player));
   }
 

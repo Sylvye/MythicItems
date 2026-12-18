@@ -22,6 +22,7 @@ import org.joml.Matrix4f;
  * Angel curse and flight effects use the same authoritative identities and game clock as mythics.
  */
 final class AngelHearts implements Listener {
+  static final int REVIVAL_COOLDOWN_TICKS = 10 * 60 * 20;
   private static final NamespacedKey HEALTH = new NamespacedKey("mythicitems", "holy_health");
   private static final NamespacedKey VISUAL = new NamespacedKey("mythicitems", "holy_visual");
   private static final NamespacedKey ABSORPTION =
@@ -102,8 +103,11 @@ final class AngelHearts implements Listener {
     }
   }
 
+  private enum FlameSource { FLIGHT, REVIVAL }
+
   private record Flame(
-      UUID artifact, UUID owner, Location location, BoundingBox box, long end, boolean ground) {}
+      UUID artifact, UUID owner, Location location, BoundingBox box, long end,
+      boolean ground, FlameSource source) {}
 
   private static final class Judgment {
     final UUID artifact, owner;
@@ -196,6 +200,7 @@ final class AngelHearts implements Listener {
   void tick() {
     tickLandings();
     for (Player p : plugin.getServer().getOnlinePlayers()) {
+      tickRevival(p);
       loadAbsorption(p);
       var a = angel(p);
       if (a == null) {
@@ -262,6 +267,18 @@ final class AngelHearts implements Listener {
     poolHealing.values().removeIf(healing -> healing.tick < now());
     instantApplications.values().removeIf(application -> application.end < now());
     if (now() % 10 == 0) plugin.nativeBridge.curseNames();
+  }
+
+  private void tickRevival(Player player) {
+    var heart = plugin.protection.bound(player);
+    if (heart == null || !heart.type.angel() || player.isDead() || heart.revivalTicksRemaining == 0)
+      return;
+    heart.revivalTicksRemaining--;
+    if (heart.revivalTicksRemaining == 0) {
+      heart.charges = 1;
+      plugin.store.save();
+      refreshItem(player);
+    }
   }
 
   private void health(Player p, double bonus) {
@@ -341,7 +358,8 @@ final class AngelHearts implements Listener {
   public void revival(EntityDamageEvent event) {
     if (event.isCancelled() || !(event.getEntity() instanceof Player p) || p.isDead()) return;
     var a = angel(p);
-    if (a == null || a.charges <= 0 || event.getFinalDamage() < p.getHealth()) return;
+    if (a == null || a.revivalTicksRemaining > 0 || event.getFinalDamage() < p.getHealth()) return;
+    a.revivalTicksRemaining = REVIVAL_COOLDOWN_TICKS;
     a.charges = 0;
     plugin.store.save();
     plugin.abilities.cancelHeartDeath(p);
@@ -380,7 +398,7 @@ final class AngelHearts implements Listener {
         double dx = x + .5 - center.getX(), dz = z + .5 - center.getZ();
         if (dx * dx + dz * dz > 9) continue;
         Location floor = ground(new Location(center.getWorld(), x + .5, center.getY(), z + .5), 3);
-        if (floor != null) ignite(owner, a, floor, cells, true);
+        if (floor != null) ignite(owner, a, floor, cells, true, FlameSource.REVIVAL);
       }
     }
   }
@@ -652,9 +670,9 @@ final class AngelHearts implements Listener {
               flight.previous.clone().add(delta.clone().multiply(i / (double) samples));
           var air = point.clone().add(0, .5, 0);
           var ground = ground(point, 3);
-          if (ground != null) ignite(p, a, ground, flight.cells, true);
+          if (ground != null) ignite(p, a, ground, flight.cells, true, FlameSource.FLIGHT);
           if (ground == null || !air.getBlock().equals(ground.getBlock()))
-            ignite(p, a, air, flight.cells, false);
+            ignite(p, a, air, flight.cells, false, FlameSource.FLIGHT);
         }
       }
       flight.previous = to;
@@ -703,7 +721,8 @@ final class AngelHearts implements Listener {
   }
 
   private void ignite(
-      Player owner, StateStore.Artifact a, Location at, Set<String> cells, boolean ground) {
+      Player owner, StateStore.Artifact a, Location at, Set<String> cells, boolean ground,
+      FlameSource source) {
     String cell = at.getBlockX() + ":" + at.getBlockY() + ":" + at.getBlockZ() + ":" + ground;
     if (!cells.add(cell)
         || !at.getWorld().isChunkLoaded(at.getBlockX() >> 4, at.getBlockZ() >> 4)) return;
@@ -747,9 +766,17 @@ final class AngelHearts implements Listener {
                 base.getY() + 1.5,
                 base.getZ() + 1),
             now() + StateStore.ticks(v("fire-time")),
-            ground));
+            ground,
+            source));
     burst(base.clone().add(.5, .5, .5), 2);
     if (ground) at.getWorld().playSound(at, "minecraft:item.flintandsteel.use", .25f, 1.8f);
+  }
+
+  private boolean flameActive(Player owner, Flame flame) {
+    var artifact = plugin.store.artifacts.get(flame.artifact);
+    if (flame.source == FlameSource.FLIGHT) return active(owner, artifact);
+    return artifact != null && owner != null && owner.isOnline() && !owner.isDead()
+        && angel(owner) == artifact;
   }
 
   private void tickFlames() {
@@ -764,7 +791,7 @@ final class AngelHearts implements Listener {
               .getWorld()
               .isChunkLoaded(fire.location.getBlockX() >> 4, fire.location.getBlockZ() >> 4)
           || fire.ground && fire.location.getBlock().getType() != Material.FIRE
-          || !active(owner, plugin.store.artifacts.get(fire.artifact))) {
+          || !flameActive(owner, fire)) {
         removeFlame(fire);
         continue;
       }
@@ -1178,12 +1205,6 @@ final class AngelHearts implements Listener {
     Player p = event.getEntity();
     sneakInput.remove(p.getUniqueId());
     sneakReleased.remove(p.getUniqueId());
-    var heart = plugin.protection.bound(p);
-    if (heart != null && heart.type.angel() && plugin.settings.on(heart.type, "enabled")) {
-      heart.charges = 1;
-      plugin.store.save();
-      refreshItem(p);
-    }
   }
 
   @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

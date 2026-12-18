@@ -395,7 +395,7 @@ public final class Items {
         ability(lore, "Enlightenment", "On Player Kill", "Kills spread Angel's Curse.");
         ability(
             lore,
-            "Dawn's Mercy",
+            "Rebirth",
             "Fatal hit",
             "Revive at 1 HP with " + f(t, "absorption") + " absorption hearts",
             "until depleted; Regeneration "
@@ -403,7 +403,8 @@ public final class Items {
                 + " for "
                 + f(t, "regen-time")
                 + "s.");
-        detail(lore, "One revival; refreshes at dawn.");
+        detail(lore, "Recharges after 10 minutes");
+        detail(lore, "spent alive and online.");
         detail(lore, "Revival ignites holy fire within 3 blocks.");
         if (t == MythicType.SERAPH) {
           ability(
@@ -518,11 +519,11 @@ public final class Items {
     if (t.heart() && !t.child()) {
       lore.add(new LoreLine("", NamedTextColor.GRAY));
       lore.add(new LoreLine("Hardcore", NamedTextColor.GOLD));
-      detail(lore, "When you fall, the heart turns to ash.");
+      detail(lore, "Final death destroys this heart.");
       if (settings.hardcoreBans())
         detail(lore, t.angel()
-            ? "Your Nephilim are banished forever."
-            : "Your undead are banished forever.");
+            ? "You and your Nephilim are permanently banned."
+            : "You and your Withered are permanently banned.");
     }
     return List.copyOf(lore);
   }

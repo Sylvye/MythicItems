@@ -133,7 +133,7 @@ class AngelHeartsTest {
   @EnumSource(
       value = MythicType.class,
       names = {"SERAPH", "NEPHILIM"})
-  void revivalIsOnceDailyWithoutUndeadLossAndDoesNotConsumeVanillaTotem(MythicType type) {
+  void revivalRechargesWithoutUndeadLossOrConsumingVanillaTotems(MythicType type) {
     var a = bind(player, type);
     ticks(1);
     player.getInventory().setItemInMainHand(new ItemStack(Material.TOTEM_OF_UNDYING));
@@ -144,6 +144,7 @@ class AngelHeartsTest {
     assertFalse(event.isCancelled());
     assertEquals(0, event.getFinalDamage());
     assertEquals(0, a.charges);
+    assertEquals(12000, a.revivalTicksRemaining);
     assertEquals(1, player.getHealth());
     assertEquals(40, player.getAbsorptionAmount());
     assertEquals(0, a.healthDeficit);
@@ -154,22 +155,44 @@ class AngelHeartsTest {
     verify(bridge).revivalAnimation(eq(player), argThat(s -> Items.type(s) == type));
     var exhausted = new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 100);
     f.server.getPluginManager().callEvent(exhausted);
-    assertFalse(exhausted.isCancelled());
+    assertFalse(plugin.combat.revived(exhausted));
     plugin.store.dawn(player.getWorld(), 3, 1);
     player.getWorld().setFullTime(24000);
     plugin.store.dawn(player.getWorld(), 3, 1);
-    assertEquals(1, a.charges);
-    player.getWorld().setFullTime(12000);
-    plugin.store.dawn(player.getWorld(), 3, 1);
-    a.charges = 0;
-    player.getWorld().setFullTime(24000);
-    plugin.store.dawn(player.getWorld(), 3, 1);
+    assertEquals(12000, a.revivalTicksRemaining);
+    a.revivalTicksRemaining = 2;
+    plugin.angels.tick();
+    assertEquals(1, a.revivalTicksRemaining);
+    assertEquals(0, a.charges);
+    plugin.angels.tick();
+    assertEquals(0, a.revivalTicksRemaining);
     assertEquals(1, a.charges);
     plugin.angels.depart(player);
     assertEquals(40, player.getAbsorptionAmount());
     when(bridge.removeOfflineItems(anySet())).thenReturn(new NativeBridge.OfflineCleanup(0, 0, 0));
     plugin.protection.recover(type);
     assertFalse(player.hasPotionEffect(PotionEffectType.ABSORPTION));
+  }
+
+  @Test
+  void nephilimRevivalPausesDuringLogoutAndDeath() {
+    var heart = bind(player, MythicType.NEPHILIM);
+    var event = new EntityDamageEvent(player, EntityDamageEvent.DamageCause.CUSTOM, 100);
+    f.server.getPluginManager().callEvent(event);
+    plugin.angels.tick();
+    assertEquals(11999, heart.revivalTicksRemaining);
+
+    f.server.getPlayerList().disconnectPlayer(player);
+    plugin.angels.tick();
+    assertEquals(11999, heart.revivalTicksRemaining);
+    f.server.addPlayer(player);
+    player.setHealth(0);
+    plugin.angels.tick();
+    assertEquals(11999, heart.revivalTicksRemaining);
+    assertSame(heart, plugin.protection.bound(player));
+    player.respawn();
+    plugin.angels.tick();
+    assertEquals(11998, heart.revivalTicksRemaining);
   }
 
   @Test

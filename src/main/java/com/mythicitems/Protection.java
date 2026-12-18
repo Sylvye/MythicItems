@@ -295,12 +295,12 @@ public final class Protection implements Listener {
       Player follower = plugin.getServer().getPlayer(id);
       if (follower != null) clearDestroyedHeart(follower);
     }
-    if (plugin.settings.hardcoreBans() && !removedBindings.isEmpty()) {
-      String reason = "When " + bearer.getName() + " fell, "
-          + (parent.type.angel()
-              ? "heaven sealed its gates on their Nephilim."
-              : "the grave claimed their undead.");
-      banFollowers(removedBindings.keySet(), reason);
+    if (plugin.settings.hardcoreBans()) {
+      Map<UUID, String> recipients = new LinkedHashMap<>();
+      recipients.put(bearer.getUniqueId(), "You failed to prove yourself worthy.");
+      String reason = "You failed to protect " + bearer.getName() + ". Your season is over.";
+      for (UUID id : removedBindings.keySet()) recipients.put(id, reason);
+      banHardcore(recipients);
     }
     // Invalidated offline/unloaded copies are scrubbed by the normal join/load paths.
     for (World world : plugin.getServer().getWorlds())
@@ -316,17 +316,22 @@ public final class Protection implements Listener {
     plugin.angels.clear(player);
   }
 
-  private void banFollowers(Set<UUID> followers, String reason) {
+  private void banHardcore(Map<UUID, String> recipients) {
     var server = plugin.getServer();
     var bans = server.getBanList(BanListType.PROFILE);
-    for (UUID id : followers) {
+    for (var recipient : recipients.entrySet()) {
+      UUID id = recipient.getKey();
+      String reason = recipient.getValue();
       try {
         var profile = server.createProfileExact(id, server.getOfflinePlayer(id).getName());
         var existing = bans.getBanEntry(profile);
         if (existing == null || existing.getExpiration() != null)
           bans.addBan(profile, reason, (Date) null, plugin.getName());
         Player online = server.getPlayer(id);
-        if (online != null) online.kick(Component.text(reason), PlayerKickEvent.Cause.BANNED);
+        if (online != null)
+          server.getScheduler().runTask(plugin, () -> {
+            if (online.isOnline()) online.kick(Component.text(reason), PlayerKickEvent.Cause.BANNED);
+          });
       } catch (RuntimeException ex) {
         plugin.getLogger().log(Level.SEVERE, "Could not apply the Hardcore ban to " + id, ex);
       }

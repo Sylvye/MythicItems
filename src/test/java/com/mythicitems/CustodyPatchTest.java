@@ -319,12 +319,12 @@ class CustodyPatchTest {
     var stale = p.items.make(offline);
     var heartItem = p.items.make(parent);
 
-    parent.charges = 0;
+    parent.revivalTicksRemaining = 12;
     var cancelled = GameplayTest.deathEvent(f.player, heartItem);
     cancelled.setCancelled(true);
     f.server.getPluginManager().callEvent(cancelled);
     assertSame(parent, p.protection.bound(f.player));
-    assertEquals(0, parent.charges);
+    assertEquals(12, parent.revivalTicksRemaining);
     assertSame(online, p.protection.bound(follower));
     assertTrue(follower.isOnline());
 
@@ -347,22 +347,28 @@ class CustodyPatchTest {
     assertSame(unrelated, p.protection.bound(unrelatedPlayer));
     assertFalse(p.store.artifacts.containsKey(parent.id));
     var bans = f.server.getBanList(BanListType.PROFILE);
-    assertFalse(bans.isBanned(f.player.getPlayerProfile()));
     assertFalse(bans.isBanned(unrelatedPlayer.getPlayerProfile()));
-    assertEquals(!bansEnabled, follower.isOnline());
-    for (var infected : List.of(follower, offlinePlayer)) {
-      var entry = bans.getBanEntry(infected.getPlayerProfile());
+    assertTrue(f.player.isOnline());
+    assertTrue(follower.isOnline());
+    for (var eliminated : List.of(f.player, follower, offlinePlayer)) {
+      var entry = bans.getBanEntry(eliminated.getPlayerProfile());
       if (bansEnabled) {
         assertNotNull(entry);
         assertNull(entry.getExpiration());
-        assertEquals(infected.getUniqueId(), entry.getBanTarget().getId());
-        assertTrue(entry.getReason().contains(f.player.getName()));
-        assertTrue(entry.getReason().contains(type.angel() ? "Nephilim" : "undead"));
+        assertEquals(eliminated.getUniqueId(), entry.getBanTarget().getId());
+        assertEquals(eliminated == f.player
+            ? "You failed to prove yourself worthy."
+            : "You failed to protect " + f.player.getName() + ". Your season is over.",
+            entry.getReason());
       } else assertNull(entry);
     }
+    f.server.getScheduler().performOneTick();
+    assertEquals(!bansEnabled, f.player.isOnline());
+    assertEquals(!bansEnabled, follower.isOnline());
     var lore = p.items.description(type);
     assertTrue(lore.contains("Hardcore"));
-    assertEquals(bansEnabled, lore.stream().anyMatch(line -> line.contains("banished")));
+    assertTrue(lore.contains("Final death destroys this heart."));
+    assertEquals(bansEnabled, lore.contains("banned."));
     for (var heartType : List.of(type, type.childType()))
       assertTrue(p.items.description(heartType).stream().noneMatch(line -> line.contains("Cure")));
 

@@ -205,9 +205,7 @@ public class MythicItemsPlugin extends JavaPlugin {
                         settings.integer(MythicType.TOTEM, "recharge"))) {
                   for (Player player : getServer().getOnlinePlayers())
                     for (var stack : player.getInventory().getContents())
-                      if (Items.type(stack) == MythicType.TOTEM
-                          || Items.type(stack) != null && Items.type(stack).angel())
-                        items.refresh(stack);
+                      if (Items.type(stack) == MythicType.TOTEM) items.refresh(stack);
                 }
                 protection.tick();
                 abilities.tick();

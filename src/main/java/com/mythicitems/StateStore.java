@@ -17,6 +17,7 @@ public final class StateStore implements AutoCloseable {
     public int healthRecoveryTicks;
     public double holyPower;
     public int holyRecoveryTicks;
+    public int revivalTicksRemaining;
     public final Map<String, Long> nights = new HashMap<>();
     public UUID holder;
     UUID bountyToken;
@@ -112,6 +113,10 @@ public final class StateStore implements AutoCloseable {
         a.xp = s.getInt("xp");
         a.absorbXp = s.getBoolean("absorb-xp", true);
         a.charges = s.getInt("charges", t.angel() ? 1 : 3);
+        if (t.angel()) {
+          a.revivalTicksRemaining = Math.max(0, s.getInt("revival-ticks-remaining"));
+          a.charges = a.revivalTicksRemaining == 0 ? 1 : 0;
+        }
         a.holyPower = Math.max(0, s.getDouble("holy-power", t == MythicType.SERAPH ? 100 : 0));
         a.holyRecoveryTicks = Math.max(0, s.getInt("holy-recovery-ticks"));
         a.recharge =
@@ -236,6 +241,7 @@ public final class StateStore implements AutoCloseable {
       y.set(p + "health-recovery-ticks", a.healthRecoveryTicks);
       y.set(p + "holy-power", a.holyPower);
       y.set(p + "holy-recovery-ticks", a.holyRecoveryTicks);
+      if (a.type.angel()) y.set(p + "revival-ticks-remaining", a.revivalTicksRemaining);
       y.set(p + "parent", a.parent == null ? null : a.parent.toString());
       y.set(p + "recharge-day", a.rechargeDay);
       y.set(p + "nights", a.nights);
@@ -316,16 +322,13 @@ public final class StateStore implements AutoCloseable {
     clockObservedDay = day;
     boolean recharged = false;
     for (var a : artifacts.values())
-      if (a.type == MythicType.TOTEM || a.type.angel()) {
-        int capacity = a.type.angel() ? 1 : cap;
-        int increment = a.type.angel() ? 1 : gain;
+      if (a.type == MythicType.TOTEM) {
         if (a.rechargeDay != Long.MIN_VALUE && clockDay > a.rechargeDay) {
           int before = a.charges;
           a.charges =
               (int)
                   Math.min(
-                      capacity,
-                      a.charges + Math.min(capacity, clockDay - a.rechargeDay) * increment);
+                      cap, a.charges + Math.min(cap, clockDay - a.rechargeDay) * gain);
           recharged |= before != a.charges;
         }
         if (a.rechargeDay == Long.MIN_VALUE || clockDay > a.rechargeDay) {

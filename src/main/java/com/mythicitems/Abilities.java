@@ -2088,19 +2088,16 @@ public final class Abilities implements Listener {
                   false));
       }
     }
-    if (heartPassive && heart.type.angel() && heart.charges == 0) {
-      World world = plugin.store.primaryClock(plugin.getServer());
-      if (world != null)
-        timers.put(
-            "world:angel-dawn",
-            new Timer(
-                heart.type,
-                "Revival at dawn",
-                (24000 - Math.floorMod(world.getFullTime(), 24000)) / 20.0,
-                1200,
-                true,
-                false));
-    }
+    if (heartPassive && heart.type.angel() && heart.revivalTicksRemaining > 0)
+      timers.put(
+          "recovery:angel-revival",
+          new Timer(
+              heart.type,
+              "Next revival",
+              heart.revivalTicksRemaining / 20.0,
+              AngelHearts.REVIVAL_COOLDOWN_TICKS / 20.0,
+              true,
+              false));
     var visible = cooldownBars.computeIfAbsent(p.getUniqueId(), ignored -> new HashMap<>());
     for (var it = visible.entrySet().iterator(); it.hasNext(); ) {
       var entry = it.next();

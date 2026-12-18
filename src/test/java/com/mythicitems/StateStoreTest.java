@@ -11,6 +11,28 @@ class StateStoreTest {
   @TempDir Path folder;
 
   @Test
+  void revivalCooldownSurvivesReloadAndOlderHeartsStartReady() throws Exception {
+    var store = new StateStore(folder);
+    var seraph = store.create(MythicType.SERAPH);
+    var nephilim = store.create(MythicType.NEPHILIM);
+    nephilim.revivalTicksRemaining = 9371;
+    store.close();
+
+    var file = folder.resolve("state.yml").toFile();
+    var yaml = org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(file);
+    yaml.set("artifacts." + seraph.id + ".revival-ticks-remaining", null);
+    yaml.set("artifacts." + seraph.id + ".charges", 0);
+    yaml.save(file);
+
+    try (var loaded = new StateStore(folder)) {
+      assertEquals(0, loaded.artifacts.get(seraph.id).revivalTicksRemaining);
+      assertEquals(1, loaded.artifacts.get(seraph.id).charges);
+      assertEquals(9371, loaded.artifacts.get(nephilim.id).revivalTicksRemaining);
+      assertEquals(0, loaded.artifacts.get(nephilim.id).charges);
+    }
+  }
+
+  @Test
   void absorptionPersistsAndLegacyJewelsDefaultToOn() throws Exception {
     var store = new StateStore(folder);
     var a = store.create(MythicType.SCULK);
